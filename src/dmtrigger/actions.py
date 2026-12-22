@@ -6,7 +6,7 @@ import json
 from . import alerts, analytics, contact_attributes, flow_dispatch, inbox, sequences
 from .contacts import _load_from_conn, opted_out, set_consent
 from .delivery import enqueue
-from .flow_runs import start
+from .flow_runs import OUTSIDE_KEY, start
 from .render import render
 
 FOLLOWER_TTL_S = 60                 # an older answer is read again before it decides a branch
@@ -22,15 +22,15 @@ def _render_body(value, context):
     return value
 
 
-def _set_field(c, contact, field, value, *, now, depth):
+def _set_field(c, contact, field, value, *, now, depth, outside=False):
     if contact_attributes.set_field(c, contact, field, value, now=now):
-        flow_dispatch.attribute_changed(c, contact, "field_changed", field, now=now, depth=depth)
+        flow_dispatch.attribute_changed(c, contact, "field_changed", field, now=now, depth=depth, inherited=outside)
 
 
 def apply(c, run_id, node_id, steps, data, context, actions, *, now):
     """Return whether this node is suspended, plus any deferred contact pause."""
-    row = c.execute("SELECT flow_id, contact_id, depth FROM flow_runs WHERE id=?", (run_id,)).fetchone()
-    contact, depth = row["contact_id"], row["depth"] + 1
+    row = c.execute("SELECT flow_id, contact_id, depth, run_group FROM flow_runs WHERE id=?", (run_id,)).fetchone()
+    contact, depth, outside = row["contact_id"], row["depth"] + 1, OUTSIDE_KEY in data
     position = data.pop("_action_position", 0)
     pause = data.pop("_action_pause", None)
     for index, action in enumerate(actions[position:], position):
@@ -39,20 +39,25 @@ def apply(c, run_id, node_id, steps, data, context, actions, *, now):
         if kind in ("add_tag", "remove_tag"):
             present = kind == "add_tag"
             changed = contact_attributes.set_tag(c, contact, action["tag"], present=present, now=now)
+            if present and row["run_group"] is not None:       # also a tag the person had: both branches count alike
+                analytics.record(c, analytics.SPLIT_TAG, at=now, contact_id=contact, flow_id=row["flow_id"],
+                                 node_id=node_id, meta={"run_id": run_id, "tag": action["tag"]}, event_key=f"{key}:tag")
             if changed and present:
-                flow_dispatch.attribute_changed(c, contact, "tag_added", action["tag"], now=now, depth=depth)
+                flow_dispatch.attribute_changed(c, contact, "tag_added", action["tag"], now=now, depth=depth,
+                                                inherited=outside)
         elif kind == "set_field":
-            _set_field(c, contact, action["field"], action["value"], now=now, depth=depth)
+            _set_field(c, contact, action["field"], action["value"], now=now, depth=depth, outside=outside)
         elif kind == "unset_field":
             if contact_attributes.unset_field(c, contact, action["field"]):
-                flow_dispatch.attribute_changed(c, contact, "field_changed", action["field"], now=now, depth=depth)
+                flow_dispatch.attribute_changed(c, contact, "field_changed", action["field"], now=now, depth=depth,
+                                                inherited=outside)
         elif kind in ("set_optin", "set_optout"):
             set_consent(c, contact, "in" if kind == "set_optin" else "out", now=now)
             if opted_out(c, contact):
                 return True, None
         elif kind == "start_flow":
             target = action["flow_id"]
-            child = start(c, flow_id=target, contact_id=contact, now=now, depth=depth,
+            child = start(c, flow_id=target, contact_id=contact, now=now, depth=depth, outside=outside,
                           event={"id": key, "type": "action", "contact_id": contact})
             if child is not None:
                 analytics.record(c, analytics.RUN_STARTED, at=now, contact_id=contact, flow_id=target,
@@ -149,7 +154,8 @@ def complete_http(c, job, status, *, now, response=None):
                             break
                         value = value[component]
                     else:
-                        _set_field(c, row["contact_id"], field, value, now=now, depth=row["depth"] + 1)
+                        _set_field(c, row["contact_id"], field, value, now=now, depth=row["depth"] + 1,
+                                   outside=OUTSIDE_KEY in data)
                 state = _resume(c, job, row, data, now=now)
             else:
                 state, error = "failed", f"http_{status}"

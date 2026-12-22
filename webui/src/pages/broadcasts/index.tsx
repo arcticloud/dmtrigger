@@ -3,6 +3,7 @@ import { Megaphone, Plus } from 'lucide-react'
 import { ApiError, call } from '../../client'
 import { messages, plural, useCommon, useFormat, useMessages } from '../../i18n'
 import { useErrorText, useResource } from '../../lib/data'
+import { useRole } from '../../lib/role'
 import { go, href, useRoute } from '../../lib/router'
 import type { Broadcast } from '../../types'
 import { Badge, Button, Dialog, Empty, Field, Input, Notice, PageHead, Skeleton, useFeedback } from '../../ui'
@@ -19,7 +20,7 @@ const M = messages({
     emptyTitle: 'Tell everyone at once', emptyText: 'A new lesson, a discount, a free spot tomorrow. Write one message, choose who gets it, and see who received it here.',
     nameTitle: 'New broadcast', name: 'What is it about?', nameHint: 'Only you see this name.', namePlaceholder: 'New lesson is out', next: 'Continue',
     sentAt: (at: string) => `Started ${at}`, planned: (at: string) => `Goes out ${at}`, draft: 'Not sent yet', cancelledAt: (at: string) => `Cancelled ${at}`, pausedPlan: (at: string) => `Was planned for ${at}`,
-    of: (n: string, total: string, count: number) => `${n} of ${total} ${count === 1 ? 'person' : 'people'} got it`, nobody: 'Nobody could be reached', latest: 'Showing the latest 200 broadcasts.',
+    of: (n: string, total: string, count: number) => `${n} of ${total} ${count === 1 ? 'person' : 'people'} got it`, nobody: 'Nobody could be reached', latest: 'Showing the latest 200 broadcasts.', none: 'There are no broadcasts yet',
     missing: 'This broadcast does not exist', missingText: 'It may belong to another account, or the link is wrong.',
   },
   ru: {
@@ -27,7 +28,7 @@ const M = messages({
     emptyTitle: 'Расскажите всем сразу', emptyText: 'Вышел урок, началась скидка, освободилось место на завтра. Напишите одно сообщение, выберите, кому оно придёт, и посмотрите здесь, кто его получил.',
     nameTitle: 'Новая рассылка', name: 'О чём она?', nameHint: 'Это название видите только вы.', namePlaceholder: 'Вышел новый урок', next: 'Продолжить',
     sentAt: (at: string) => `Началась ${at}`, planned: (at: string) => `Уйдёт ${at}`, draft: 'Ещё не отправлена', cancelledAt: (at: string) => `Отменена ${at}`, pausedPlan: (at: string) => `Планировалась на ${at}`,
-    of: (n: string, total: string, count: number) => `${plural(count, 'Получил', 'Получили', 'Получили')} ${n} из ${total}`, nobody: 'Написать было некому', latest: 'Показаны последние 200 рассылок.',
+    of: (n: string, total: string, count: number) => `${plural(count, 'Получил', 'Получили', 'Получили')} ${n} из ${total}`, nobody: 'Написать было некому', latest: 'Показаны последние 200 рассылок.', none: 'Рассылок пока нет',
     missing: 'Такой рассылки нет', missingText: 'Возможно, она из другого аккаунта или в ссылке ошибка.',
   },
 })
@@ -41,11 +42,12 @@ function One({ id, editing }: { id: string; editing: boolean }) {
   const t = useMessages(M)
   const common = useCommon()
   const errorText = useErrorText()
+  const { canEdit } = useRole()
   const item = useResource(`broadcast:${id}`, (signal) => loadOne(id, signal))
   const known = useResource('registries', loadRegistries)
   const { data } = item
   usePolling(item.reload, 3000, data?.status === 'running' || data?.status === 'scheduled')
-  const editable = !!data && (data.status === 'draft' || (editing && isPlanned(data)))
+  const editable = canEdit && !!data && (data.status === 'draft' || (editing && isPlanned(data)))
   if (editable && (known.data || known.error)) {
     return <Editor broadcast={data} known={known.data ?? { segments: [], tags: [], fields: [] }} onSent={(next) => item.setData(next)} />
   }
@@ -65,6 +67,7 @@ function List() {
   const t = useMessages(M)
   const common = useCommon()
   const errorText = useErrorText()
+  const { canEdit } = useRole()
   const [naming, setNaming] = useState(false)
   const list = useResource('broadcasts', (signal) => call<Broadcast[]>(PATH, { query: { limit: 200 }, signal }))
   const known = useResource('registries', loadRegistries)
@@ -73,10 +76,10 @@ function List() {
   const add = <Button variant="primary" icon={Plus} onClick={() => setNaming(true)}>{t.add}</Button>
   return (
     <div className="page">
-      <PageHead title={t.title} hint={t.hint}>{!!shown?.length && add}</PageHead>
+      <PageHead title={t.title} hint={t.hint}>{canEdit && !!shown?.length && add}</PageHead>
       {list.error !== undefined && <Notice tone="danger" action={<Button size="s" onClick={list.reload}>{common.retry}</Button>}>{errorText(list.error)}</Notice>}
       {!shown ? list.error === undefined && <div className="panel casts">{[0, 1, 2].map((row) => <div className="cast" key={row}><Skeleton height={42} /></div>)}</div>
-        : shown.length === 0 ? <div className="panel"><Empty icon={Megaphone} title={t.emptyTitle} text={t.emptyText}>{add}</Empty></div>
+        : shown.length === 0 ? <div className="panel">{canEdit ? <Empty icon={Megaphone} title={t.emptyTitle} text={t.emptyText}>{add}</Empty> : <Empty icon={Megaphone} title={t.none} />}</div>
           : <ul className="panel casts">{shown.map((item) => <li key={item.id}><Row item={item} known={known.data} /></li>)}</ul>}
       {list.data?.length === 200 && <p className="field__hint" style={{ marginTop: 12 }}>{t.latest}</p>}
       <NameDialog open={naming} onClose={() => setNaming(false)} />

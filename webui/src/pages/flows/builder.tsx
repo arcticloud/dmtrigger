@@ -2,27 +2,30 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ReactFlowProvider } from '@xyflow/react'
 import {
-  ArrowLeft, Braces, Check, CircleAlert, CircleStop, CloudOff, Copy, Download, Ellipsis, GitCompare, History, LoaderCircle, Monitor, Play, Trash2, Upload, Zap,
+  ArrowLeft, Braces, Check, CircleAlert, CircleStop, CloudOff, Copy, Download, Ellipsis, FolderOpen, GitCompare, History, LoaderCircle, Lock, Monitor, Play, Trash2, Zap,
 } from 'lucide-react'
 import { ApiError, call, request } from '../../client'
 import { useMessages } from '../../i18n'
 import { useErrorText, useResource } from '../../lib/data'
+import { useRole } from '../../lib/role'
 import { go, href } from '../../lib/router'
 import type { Flow, FlowSpec, FlowStatsDetail, TriggerType, Version } from '../../types'
 import { Badge, Button, Dialog, Empty, IconButton, Menu, useFeedback, type MenuItem } from '../../ui'
 import { Canvas, Toolbar, type CanvasHandle, type Trace } from './canvas'
 import type { Problem } from './checks'
-import { HistoryDialog, JsonDialog, looksLikeFlow } from './dialogs'
+import { HistoryDialog, JsonDialog } from './dialogs'
 import { loadFlow, useEditor, type Editor, type Loaded } from './editor'
 import { KindIcon } from './kinds'
 import { COLUMN_GAP, freeSpot, INLET, makeRoom, tidy } from './layout'
 import { useCreateFlow } from './list'
+import { useNextPosts } from './nextpost'
 import { Phone } from './phone'
 import { StepPicker } from './picker'
-import { RegistryProvider } from './registry'
+import { LinkNames, RegistryProvider, useRegistry } from './registry'
+import { Arrival, M as SHARE, useDownloadFlow, useOpenFlow } from './share'
 import { Sheet, StepSheet, type FormProps } from './sheet'
 import {
-  addStep, blankStep, blankTrigger, buttonsOf, circles, connect, firstAnswers, freshId, insertOn, isPublicReply, linksOf, move, open, paste, removeSteps, sealDraft, setPresses, setStep, sideReplies, waitsForPress,
+  addStep, blankStep, blankTrigger, buttonsOf, circles, connect, firstAnswers, freshId, insertOn, isPublicReply, linksOf, move, open, paste, removeSteps, setPresses, setStep, sideReplies, waitsForPress,
   type NewStep, type Point, type Slot, type Step,
 } from './spec'
 import { widthOf } from './steps'
@@ -54,14 +57,18 @@ const typing = (target: EventTarget | null) => target instanceof HTMLElement && 
 
 function Workspace({ loaded }: { loaded: Loaded }) {
   const t = useMessages(M)
+  const { services } = useRegistry().names
   const { toast } = useFeedback()
   const narrow = useWidth() < 900
-  const editor = useEditor(loaded, narrow)
+  const { canEdit } = useRole()
+  const locked = narrow || !canEdit
+  const editor = useEditor(loaded, locked)
   const [viewed, setViewed] = useState<Version | null>(null)
-  const readOnly = narrow || viewed !== null
+  const readOnly = locked || viewed !== null
   const viewedSpec = useMemo(() => viewed && open(viewed.spec), [viewed])
   const spec = viewedSpec ?? editor.spec
   const { edit } = editor
+  const nextPosts = useNextPosts(editor, spec)
   const canvas = useRef<CanvasHandle>(null)
   const [selection, setSelection] = useState<string[]>([])
   const [line, setLine] = useState<string | null>(null)
@@ -113,7 +120,7 @@ function Workspace({ loaded }: { loaded: Loaded }) {
     const board = canvas.current
     if (!board) return
     const { measure } = board
-    let step = blankStep(kind)
+    let step = blankStep(kind, t, services.length === 1 ? services[0].key : '')
     const size = { width: widthOf(step), height: 170 }
     let result: { spec: FlowSpec; id: string }
     const { source, slot } = place
@@ -147,7 +154,7 @@ function Workspace({ loaded }: { loaded: Loaded }) {
     setTesting(false)
     setSelection([result.id])
     setFresh(result.id)
-  }, [edit, t.getIt])
+  }, [edit, t, services])
 
   const grow = useCallback((source: string, slot: Slot, box: DOMRect, at?: Point) => {
     const from = latest.current.spec.nodes[source]
@@ -209,7 +216,7 @@ function Workspace({ loaded }: { loaded: Loaded }) {
   }, [])
 
   const form: FormProps | null = single ? {
-    id: single, spec, first: firstAnswers(spec).has(single), fresh: fresh === single, edit,
+    id: single, spec, first: firstAnswers(spec).has(single), fresh: fresh === single, live: !!editor.live, edit,
     set: (change, key) => edit((current) => current.nodes[single] ? setStep(current, single, change(current.nodes[single])) : current, key && `${single}:${key}`),
     lead: (slot, target) => target === '+' ? create('message', { source: single, slot }) : join(single, slot, target),
     grow: (slot, kind) => create(kind, { source: single, slot }),
@@ -223,14 +230,14 @@ function Workspace({ loaded }: { loaded: Loaded }) {
     window.setTimeout(() => { const board = canvas.current; if (!board) return; if (Object.values(clean.nodes).some((item) => !item.ui)) { silent((current) => move(current, tidy(current, board.measure))) } board.fit() }, 120)
   }
   return (
-    <div className="builder" data-narrow={narrow || undefined}>
-      <Header editor={editor} faults={problems} narrow={narrow} testing={testing} onTest={() => { setSelection([]); setLine(null); setTesting((value) => !value) }} onJump={jump} onImport={importSpec} viewed={viewed} onView={(version) => { setSelection([]); setTesting(false); setViewed(version) }} />
+    <LinkNames spec={spec}><div className="builder" data-narrow={narrow || undefined}>
+      <Header editor={editor} faults={problems} locked={locked} testing={testing} onTest={() => { setSelection([]); setLine(null); setTesting((value) => !value) }} onJump={jump} onImport={importSpec} viewed={viewed} onView={(version) => { setSelection([]); setTesting(false); setViewed(version) }} />
       <div className="builder__stage">
         <Canvas key={viewed ? `v${viewed.version}` : 'draft'} ref={canvas} spec={spec} selection={selection} onSelect={select} line={line} onSelectLine={setLine} onMove={onMove} onSettle={viewed ? ignore : onSettle} onJoin={join} onGrow={grow} onRefuse={() => toast(t.cantStart, 'danger')}
           actions={actions} problems={problems} stats={numbers && !viewed ? stats.data ?? null : null} waiting={!!editor.live && !viewed && stats.data === undefined && stats.error === undefined} trace={testing ? trace : null} readOnly={readOnly} covered={covered}
           ghost={growing?.source && growing.at ? { source: growing.source, slot: growing.slot!, at: growing.at } : null} />
-        {viewed && <div className="ribbon"><span>{t.previewing(viewed.version)}</span><Button size="s" variant="ghost" onClick={() => setViewed(null)}>{t.backToDraft}</Button><Button size="s" onClick={() => { importSpec(viewed.spec); toast(t.restoredVersion(viewed.version)); setViewed(null) }}>{t.restore}</Button></div>}
-        {narrow && !testing && <p className="ribbon ribbon--low"><Monitor size={16} aria-hidden />{t.readOnly}</p>}
+        {viewed && <div className="ribbon"><span>{t.previewing(viewed.version)}</span><Button size="s" variant="ghost" onClick={() => setViewed(null)}>{t.backToDraft}</Button>{canEdit && <Button size="s" onClick={() => { importSpec(viewed.spec); toast(t.restoredVersion(viewed.version)); setViewed(null) }}>{t.restore}</Button>}</div>}
+        {locked && !(narrow && testing) && <p className="ribbon ribbon--low">{canEdit ? <Monitor size={16} aria-hidden /> : <Lock size={16} aria-hidden />}{canEdit ? t.readOnly : t.lookOnly}</p>}
         {!(narrow && testing) && <Toolbar readOnly={readOnly} covered={covered} canUndo={editor.canUndo} canRedo={editor.canRedo} onUndo={undo} onRedo={redo} onTidy={() => canvas.current?.arrange()} onFit={() => canvas.current?.fit()}
           numbers={stats.data && !viewed ? numbers : null} onNumbers={() => { localStorage.setItem('dmtrigger-flow-numbers', numbers ? 'off' : 'on'); setNumbers(!numbers) }}
           onAdd={(box) => {
@@ -241,12 +248,13 @@ function Workspace({ loaded }: { loaded: Loaded }) {
           }} />}
         {sheetOpen && form && step && (step.type === 'start'
           ? <Sheet key={single} title={t.triggersTitle} icon={<KindIcon icon={Zap} color="--trigger" size={30} />} onClose={() => select([])}>
-            <TriggersForm triggers={spec.triggers} opened={trigger} onOpen={setTrigger} onAdd={addTrigger} onChange={(triggers, key) => edit((current) => ({ ...current, triggers }), key && `trigger:${key}`)} /></Sheet>
+            <TriggersForm nextPosts={nextPosts} triggers={spec.triggers} opened={trigger} onOpen={setTrigger} onAdd={addTrigger} onChange={(triggers, key) => edit((current) => ({ ...current, triggers }), key && `trigger:${key}`)} /></Sheet>
           : <StepSheet key={single} form={form} step={step} problems={problems.filter((problem) => problem.step === single)} onClose={() => select([])} onDuplicate={() => duplicate([single!])} onRemove={() => remove([single!])} onFix={(problem) => problem.fix && edit(problem.fix.apply)} />)}
-        {testing && <Phone spec={spec} problems={editor.problems} onClose={() => setTesting(false)} onTrace={setTrace} covers={narrow} />}
+        {testing && <Phone spec={spec} nextPosts={nextPosts} problems={editor.problems} onClose={() => setTesting(false)} onTrace={setTrace} covers={narrow} />}
       </div>
+      <Arrival id={editor.id} />
       {growing && <StepPicker box={growing.box} hide={HIDDEN(spec, growing)} onClose={() => setGrowing(null)} onPick={(kind) => create(kind, growing)} />}
-    </div>
+    </div></LinkNames>
   )
 }
 const NONE: Problem[] = []
@@ -254,16 +262,19 @@ const ignore = () => {}
 /** A jump in the middle of a line would cut off everything after it. */
 const HIDDEN = (spec: FlowSpec, { source, slot }: Growing): NewStep[] => source && linksOf(spec.nodes[source]).find((link) => link.slot === slot)?.target ? ['goto', 'public'] : []
 
-function Header({ editor, faults, narrow, testing, onTest, onJump, onImport, viewed, onView }: {
-  editor: Editor; /** Shown to the person; publishing checks all of them. */ faults: Problem[]; narrow: boolean; testing: boolean; onTest: () => void; onJump: (problem: Problem) => void; onImport: (spec: FlowSpec) => void; viewed: Version | null; onView: (version: Version | null) => void
+function Header({ editor, faults, locked, testing, onTest, onJump, onImport, viewed, onView }: {
+  editor: Editor; /** Shown to the person; publishing checks all of them. */ faults: Problem[]; /** Nothing can be changed here. */ locked: boolean; testing: boolean; onTest: () => void; onJump: (problem: Problem) => void; onImport: (spec: FlowSpec) => void; viewed: Version | null; onView: (version: Version | null) => void
 }) {
   const t = useMessages(M)
   const { toast, confirm } = useFeedback()
   const errorText = useErrorText()
+  const { canEdit } = useRole()
   const { create } = useCreateFlow()
   const [busy, setBusy] = useState(false)
   const [dialog, setDialog] = useState<'history' | 'json' | 'conflict' | null>(null)
-  const file = useRef<HTMLInputElement>(null)
+  const share = useMessages(SHARE)
+  const downloadFlow = useDownloadFlow()
+  const file = useOpenFlow()
   const { spec, problems, save, live, changed } = editor
   const tight = useWidth() < 480
   const publish = async () => {
@@ -282,30 +293,18 @@ function Header({ editor, faults, narrow, testing, onTest, onJump, onImport, vie
     if (!await confirm({ title: t.removeTitle, text: t.removeText(spec.name), action: t.remove, danger: true })) return
     try { await request('DELETE', `/flows/${encodeURIComponent(editor.id)}`); editor.forget(); toast(t.removed); go('flows') } catch (error) { toast(errorText(error), 'danger') }
   }
-  const download = () => {
-    const url = URL.createObjectURL(new Blob([`${JSON.stringify(sealDraft(spec), null, 2)}\n`], { type: 'application/json' }))
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `${spec.name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || editor.id}.json`
-    link.click()
-    URL.revokeObjectURL(url)
-  }
-  const upload = async (picked: File | undefined) => {
-    if (!picked) return
-    try {
-      const next = JSON.parse(await picked.text()) as unknown
-      if (!looksLikeFlow(next)) { toast(t.badFlow, 'danger'); return }
-      onImport(next)
-      toast(t.imported)
-    } catch { toast(t.badJson, 'danger') }
+  const download = async () => {
+    if (!viewed && !await editor.flush()) { toast(share.notSaved, 'danger'); return }
+    await downloadFlow(editor.id, viewed?.version)
   }
   const items: MenuItem[] = [
     { label: t.history, icon: History, onSelect: () => setDialog('history') },
-    { label: t.duplicate, icon: Copy, onSelect: () => void create({ ...spec, id: freshId('flow'), name: t.copyOf(spec.name).slice(0, 120) } as Flow['draft'], 'copy').then((made) => made && toast(t.duplicated)) },
-    { label: t.exportJson, icon: Download, onSelect: download },
-    ...(narrow ? [] : [{ label: t.importJson, icon: Upload, onSelect: () => file.current?.click() }, { label: t.editJson, icon: Braces, onSelect: () => setDialog('json') }]),
-    ...(live ? [{ label: t.stop, icon: CircleStop, onSelect: () => void stop() }] : []),
-    { label: t.remove, icon: Trash2, danger: true, onSelect: () => void remove() },
+    ...(canEdit ? [{ label: t.duplicate, icon: Copy, onSelect: () => void create({ ...spec, id: freshId('flow'), name: t.copyOf(spec.name).slice(0, 120) } as Flow['draft'], 'copy').then((made) => made && toast(t.duplicated)) }] : []),
+    { label: share.download, icon: Download, onSelect: () => void download() },
+    ...(canEdit ? [{ label: share.open, icon: FolderOpen, onSelect: file.pick }] : []),
+    ...(locked ? [] : [{ label: t.editJson, icon: Braces, onSelect: () => setDialog('json') }]),
+    ...(canEdit && live ? [{ label: t.stop, icon: CircleStop, onSelect: () => void stop() }] : []),
+    ...(canEdit ? [{ label: t.remove, icon: Trash2, danger: true, onSelect: () => void remove() }] : []),
   ]
   const saving = { saved: [t.saved, Check], dirty: [t.unsaved, null], saving: [t.saving, LoaderCircle], offline: [t.offline, CloudOff], conflict: [t.conflict, GitCompare], refused: [t.refused, CircleAlert] } as const
   const [saveText, SaveIcon] = saving[save]
@@ -314,24 +313,24 @@ function Header({ editor, faults, narrow, testing, onTest, onJump, onImport, vie
       <a className="btn btn--ghost btn--icon" href={href('flows')} aria-label={t.back} title={t.back}><ArrowLeft size={18} aria-hidden /></a>
       <div className="top__name">
         <span className="top__sizer" aria-hidden>{spec.name || t.flowName}</span>
-        <input size={1} value={viewed ? viewed.spec.name : spec.name} readOnly={narrow || !!viewed} aria-label={t.flowName} placeholder={t.flowName} maxLength={120} spellCheck={false}
+        <input size={1} value={viewed ? viewed.spec.name : spec.name} readOnly={locked || !!viewed} aria-label={t.flowName} placeholder={t.flowName} maxLength={120} spellCheck={false}
           onChange={(event) => { const name = event.target.value; editor.edit((current) => ({ ...current, name }), 'name') }} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} />
       </div>
       <div className="top__state">
         {live ? <Badge tone="ok">{t.live}</Badge> : <Badge>{editor.stopped ? t.stopped : t.draft}</Badge>}
-        {!narrow && (save === 'conflict' ? <button type="button" className="top__save" data-tone="danger" onClick={() => setDialog('conflict')}><GitCompare size={14} aria-hidden />{saveText}</button>
+        {!locked && (save === 'conflict' ? <button type="button" className="top__save" data-tone="danger" onClick={() => setDialog('conflict')}><GitCompare size={14} aria-hidden />{saveText}</button>
           : <span className="top__save" data-state={save} data-tone={save === 'refused' || save === 'offline' ? 'danger' : undefined}>{SaveIcon && <SaveIcon size={14} className={save === 'saving' ? 'spin' : undefined} aria-hidden />}{live && changed && save === 'saved' ? `${saveText}. ${t.changesWaiting}` : saveText}</span>)}
       </div>
       <div className="top__actions">
-        {faults.length > 0 && !viewed && !narrow && (
+        {faults.length > 0 && !viewed && !locked && (
           <Menu items={faults.map((problem, index) => ({ label: `${index + 1}. ${problem.text}`, onSelect: () => onJump(problem) }))}
             trigger={(props) => <button type="button" className="btn top__faults" {...props} onClick={(event) => { onJump(faults[0]); if (faults.length > 1) props.onClick(event) }}><CircleAlert size={16} aria-hidden />{t.toFix(faults.length)}</button>} />)}
         {tight ? <IconButton label={t.test} icon={Play} aria-pressed={testing} onClick={onTest} /> : <Button icon={Play} onClick={onTest} aria-pressed={testing}>{t.test}</Button>}
-        {!narrow && !viewed && <Button variant="primary" busy={busy} disabled={!!live && !changed} onClick={() => void publish()}>{busy ? t.publishing : live && !changed ? t.published : t.publish}</Button>}
+        {!locked && !viewed && <Button variant="primary" busy={busy} disabled={!!live && !changed} onClick={() => void publish()}>{busy ? t.publishing : live && !changed ? t.published : t.publish}</Button>}
         <Menu items={items} trigger={(props) => <IconButton label={t.more} icon={Ellipsis} {...props} />} />
       </div>
-      <input ref={file} type="file" accept="application/json,.json" hidden onChange={(event) => { void upload(event.target.files?.[0]); event.target.value = '' }} />
-      <HistoryDialog open={dialog === 'history'} onClose={() => setDialog(null)} versions={editor.versions} live={live?.version ?? null} canRestore={!narrow} onLook={(version) => { setDialog(null); onView(version) }} onRestore={(version) => { setDialog(null); onView(null); onImport(version.spec); toast(t.restoredVersion(version.version)) }} />
+      {file.input}
+      <HistoryDialog open={dialog === 'history'} onClose={() => setDialog(null)} versions={editor.versions} live={live?.version ?? null} canRestore={!locked} onLook={(version) => { setDialog(null); onView(version) }} onRestore={(version) => { setDialog(null); onView(null); onImport(version.spec); toast(t.restoredVersion(version.version)) }} />
       <JsonDialog open={dialog === 'json'} onClose={() => setDialog(null)} spec={spec} onApply={(next) => { onImport(next); setDialog(null) }} />
       <Dialog open={dialog === 'conflict'} onClose={() => setDialog(null)} title={t.conflictTitle} footer={<><Button onClick={() => { setDialog(null); void editor.resolve(false) }}>{t.takeTheirs}</Button><Button variant="primary" onClick={() => { setDialog(null); void editor.resolve(true) }}>{t.keepMine}</Button></>}>
         <p className="muted">{t.conflictText}</p></Dialog>

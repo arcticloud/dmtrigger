@@ -29,7 +29,8 @@ Port 8702 serves the panel and its API and is meant for the operator.
 | Anybody on the internet | Reach port 8701 through the HTTPS proxy | A webhook or a form without a valid Meta signature is rejected before its content is parsed. Request size, header time and the number of connections are limited. |
 | A person who writes or comments on Instagram | Send any text and tap buttons | A button works only for the person who received it. One person can start at most 30 automatic flow runs an hour, and a flow stops after 20 messages without an answer. STOP and a human takeover are checked again right before each message. |
 | A website open in the operator's browser | Nothing | The API needs a bearer token and does not use cookies. Other origins are refused unless they are listed in the settings, and the panel cannot be put into a frame. |
-| Somebody with an API token | What the scope of the token allows: `read`, `write` or `admin` | Tokens are stored as hashes and can be revoked one by one. |
+| Somebody with an API token | What the scope of the token allows: `read`, `operator`, `write` or `admin` | Tokens are stored as hashes and can be revoked one by one. |
+| Somebody with a key that works in all accounts | The same role in every account that has the same `panel_secret` and lists this one | The key itself never leaves its account. The browser carries a signed ticket, which works once, within a minute and for one address. It becomes a key that ends after 12 hours and cannot create other keys. Closing the first key ends it at once in every account that answers; the panel names the others. The owner of a single account cannot create a key for all of them. |
 | The author of a flow | Send messages, and make HTTPS requests to the hosts in `http_hosts` | Every other host is refused, and so are private addresses and redirects. |
 
 These parties are trusted completely:

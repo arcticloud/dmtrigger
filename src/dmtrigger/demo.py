@@ -11,12 +11,15 @@ import random
 import tempfile
 import threading
 import time
+from dataclasses import replace
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Callable
 
 from . import (api, api_tokens, broadcasts, contact_attributes, contacts, demo_media, flow_defs, inbox, messaging_profile,
-               segments, sequences)
+               moderation, payments, segments, sequences)
 from .config import Account, Limits, Secrets
+from .event_hooks import EventSender
 from .flow import Engine
 from .flow_spec import message_postbacks
 from .meta import Graph, Result
@@ -52,11 +55,14 @@ TEXT = {
         "fields": (("budget", "Budget", "number", []), ("city", "City", "text", []),
                    ("stage", "Stage", "enum", ["new", "talking", "won"])),
         "cities": ("Lisbon", "Berlin", "Austin", "Oslo"),
+        "stop_words": ["casino", "easy money"],
+        "spam": ("Best CASINO of the year, come in!", "Easy money without leaving home, ask me how",
+                 "Hi! I sell followers, telegram @fast_followers"),
         "comments": ("guide", "Guide please!", "guide 🙏", "I want the guide"),
         "asks": ("price", "What is the price?", "price for a small studio?"),
         "talk": ("Can we do Thursday?", "Do you also work with small shops?", "That helped a lot, thank you!"),
         "reply": "Yes, Thursday works. Does 3 pm suit you?", "note": "Prefers short calls, afternoon only.",
-        "segment": "Warm leads", "sequence": "After the guide",
+        "product": "Consultation", "segment": "Warm leads", "sequence": "After the guide",
         "steps": ("Did you get a chance to open the guide?", "One more idea that did not fit into the guide."),
         "cast": "New lesson is out", "cast_text": "The new lesson is out today. Want to take a look?",
         "cast_button": "Watch",
@@ -92,11 +98,14 @@ TEXT = {
         "fields": (("budget", "Бюджет", "number", []), ("city", "Город", "text", []),
                    ("stage", "Этап", "enum", ["Новая заявка", "Обсуждаем", "Купил"])),
         "cities": ("Казань", "Москва", "Тбилиси", "Алматы"),
+        "stop_words": ["казино", "лёгкие деньги"],
+        "spam": ("Лучшее КАЗИНО года, заходи!", "Легкие деньги, не выходя из дома, спроси меня как",
+                 "Привет! Продаю подписчиков, телеграм @fast_followers"),
         "comments": ("гайд", "Гайд, пожалуйста!", "гайд 🙏", "Хочу гайд"),
         "asks": ("цена", "Какая цена?", "цена для маленькой студии?"),
         "talk": ("Можем созвониться в четверг?", "А с маленькими магазинами вы работаете?", "Очень помогло, спасибо!"),
         "reply": "Да, в четверг могу. Тебе удобно в три часа?", "note": "Любит короткие созвоны, только после обеда.",
-        "segment": "Тёплые заявки", "sequence": "После гайда",
+        "product": "Консультация", "segment": "Тёплые заявки", "sequence": "После гайда",
         "steps": ("Получилось открыть гайд?", "Есть ещё одна мысль, которая не влезла в гайд."),
         "cast": "Вышел новый урок", "cast_text": "Сегодня вышел новый урок. Хочешь посмотреть?",
         "cast_button": "Смотреть",
@@ -395,6 +404,9 @@ def seed(store: Store, engine: Engine, worker: Worker, clock: _Clock, *, lang: s
 
     clock.at = max(clock(), end)
     settle()
+    moderation.save(store, {"mode": "dry", "words": t["stop_words"], "links": True}, now=clock())
+    for n, (username, text) in enumerate(zip(("lucky.777", "work.from.home", "fast_followers"), t["spam"])):
+        feed(_comment(str(20000000000000900 + n), username, text, 9000 + n, clock()))
     threads = inbox.list_threads(store, limit=50, offset=0)
     if threads:
         first = threads[0]["id"]
@@ -409,6 +421,33 @@ def seed(store: Store, engine: Engine, worker: Worker, clock: _Clock, *, lang: s
         "name": t["cast"], "filters": {"optin": "in"},
         "message": {"text": t["cast_text"], "buttons": [
             {"title": t["cast_button"], "url": "https://example.com/lesson"}]}}, now=clock())
+    _sell(store, t, now=clock())
+
+
+def _sell(store: Store, t: dict, *, now: float) -> None:
+    """A product and the payments of a few people. In a rehearsal flows open no orders, so they are opened here."""
+    payments.save_product(store, {
+        "id": "consultation", "title": t["product"], "provider": "stripe", "tag": "client",
+        "link": "https://buy.stripe.com/demo", "amount": "49.00", "currency": "USD"}, create=True, now=now)
+    runs = store.q("SELECT MAX(id) id, contact_id FROM flow_runs GROUP BY contact_id ORDER BY contact_id LIMIT 6")
+    with store.tx() as c:
+        for n, run in enumerate(runs):
+            at = now - (6 - n) * 7 * 3600
+            link = payments.open_order(c, "consultation", contact_id=run["contact_id"], run_id=run["id"],
+                                       flow_id="guide", node_id="offer", button_id="pay", now=at)
+            if n < 4:
+                order = link.partition("client_reference_id=")[2]
+                notice = payments.Notice(order, f"cs_demo_{n}", Decimal("49" if n else "39"), "USD")
+                payments.settle(c, "stripe", notice, now=at + 900)
+                if n == 3:                                  # and somebody pays twice
+                    payments.settle(c, "stripe", replace(notice, payment_id="cs_demo_again"), now=at + 960)
+
+
+class _DemoReceiver:
+    """Takes every test event of the demo; nothing leaves the computer."""
+
+    def request(self, *_args, **_kwargs) -> None:
+        return None
 
 
 def run(*, host: str = "127.0.0.1", port: int = 8702, lang: str = "en", static_dir: Path | None = None,
@@ -429,14 +468,25 @@ def run(*, host: str = "127.0.0.1", port: int = 8702, lang: str = "en", static_d
             out("Preparing a week of demo conversations...")
             seed(store, engine, worker, clock, lang=lang)
             clock.at = None
+            from .api_accounts import account_routes, closing
+            from .api_channel import channel_routes, describe
             from .api_media import MediaFeed
             from .cli import _control_routes
             from .connection import Connection
             connection = Connection(account, secrets, store, clock=clock)
+            # An address of the examples: nobody can pay in the demo.
+            shop = payments.Payments(store, {"stripe": "demo"}, "https://bot.example.com", worker.wake.set)
             server = api.make_server(host, port, store=store, wake=worker.wake.set, static_dir=static_dir,
-                                     routes=_control_routes(connection, MediaFeed(graph, store)))
+                                     routes=_control_routes(connection, MediaFeed(graph, store),
+                                                            channel_routes(account, graph, connection=False),
+                                                            lambda: describe(account, graph), payments=shop,
+                                                            accounts=account_routes(lambda: account, graph,
+                                                                                    secrets.panel_secret),
+                                                            tell=closing(lambda: account, secrets.panel_secret)))
             token = api_tokens.create_token(store, "demo", ["admin"], now=time.time())["token"]
+            sender = EventSender(store, lambda: account, dry_run=True, connect=lambda url: _DemoReceiver())
             threads = [threading.Thread(target=worker.run, name="worker", daemon=True),
+                       threading.Thread(target=sender.run, name="events", daemon=True),
                        threading.Thread(target=server.serve_forever, name="control", daemon=True)]
             for thread in threads:
                 thread.start()
@@ -449,6 +499,7 @@ def run(*, host: str = "127.0.0.1", port: int = 8702, lang: str = "en", static_d
                     pass
             except KeyboardInterrupt:
                 pass
+            sender.stop.set()
             worker.stop.set()
             worker.wake.set()
             server.shutdown()

@@ -193,8 +193,13 @@ def spec_from_json(d: dict) -> WordSpec:
     return parse_spec(d)
 
 
-def render_greeting(template: str, username: str | None) -> str:
-    """Insert the person's name. Without a name drop the placeholder and the comma before it."""
+def render_greeting(template: str, username: str | None, first_name: str | None = None) -> str:
+    """Insert the username, or the first name where a channel has no usernames (Messenger, WhatsApp).
+
+    Without a name drop the placeholder and the comma before it.
+    """
+    if not username and first_name and not _URLISH.search(first_name):
+        return template.replace(NAME, first_name)
     if username:
         # a dotted handle like "site.com" reads as a link; as a mention it does not
         name = "@" + username if _URLISH.search(username) else username

@@ -2,12 +2,15 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { ArrowDown, ArrowLeft, ArrowUpRight, CircleCheck, EllipsisVertical, ImageOff, Lock, MessageCircle, PanelRight, Pause, Play, Pointer, RotateCcw, SendHorizontal, StickyNote } from 'lucide-react'
 import { ApiError, request } from '../../client'
 import { useCommon, useMessages } from '../../i18n'
+import { useChannel } from '../../lib/channel'
 import { useResource } from '../../lib/data'
+import { useRole } from '../../lib/role'
 import { href } from '../../lib/router'
 import type { Contact, FailureReason, Message, MessageButton, MessageCard, MessageStatus, Note, Thread } from '../../types'
 import { Avatar, Button, Empty, IconButton, Menu, Notice, Segmented, Skeleton, useFeedback, type MenuItem } from '../../ui'
 import { draft, isPaused, loadAll, newKey, useMedia, useNow, useOutbox, usePersonName, useProblem, useReasons, useTranscript, useWhen, type Outgoing } from './api'
 import { T } from './texts'
+import { useSavedReplies } from './SavedReplies'
 import { pictureSrc } from '../../lib/picture'
 
 /** Instagram counts bytes, people count characters: 1000 bytes is 1000 latin or 500 cyrillic letters. */
@@ -35,6 +38,7 @@ export function Conversation({ thread, contact, news, onThread, onSent, onBack, 
   const nameOf = usePersonName()
   const problem = useProblem()
   const { toast } = useFeedback()
+  const { canAnswer } = useRole()
   const transcript = useTranscript(thread.id)
   const { items, sync, merge } = transcript
   const reasons = useReasons(thread.contact_id, items)
@@ -101,33 +105,35 @@ export function Conversation({ thread, contact, news, onThread, onSent, onBack, 
   const trouble: Partial<Record<MessageStatus, string>> = { failed: t.failed, expired: t.expired, cancelled: t.cancelled, unconfirmed: t.unconfirmed }
   const why: Record<FailureReason, string> = {
     window_closed: t.whyWindow, user_unavailable: t.whyPerson, comment_not_eligible: t.whyComment, other_app: t.whyOtherApp, no_permission: t.whyPermission,
-    not_connected: t.whyConnection, thread_refused: t.whyThread, rejected: t.whyRejected, not_sent: t.whyNotSent, internal_error: t.whyInternal,
+    not_connected: t.whyConnection, thread_refused: t.whyThread, rejected: t.whyRejected, not_sent: t.whyNotSent, too_long: t.whyLong, internal_error: t.whyInternal,
   }
   const author = { in: name, auto: t.auto, you: t.you, note: t.note }
 
   return (
-    <section className="chat" aria-label={name}>
-      <header className="chat__head">
-        <IconButton label={t.toInbox} icon={ArrowLeft} className="chat__back" onClick={onBack} />
-        <button type="button" className="person chat__person" onClick={onTogglePerson} aria-expanded={personOpen} title={personOpen ? t.hidePerson : t.showPerson}>
+    <section className="talk" aria-label={name}>
+      <header className="talk__head">
+        <IconButton label={t.toInbox} icon={ArrowLeft} className="talk__back" onClick={onBack} />
+        <button type="button" className="person talk__person" onClick={onTogglePerson} aria-expanded={personOpen} title={personOpen ? t.hidePerson : t.showPerson}>
           <Avatar name={name} size={38} />
           <span className="truncate">
             <span className="person__name truncate">{name}</span>
             {person?.username && person.first_name && <small className="faint truncate">@{person.username}</small>}
           </span>
         </button>
-        <div className="chat__actions">
-          <Button size="s" className="chat__close" icon={closed ? RotateCcw : CircleCheck} onClick={() => void setStatus()}>{closed ? t.reopen : t.close}</Button>
-          <Menu items={menu} trigger={(props) => <IconButton label={common.more} icon={EllipsisVertical} size="s" {...props} />} />
+        <div className="talk__actions">
+          {canAnswer && <>
+            <Button size="s" className="talk__close" icon={closed ? RotateCcw : CircleCheck} onClick={() => void setStatus()}>{closed ? t.reopen : t.close}</Button>
+            <Menu items={menu} trigger={(props) => <IconButton label={common.more} icon={EllipsisVertical} size="s" {...props} />} />
+          </>}
           <IconButton label={personOpen ? t.hidePerson : t.showPerson} icon={PanelRight} size="s" aria-pressed={personOpen} onClick={onTogglePerson} />
         </div>
       </header>
 
-      {transcript.error && !items ? <div className="chat__state"><Notice tone="danger" action={<Button size="s" onClick={transcript.retry}>{common.retry}</Button>}>{problem(transcript.error)}</Notice></div>
+      {transcript.error && !items ? <div className="talk__state"><Notice tone="danger" action={<Button size="s" onClick={transcript.retry}>{common.retry}</Button>}>{problem(transcript.error)}</Notice></div>
         : !items ? <ChatSkeleton />
           : <Scroller key={thread.id} entries={all} hasOlder={transcript.hasOlder} loadOlder={transcript.older}>
               {all.length === 0 && <Empty icon={StickyNote} title={t.noMessages} />}
-              {!transcript.hasOlder && all.length > 0 && <p className="chat__start">{t.start}</p>}
+              {!transcript.hasOlder && all.length > 0 && <p className="talk__start">{t.start}</p>}
               {all.map((entry, at) => {
                 const before = all[at - 1]
                 const after = all[at + 1]
@@ -144,7 +150,7 @@ export function Conversation({ thread, contact, news, onThread, onSent, onBack, 
                 const says = entry.side === 'note' ? t.noteOnly : waits ?? (entry.side === 'in' ? null : kind === 'comment' ? t.published : t.delivered)
                 return (
                   <div key={entry.id}>
-                    {newDay && <p className="chat__day"><span>{when.day(entry.at)}</span></p>}
+                    {newDay && <p className="talk__day"><span>{when.day(entry.at)}</span></p>}
                     <article className="msg" data-side={entry.side} data-kind={kind} data-first={first || undefined} data-last={last || undefined} data-waiting={waits && !problemText ? true : undefined}>
                       {first && by && <p className="msg__author">{kind === 'comment' && <MessageCircle size={13} aria-hidden />}{by}</p>}
                       <div className="msg__bubble"><span className="sr-only">{author[entry.side]}: </span>
@@ -157,7 +163,7 @@ export function Conversation({ thread, contact, news, onThread, onSent, onBack, 
                         <div className="msg__problem" data-tone={entry.kind === 'message' && entry.message.status === 'cancelled' ? 'quiet' : undefined} role={entry.kind === 'out' ? 'alert' : undefined}>
                           <span>{problemText}</span>
                           {(reason === 'no_permission' || reason === 'not_connected') && <a href={href('settings')}>{t.toSettings}</a>}
-                          {entry.kind === 'out' && (entry.item.final
+                          {canAnswer && entry.kind === 'out' && (entry.item.final
                             ? <><button type="button" onClick={() => { setToEdit({ text: entry.item.text }); outbox.drop(entry.item.key) }}>{t.editText}</button>
                               <button type="button" onClick={() => outbox.drop(entry.item.key)}>{t.remove}</button></>
                             : <button type="button" onClick={() => deliver(entry.item)}>{common.retry}</button>)}
@@ -169,16 +175,17 @@ export function Conversation({ thread, contact, news, onThread, onSent, onBack, 
               })}
             </Scroller>}
 
-      <Composer key={thread.id} threadId={thread.id} name={name} contact={contact} thread={thread} now={now} paused={paused}
+      {canAnswer ? <Composer key={thread.id} threadId={thread.id} name={name} contact={contact} thread={thread} now={now} paused={paused}
         toEdit={toEdit} onSend={send} onNote={addNote} onResume={() => void resume()} />
+        : <footer className="composer"><p className="composer__inner composer__closed"><Lock size={16} aria-hidden />{t.lookOnly}</p></footer>}
     </section>
   )
 }
 
 function ChatSkeleton() {
   return (
-    <div className="chat__scroll" aria-busy>
-      <div className="chat__inner chat__skeleton">
+    <div className="talk__scroll" aria-busy>
+      <div className="talk__inner talk__skeleton">
         {[52, 38, 60, 30, 46].map((width, at) => <div key={at} data-right={at % 2 ? true : undefined}><Skeleton height={at % 2 ? 40 : 62} width={`${width}%`} /></div>)}
       </div>
     </div>
@@ -292,19 +299,19 @@ function Scroller({ entries, hasOlder, loadOlder, children }: { entries: Entry[]
   }, [hasOlder, busy, loadOlder])
 
   return (
-    <div className="chat__body">
-      <div ref={ref} className="chat__scroll" tabIndex={0} role="log" aria-label={t.conversation}
+    <div className="talk__body">
+      <div ref={ref} className="talk__scroll" tabIndex={0} role="log" aria-label={t.conversation}
         onScroll={(event) => {
           measure()
           if (event.currentTarget.scrollTop < 200) void older()
         }}>
-        <div ref={inner} className="chat__inner">
-          {hasOlder && <p className="chat__start" aria-live="polite">{busy ? t.loadingOlder : <button type="button" onClick={() => void older()}>{t.older}</button>}</p>}
+        <div ref={inner} className="talk__inner">
+          {hasOlder && <p className="talk__start" aria-live="polite">{busy ? t.loadingOlder : <button type="button" onClick={() => void older()}>{t.older}</button>}</p>}
           {children}
         </div>
       </div>
       {away && (
-        <button type="button" className="chat__down" data-new={unseen > 0 || undefined} aria-label={unseen ? t.newMessages(unseen) : t.toBottom} title={t.toBottom} onClick={() => down(true)}>
+        <button type="button" className="talk__down" data-new={unseen > 0 || undefined} aria-label={unseen ? t.newMessages(unseen) : t.toBottom} title={t.toBottom} onClick={() => down(true)}>
           {unseen > 0 && t.newMessages(unseen)}<ArrowDown size={16} aria-hidden />
         </button>
       )}
@@ -343,6 +350,7 @@ function Composer({ threadId, name, contact, thread, now, paused, toEdit, onSend
   }, [text, mode])
 
   const note = mode === 'note'
+  const { window_hours } = useChannel()
   const end = thread.window_closes_at
   const left = end === null ? 0 : end - SEND_MARGIN - now
   const stopped = contact?.optin === 'out'
@@ -352,6 +360,7 @@ function Composer({ threadId, name, contact, thread, now, paused, toEdit, onSend
   const perChar = text.length ? size / text.length : 1
   const over = size > limit
   const ready = !!text.trim() && !over && !busy && !blocked
+  const saved = useSavedReplies({ text, setText, enabled: !note && !blocked, box, firstName: (contact ?? thread.contact)?.first_name, touch })
 
   const submit = async () => {
     if (!ready) return
@@ -381,15 +390,19 @@ function Composer({ threadId, name, contact, thread, now, paused, toEdit, onSend
           ) : (
             <textarea ref={box} rows={1} value={text} placeholder={note ? t.notePlaceholder : t.placeholder} aria-label={note ? t.note : t.reply}
               aria-invalid={over || undefined} onChange={(event) => setText(event.target.value)}
+              {...saved.field}
               onKeyDown={(event) => {
+                if (saved.onKeyDown(event)) return
                 // A phone keyboard has no Shift + Enter, so there Enter is a new line and the button sends.
                 if (event.key !== 'Enter' || event.shiftKey || touch || event.nativeEvent.isComposing) return
                 event.preventDefault()
                 void submit()
               }} />
           )}
+          {saved.list}
           <div className="composer__bar">
             <Segmented label={t.kind} value={mode} onChange={switchTo} options={[{ value: 'reply', label: t.reply }, { value: 'note', label: t.note }]} />
+            {saved.button}
             <span className="composer__count" data-over={over || undefined} role={over ? 'alert' : undefined}>
               {over ? t.tooLong(Math.ceil((size - limit) / perChar)) : size > limit * .8 ? t.left(Math.floor((limit - size) / perChar)) : ''}
             </span>
@@ -398,11 +411,12 @@ function Composer({ threadId, name, contact, thread, now, paused, toEdit, onSend
         </div>
         {!blocked && !note && contact && (
           <p className="composer__hint">
-            <span data-soon={left < 3600 || undefined}>{left >= 3600 ? t.hoursLeft(Math.floor(left / 3600)) : t.minutesLeft(Math.max(1, Math.floor(left / 60)))}</span>
+            {window_hours && <span data-soon={left < 3600 || undefined}>{left >= 3600 ? t.hoursLeft(Math.floor(left / 3600)) : t.minutesLeft(Math.max(1, Math.floor(left / 60)))}</span>}
             {!paused && <> {t.willPause}</>}
           </p>
         )}
       </div>
+      {saved.dialog}
     </footer>
   )
 }

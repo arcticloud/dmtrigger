@@ -1,9 +1,13 @@
 """The demo replays real webhooks, so it doubles as a smoke test of the whole product."""
+import json
+import queue
+import threading
 import time
+import urllib.request
 
 import pytest
 
-from dmtrigger import analytics, broadcasts, demo, inbox, messaging_profile
+from dmtrigger import analytics, broadcasts, demo, flow_defs, inbox, messaging_profile, variants
 from dmtrigger.config import Account, Limits, Secrets
 from dmtrigger.flow import Engine
 from dmtrigger.flow_spec import parse_spec
@@ -41,6 +45,11 @@ def test_demo_seeds_a_working_week(tmp_path, lang):
         guide = analytics.flow_stats(store, "guide", since=clock() - 8 * demo.DAY, until=clock() + 1)
         public = guide["nodes"]["public"]
         assert public["visits"] == public["delivered"] == guide["runs"] and public["errors"] == 0
+        greetings = variants.compare(store, flow_defs.get_flow(store, "guide"), "pick",
+                                     "button:hello_1/get,hello_2/get,hello_3/get", since=clock() - 8 * demo.DAY, until=clock() + 1)
+        (greeting,) = greetings["results"]
+        assert greeting["people"] == guide["runs"] and greeting["reached"] == guide["clicks"] > 5
+        assert all(way["people"] for way in greeting["variants"])
         sources = {row["source"] for row in store.q("SELECT source FROM flow_runs WHERE flow_id='price'")}
         assert {"ref_link", "starter", "menu"} <= sources
         profile = messaging_profile.view(store)
@@ -56,3 +65,25 @@ def test_condition_can_branch_on_contact_tags():
     rule = {"field": "contact.tags", "op": "contains", "value": "client"}
     assert matches(rule, {"contact": {"tags": ["client", "lead"]}})
     assert not matches(rule, {"contact": {"tags": ["lead"]}})
+
+
+def test_demo_serves_accounts_and_has_no_calendar_address(tmp_path):
+    from urllib.request import Request, urlopen
+
+    lines, stop = queue.Queue(), threading.Event()
+    thread = threading.Thread(target=demo.run, kwargs={"port": 0, "static_dir": tmp_path, "out": lines.put, "stop": stop},
+                              daemon=True)
+    thread.start()
+    try:
+        link = next(line for line in iter(lambda: lines.get(timeout=60), None) if line.startswith("Open "))
+        base, token = link.removeprefix("Open ").split("/#token=")
+
+        def read(path):
+            with urlopen(Request(f"{base}/api/v1{path}", headers={"Authorization": f"Bearer {token}"}), timeout=10) as answer:
+                return json.load(answer)["data"]
+
+        assert read("/accounts")
+        assert read("/bookings/feed")["available"] is False
+    finally:
+        stop.set()
+        thread.join(20)

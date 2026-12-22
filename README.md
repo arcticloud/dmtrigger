@@ -13,6 +13,20 @@ conversations stay in a database on your server.
 
 ![A comment under a reel, the answer in direct messages, the contact card](docs/images/how.webp)
 
+## Where it answers
+
+| Place | What it does there | How to connect |
+|---|---|---|
+| **Instagram** | Comments, stories, live videos and direct messages | [Guide](docs/meta-setup.md) |
+| **Telegram** | A private chat with your bot, with a check whether the person follows your channel | [Guide](docs/channels/telegram.md) |
+| **Messenger** | Comments under the posts of your Facebook Page and its messages | [Guide](docs/channels/messenger.md) |
+| **WhatsApp** | Messages to your business number, through the official Cloud API | [Guide](docs/channels/whatsapp.md) |
+| **Your website** | A small chat window that you add with one line | [Guide](docs/channels/web.md) |
+
+The scenarios, the inbox and the panel are the same everywhere, and several accounts can share one panel. TikTok, VK and
+MAX are written too, but nobody has tried them on a live account yet: [TikTok](docs/channels/tiktok.md),
+[VK](docs/channels/vk.md), [MAX](docs/channels/max.md).
+
 ## Sixteen ready scenarios
 
 You do not have to build a conversation from an empty page. Pick a scenario, write your own word and links, and read the
@@ -146,11 +160,13 @@ DM Trigger follows Meta's limits: one private reply per comment, and messages on
 or tapped a button. If the program is interrupted in the middle of a send, it does not repeat that message, so nobody
 gets it twice.
 
-Instagram only for now. Other messengers are planned.
+Telegram, Messenger, WhatsApp and the website chat were tried live in December 2026. AI answers and payments in the chat are
+covered by automated tests only.
 
 ## Documentation
 
-- [Connect your Instagram account](docs/meta-setup.md)
+- [Connect your Instagram account](docs/meta-setup.md) or [another place](docs/channels.md)
+- [Answers by AI](docs/ai-answers.md) and [payments in the chat](docs/payments.md)
 - [Meta App Review](docs/app-review.md), if you connect accounts of other people
 - [Flow format](docs/flow-schema.md) and [API](docs/openapi.yaml)
 - [How Meta's API behaves](docs/meta-protocol.md)

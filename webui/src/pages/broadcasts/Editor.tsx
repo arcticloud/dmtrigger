@@ -6,6 +6,7 @@ import { useDebounced, useErrorText, useResource } from '../../lib/data'
 import { go } from '../../lib/router'
 import type { Broadcast } from '../../types'
 import { Button, Dialog, IconButton, Input, Notice, Segmented, Skeleton, useFeedback } from '../../ui'
+import { useChannel } from '../../lib/channel'
 import { dropKeptDraft, useAccountName, useKeptDraft, useLast, usePolling } from '../../ui/hooks'
 import { ChatPreview, MessageEditor, messageReady } from '../../ui/Message'
 import { AudiencePicker } from './AudiencePicker'
@@ -21,6 +22,7 @@ const M = messages({
     canGet: (n: number): string => n === 1 ? 'person can get it right now' : 'people can get it right now', agreed: (people: string) => `${people} agreed to messages and match.`,
     tooOld: (n: string) => `${n} of them last wrote more than 24 hours ago, or you are talking to them yourself.`, all: 'All of them wrote recently.',
     rule: 'Instagram allows a message only to people who wrote to you or tapped a button in the last 24 hours. So this number is smaller than all your contacts and changes by the hour.',
+    leftOut: (n: string) => `The bot does not write to ${n} of them, because you are talking to them yourself.`, nobodyFree: 'Nobody matches at this moment. The people are chosen again right before the start.',
     preview: 'What the person will see', noCount: 'Could not count the people.',
     checkTitle: 'Send this broadcast?', to: 'To', message: 'Message', at: 'When', rightAway: 'Right away', about: (people: string) => `${people} right now, the number may change by then`,
     send: (people: string) => `Send to ${people}`, plan: 'Schedule', nobody: 'Nobody can get this message right now. Choose other people, or send it when someone has written to you.',
@@ -36,6 +38,7 @@ const M = messages({
     canGet: (n: number) => plural(n, 'человек может получить её прямо сейчас', 'человека могут получить её прямо сейчас', 'человек могут получить её прямо сейчас'), agreed: (people: string) => `Согласились на сообщения и подходят: ${people}.`,
     tooOld: (n: string) => `Из них ${n} писали больше 24 часов назад, или вы переписываетесь с ними сами.`, all: 'Все они писали недавно.',
     rule: 'Instagram разрешает писать только тем, кто написал вам или нажал на кнопку за последние 24 часа. Поэтому это число меньше, чем все контакты, и меняется каждый час.',
+    leftOut: (n: string) => `Из них ${n} бот пропустит, потому что вы переписываетесь с ними сами.`, nobodyFree: 'Сейчас под условия никто не подходит. Прямо перед отправкой бот выберет людей заново.',
     preview: 'Что увидит человек', noCount: 'Не получилось посчитать людей.',
     checkTitle: 'Отправить рассылку?', to: 'Кому', message: 'Сообщение', at: 'Когда', rightAway: 'Сразу', about: (people: string) => `сейчас это ${people}, к отправке число может измениться`,
     send: (people: string) => `Отправить: ${people}`, plan: 'Запланировать', nobody: 'Сейчас это сообщение никто не может получить. Выберите других людей или отправьте его, когда вам кто-нибудь напишет.',
@@ -102,6 +105,7 @@ export function Editor({ broadcast, known, onSent }: { broadcast: Broadcast; kno
   const count = useResource(`count:${id}:${JSON.stringify([segment, filters])}`, (signal) => dryRun(id, signal))
   usePolling(count.reload, 60_000)
   const account = useAccountName()
+  const { window_hours } = useChannel()
 
   const at = plan.when === 'now' ? null : new Date(`${plan.date}T${plan.time}`).getTime() / 1000
   const wrongTime = at !== null && (!planned || moved) && !(at > Date.now() / 1000)
@@ -190,7 +194,7 @@ export function Editor({ broadcast, known, onSent }: { broadcast: Broadcast; kno
             <dt>{t.at}</dt><dd>{at ? <>{format.dateTime(at)}<span>{format.ago(at)}</span></> : t.rightAway}</dd>
             <dt>{t.message}</dt><dd><ChatPreview label={t.message} account={account} fields={known.fields} items={[{ id, message: draft.message }]} /></dd>
           </dl>
-          {check.eligible === 0 ? <Notice tone="warn">{at ? t.nobodyLater : t.nobody}</Notice> : !at && <p className="field__hint">{t.noUndo}</p>}
+          {check.eligible === 0 ? <Notice tone="warn">{at ? window_hours ? t.nobodyLater : t.nobodyFree : t.nobody}</Notice> : !at && <p className="field__hint">{t.noUndo}</p>}
         </>}
       </Dialog>
     </div>
@@ -200,6 +204,7 @@ export function Editor({ broadcast, known, onSent }: { broadcast: Broadcast; kno
 const Part = ({ title, children }: { title: string; children: ReactNode }) => <section className="part"><h2>{title}</h2><div className="part__body">{children}</div></section>
 
 function Count({ count, failed }: { count?: DryRun; failed: boolean }) {
+  const { window_hours } = useChannel()
   const t = useMessages(M)
   const format = useFormat()
   const people = usePeople()
@@ -209,8 +214,8 @@ function Count({ count, failed }: { count?: DryRun; failed: boolean }) {
   return (
     <div className="count" data-stale={!count || undefined} role="status">
       <p><strong>{format.number(shown.eligible)}</strong> {t.canGet(shown.eligible)}</p>
-      <p className="muted">{t.agreed(people(shown.matched))} {shown.excluded > 0 ? t.tooOld(format.number(shown.excluded)) : shown.matched > 0 && t.all}</p>
-      <p className="faint">{t.rule}</p>
+      <p className="muted">{t.agreed(people(shown.matched))} {shown.excluded > 0 ? (window_hours ? t.tooOld : t.leftOut)(format.number(shown.excluded)) : !!window_hours && shown.matched > 0 && t.all}</p>
+      {window_hours && <p className="faint">{t.rule}</p>}
     </div>
   )
 }

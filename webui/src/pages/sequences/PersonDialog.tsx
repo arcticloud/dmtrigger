@@ -3,11 +3,12 @@ import { useState } from 'react'
 import { ArrowLeft, Search } from 'lucide-react'
 import { call } from '../../client'
 import { messages, useCommon, useFormat, useMessages } from '../../i18n'
+import { useChannel } from '../../lib/channel'
 import { useDebounced, useErrorText, useResource } from '../../lib/data'
 import type { Contact, Sequence } from '../../types'
 import { Avatar, Button, Dialog, Empty, Input, Notice, Skeleton, useFeedback } from '../../ui'
 import { useLast } from '../../ui/hooks'
-import { check, DAY, join, lastPass, leave } from './model'
+import { check, join, lastPass, leave } from './model'
 
 const M = messages({
   en: {
@@ -20,7 +21,7 @@ const M = messages({
     failed: (at: string) => `Last time this person did not get all the messages. They joined on ${at}.`,
     window_closed: 'More than 24 hours had passed since they last wrote or tapped a button, and Instagram did not allow another message.', rejected: 'Instagram refused to deliver a message to them.',
     unconfirmed: 'Instagram did not say whether a message arrived. The bot did not send it again, so that they would not get it twice.', not_connected: 'Instagram no longer accepted the access of your account. Check the connection in Settings.',
-    opted_out: 'They asked not to write to them, or their contact was deleted.', sequence_off: 'The sequence was switched off or deleted while they were in it.', not_sent: 'A message could not be sent from the server.',
+    opted_out: 'They asked not to write to them, or their contact was deleted.', sequence_off: 'The sequence was switched off or deleted while they were in it.', mailings_not_allowed: 'Instagram allows sequences only under a contract, and it was not confirmed on the server at that time.', not_sent: 'A message could not be sent from the server.',
   },
   ru: {
     title: 'Проверка на человеке', search: 'Имя или ник', none: 'Никого не нашлось', noneText: 'Люди появляются здесь, когда пишут вам или оставляют комментарий.', noName: 'Без имени',
@@ -32,7 +33,7 @@ const M = messages({
     failed: (at: string) => `В прошлый раз человек получил не все сообщения. В цепочку он попал ${at}.`,
     window_closed: 'С его последнего сообщения или нажатия на кнопку прошло больше 24 часов, и Instagram не разрешил писать дальше.', rejected: 'Instagram отказался доставить ему сообщение.',
     unconfirmed: 'Instagram не ответил, дошло ли сообщение. Бот не стал отправлять его снова, чтобы оно не пришло дважды.', not_connected: 'Instagram перестал принимать доступ вашего аккаунта. Проверьте подключение в настройках.',
-    opted_out: 'Он попросил ему не писать, или его контакт удалили.', sequence_off: 'Цепочку выключили или удалили, пока он её проходил.', not_sent: 'Серверу не удалось отправить сообщение.',
+    opted_out: 'Он попросил ему не писать, или его контакт удалили.', sequence_off: 'Цепочку выключили или удалили, пока он её проходил.', mailings_not_allowed: 'Instagram разрешает цепочки только по договору, а на сервере он тогда не был отмечен.', not_sent: 'Серверу не удалось отправить сообщение.',
   },
 })
 
@@ -48,12 +49,12 @@ export function PersonDialog({ open, onClose, sequence, dirty }: { open: boolean
   )
 }
 
-function useNameOf() {
+export function useNameOf() {
   const t = useMessages(M)
-  return (person: Contact) => person.first_name || (person.username ? `@${person.username}` : t.noName)
+  return (person: Pick<Contact, 'first_name' | 'username'>) => person.first_name || (person.username ? `@${person.username}` : t.noName)
 }
 
-function Picker({ onPick }: { onPick: (person: Contact) => void }) {
+export function Picker({ onPick }: { onPick: (person: Contact) => void }) {
   const t = useMessages(M)
   const errorText = useErrorText()
   const nameOf = useNameOf()
@@ -88,7 +89,8 @@ function Verdict({ person, sequence, onBack, onDone }: { person: Contact; sequen
   // Only an addition to the answer above: when it does not load, the dialog works without it.
   const last = useResource('last-pass', (signal) => lastPass(sequence.key, person.id, signal)).data
   const now = Date.now() / 1000
-  const closes = (person.last_user_action_at ?? 0) + DAY
+  const { window_hours } = useChannel()
+  const closes = window_hours ? (person.last_user_action_at ?? 0) + window_hours * 3600 : Infinity
   const reason = sequence.active === false ? t.off : person.optin === 'out' ? t.out : closes <= now ? t.old : t.paused
   const act = async (kind: 'add' | 'drop') => {
     setBusy(kind)

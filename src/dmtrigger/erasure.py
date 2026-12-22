@@ -18,8 +18,18 @@ import json
 from typing import Any
 
 from . import analytics
-from .contacts import _NONTERMINAL_FLOW_STATES, _check_id, contact_hash
+from .contacts import _NONTERMINAL_FLOW_STATES, _check_id, contact_hash, derived_id, erased_since
 from .store import Store
+
+# What an event keeps without its person. A group is random and stands for one run of a flow: opened links and the
+# branches of a random split are counted in runs. The column run_group stays as it is.
+_FORGET_EVENT = (
+    "UPDATE events SET contact_id = NULL, event_key = NULL, meta = CASE WHEN type = 'link_clicked' THEN "
+    "json_object('group', json_extract(meta, '$.group'), 'started_at', json_extract(meta, '$.started_at')) "
+    "WHEN type = 'split_tag' THEN json_object('tag', json_extract(meta, '$.tag')) "
+    "WHEN type = 'node_visited' AND json_extract(meta, '$.variant') IS NOT NULL THEN "
+    "json_object('variant', json_extract(meta, '$.variant'), 'version', json_extract(meta, '$.version')) "
+    "ELSE '{}' END")
 
 
 def erase_contact(db: Store, igsid: str, *, now: float) -> bool:
@@ -40,8 +50,9 @@ def has_account_data(db: Store) -> bool:
 def erase_account(db: Store, *, now: float) -> None:
     """Another Instagram account takes over: drop the people, conversations and numbers of the previous one.
 
-    Ids of people are valid for one account only. Words, flows, tags, fields, segments, sequences and the texts of
-    broadcasts stay. A STOP stays as a hash, in case the previous account comes back.
+    Ids of people are valid for one account only. Words, flows, tags, fields, segments, sequences, the working
+    hours, the services people book and the texts of broadcasts stay. A STOP stays as a hash, in case the previous
+    account comes back.
     """
     with db.tx() as c:
         stopped = c.execute("SELECT contact_id FROM contact_optins WHERE optin = 'out'").fetchall()
@@ -60,12 +71,18 @@ def erase_account(db: Store, *, now: float) -> None:
         c.execute("DELETE FROM jobs WHERE status <> 'sending' AND kind <> 'meta_request'")
         for table in ("run_buttons", "flow_runs", "sequence_subscriptions", "messages", "thread_notes", "threads",
                       "contact_tags", "contact_fields", "contact_optins", "contact_arrivals", "contacts", "sends",
-                      "comment_claims", "flows", "seen_events", "inbox", "media_home"):
+                      "comment_claims", "held_comments", "flows", "seen_events", "inbox", "media_home",
+                      "channel_contacts", "channel_aliases", "channel_payloads", "draw_entries", "draws",
+                      "tracked_links", "hidden_comments", "payments", "event_hook_deliveries", "web_sessions",
+                      "web_messages", "bookings"):
             c.execute(f"DELETE FROM {table}")
+        # the flows stay published, and the next post is now one of the new account
+        c.execute("UPDATE trigger_media SET since = ?, media_id = NULL, bound_at = NULL, counts_from = NULL", (now,))
         c.execute("UPDATE broadcasts SET status = 'cancelled', finished_at = ? "
                   "WHERE status IN ('scheduled', 'running', 'paused')", (now,))
         c.execute("DELETE FROM account_state WHERE key IN "
-                  "('refusals', 'pause_private_until', 'catchup_next_due', 'connection_former_ids', 'data_account')")
+                  "('refusals', 'pause_private_until', 'catchup_next_due', 'connection_former_ids', 'data_account', "
+                  "'payment_notifications', 'booking_feed')")
     db.q("PRAGMA wal_checkpoint(TRUNCATE)")
 
 
@@ -87,14 +104,25 @@ def forget_older(db: Store, before: float, *, igsid: str | None = None) -> None:
     for table, where, change in (
         ("messages", "created_at < :before AND status <> 'queued'" + (threads or last), "DELETE FROM messages"),
         ("thread_notes", "created_at < :before" + (threads or notes), "DELETE FROM thread_notes"),
-        ("events", "at < :before AND contact_id IS NOT NULL" + person,
-         "UPDATE events SET contact_id = NULL, event_key = NULL, meta = '{}'"),
+        ("events", "at < :before AND contact_id IS NOT NULL" + person, _FORGET_EVENT),
+        # the bare row stays a little longer (Engine.housekeeping), so that polling does not find the comment again
+        ("bookings", "CASE state WHEN 'cancelled' THEN COALESCE(cancelled_at, ends_at) ELSE ends_at END < :before "
+         "AND (contact_id IS NOT NULL OR note IS NOT NULL)" + person,
+         "UPDATE bookings SET contact_id = NULL, run_id = NULL, note = NULL"),
+        ("hidden_comments", "created_at < :before AND text <> '' AND state <> 'queued'" + person,
+         "UPDATE hidden_comments SET text = '', contact_id = NULL"),
+        ("web_messages", "created_at < :before" + person.replace("contact_id", "visitor"), "DELETE FROM web_messages"),
         ("jobs", "updated_at < :before AND status NOT IN ('pending', 'sending') AND params <> '{}' "
          "AND kind NOT IN ('broadcast_fanout', 'meta_request')" + (
              person and " AND (contact_id = :igsid OR flow_id IN (SELECT id FROM flows WHERE igsid = :igsid))"),
          "UPDATE jobs SET params = '{}'"),
         ("flow_runs", "updated_at < :before AND state IN ('done', 'failed', 'cancelled') "
-         f"AND data <> {run_data}" + person, f"UPDATE flow_runs SET data = {run_data}"),
+         f"AND (data <> {run_data} OR run_group IS NOT NULL)" + person,
+         f"UPDATE flow_runs SET data = {run_data}, run_group = NULL"),
+        # nobody pressed the button for so long: without the group the old events do not lead back to the person
+        ("flow_runs", "updated_at < :before AND state = 'waiting' AND run_group IS NOT NULL" + person,
+         "UPDATE flow_runs SET run_group = NULL"),
+        ("event_hook_deliveries", "created_at < :before" + person, "DELETE FROM event_hook_deliveries"),
     ):
         done = 0
         while True:                                  # short transactions: webhooks are stored in between
@@ -105,6 +133,18 @@ def forget_older(db: Store, before: float, *, igsid: str | None = None) -> None:
             if not ids:
                 break
             done, changed = ids[-1][0], True
+    with db.tx() as c:                               # the address in a message that was sent keeps working
+        changed |= c.execute("UPDATE tracked_links SET contact_id = NULL, run_id = NULL "
+                             "WHERE created_at < :before AND contact_id IS NOT NULL" + person,
+                             {"before": before, "igsid": igsid}).rowcount > 0
+        # the owner needs the sums for the books; payment_hash still tells a repeated notification. A payment that came
+        # later brings a new number and no person
+        changed |= c.execute("UPDATE payments SET contact_id = NULL, run_id = NULL, payment_id = NULL "
+                             "WHERE COALESCE(paid_at, created_at) < :before "
+                             "AND COALESCE(contact_id, run_id, payment_id) IS NOT NULL" + person,
+                             {"before": before, "igsid": igsid}).rowcount > 0
+        changed |= c.execute("DELETE FROM web_sessions WHERE last_at < :before" + person.replace("contact_id", "visitor"),
+                             {"before": before, "igsid": igsid}).rowcount > 0
     if changed:
         db.q("PRAGMA wal_checkpoint(TRUNCATE)")
 
@@ -113,20 +153,35 @@ def _erase(c: Any, igsid: str, now: float) -> bool:
     opted_out = c.execute(
         "SELECT 1 FROM contact_optins WHERE contact_id = ? AND optin = 'out'", (igsid,)
     ).fetchone() is not None
+    names = _channel_names(c, igsid)
+    aliases = [row[0] for row in c.execute("SELECT alias FROM channel_aliases WHERE contact_id = ?", (igsid,))]
     touched = _scrub_jobs(c, igsid, now)             # first: it finds jobs through runs, flows and events
     touched += _scrub_events(c, igsid)
     touched += _delete_profile(c, igsid)
     touched += _scrub_legacy(c, igsid, now)
-    touched += _scrub_inbox(c, igsid)
+    for name in names:
+        touched += _scrub_inbox(c, name)
     if not touched:
         return False
-    c.execute(
+    # under any of these ids a late webhook could bring the person back
+    others = {derived_id(alias) for alias in aliases} - {igsid}
+    c.executemany(
         "INSERT INTO erased_contacts (id_hash, erased_at, opted_out) VALUES (?, ?, ?) "
         "ON CONFLICT(id_hash) DO UPDATE SET erased_at = excluded.erased_at, "
         "opted_out = MAX(erased_contacts.opted_out, excluded.opted_out)",
-        (contact_hash(igsid), now, int(opted_out)),
+        [(contact_hash(name), now, int(opted_out)) for name in {igsid, *others}],
     )
+    for other in others:                             # wrote as two people before the channel told they are one
+        if c.execute("SELECT 1 FROM contacts WHERE igsid = ?", (other,)).fetchone():
+            _erase(c, other, now)
     return True
+
+
+def _channel_names(c: Any, igsid: str) -> set[str]:
+    """Every id under which raw webhooks may know the person."""
+    rows = c.execute("SELECT stable_id, address FROM channel_contacts WHERE contact_id = ? "
+                     "UNION SELECT alias, alias FROM channel_aliases WHERE contact_id = ?", (igsid, igsid)).fetchall()
+    return {igsid, *(name for row in rows for name in row)}
 
 
 def _scrub_jobs(c: Any, igsid: str, now: float) -> int:
@@ -175,9 +230,7 @@ def _scrub_fanout_cursors(c: Any, igsid: str) -> int:
 
 
 def _scrub_events(c: Any, igsid: str) -> int:
-    return c.execute(
-        "UPDATE events SET contact_id = NULL, event_key = NULL, meta = '{}' WHERE contact_id = ?", (igsid,)
-    ).rowcount
+    return c.execute(f"{_FORGET_EVENT} WHERE contact_id = ?", (igsid,)).rowcount
 
 
 def _delete_profile(c: Any, igsid: str) -> int:
@@ -186,6 +239,9 @@ def _delete_profile(c: Any, igsid: str) -> int:
     deleted = 0
     for statement in (
         f"DELETE FROM run_buttons WHERE run_id IN {runs}",
+        "DELETE FROM channel_payloads WHERE EXISTS (SELECT 1 FROM flow_runs r WHERE r.contact_id = ? "
+        "AND payload GLOB 'dmtrigger2:' || r.id || ':*')",
+        "DELETE FROM tracked_links WHERE contact_id = ?",
         "DELETE FROM flow_runs WHERE contact_id = ?",
         "DELETE FROM sequence_subscriptions WHERE contact_id = ?",
         f"DELETE FROM messages WHERE thread_id IN {thread}",
@@ -194,8 +250,20 @@ def _delete_profile(c: Any, igsid: str) -> int:
         "DELETE FROM contact_tags WHERE contact_id = ?",
         "DELETE FROM contact_fields WHERE contact_id = ?",
         "DELETE FROM contact_optins WHERE contact_id = ?",
+        "DELETE FROM event_hook_deliveries WHERE contact_id = ?",
         "DELETE FROM contacts WHERE igsid = ?",
+        "DELETE FROM held_comments WHERE contact_id = ?",
+        "DELETE FROM channel_contacts WHERE contact_id = ?",
+        "DELETE FROM channel_aliases WHERE contact_id = ?",
+        "DELETE FROM channel_payloads WHERE token = 'contact:' || ?",      # what a channel noted about the person
+        "DELETE FROM hidden_comments WHERE contact_id = ?",
+        "DELETE FROM payments WHERE contact_id = ?",                       # a later notification finds no order
+        "DELETE FROM web_sessions WHERE visitor = ?",                      # the key in the browser stops working
+        "DELETE FROM web_messages WHERE visitor = ?",
         "UPDATE contact_arrivals SET contact_id = NULL WHERE contact_id = ?",
+        "UPDATE draw_entries SET contact_id = NULL WHERE contact_id = ?",   # numbers and places of a draw stay
+        # the time stays taken
+        "UPDATE bookings SET contact_id = NULL, run_id = NULL, note = NULL WHERE contact_id = ?",
     ):
         deleted += c.execute(statement, (igsid,)).rowcount
     return deleted
@@ -211,10 +279,11 @@ def _scrub_legacy(c: Any, igsid: str, now: float) -> int:
     ).rowcount
     touched += c.execute("UPDATE sends SET igsid = NULL WHERE igsid = ?", (igsid,)).rowcount
     touched += c.execute("DELETE FROM comment_claims WHERE igsid = ?", (igsid,)).rowcount
-    # a press without a message id is remembered as pb:<id>:<payload>:<time>
-    touched += c.execute(
-        "DELETE FROM seen_events WHERE key >= ? AND key < ?", (f"pb:{igsid}:", f"pb:{igsid};")
-    ).rowcount
+    # a press without a message id is remembered as pb:<id>:<payload>:<time>, a Telegram message as mid:<id>:<number>
+    for kind in ("pb", "mid"):
+        touched += c.execute(
+            "DELETE FROM seen_events WHERE key >= ? AND key < ?", (f"{kind}:{igsid}:", f"{kind}:{igsid};")
+        ).rowcount
     row = c.execute("SELECT value FROM account_state WHERE key = 'refusals'").fetchone()
     refusals = json.loads(row[0]) if row else []
     if any(item[1] == igsid for item in refusals):
@@ -232,6 +301,16 @@ def _mentions(value: Any, igsid: str) -> bool:
     return type(value) in (str, int) and str(value) == igsid
 
 
+def _shared_change(item: Any, igsid: str) -> Any:
+    """WhatsApp puts messages of several people into one change: take out only this person's."""
+    value = item.get("value") if isinstance(item, dict) else None
+    if not isinstance(value, dict) or value.get("messaging_product") != "whatsapp":
+        return item
+    return {**item, "value": {key: [part for part in parts if not _mentions(part, igsid)]
+                              if key in ("contacts", "messages", "statuses") and isinstance(parts, list) else parts
+                              for key, parts in value.items()}}
+
+
 def _without_person(body: bytes, igsid: str) -> bytes | None:
     """Drop the person's items from a webhook body that may carry other people's too.
 
@@ -239,6 +318,8 @@ def _without_person(body: bytes, igsid: str) -> bytes | None:
     """
     try:
         envelope = json.loads(body)
+        if isinstance(envelope, dict) and "user_openid" in envelope and isinstance(envelope.get("content"), str):
+            envelope["content"] = json.loads(envelope["content"])       # TikTok: the event of one person as a string
     except (ValueError, RecursionError):
         return b"{}"
     if not _mentions(envelope, igsid):
@@ -250,7 +331,8 @@ def _without_person(body: bytes, igsid: str) -> bytes | None:
     for entry in entries:
         if isinstance(entry, dict):
             entry = {
-                key: [item for item in value if not _mentions(item, igsid)] if isinstance(value, list) else value
+                key: [item for item in (_shared_change(item, igsid) for item in value) if not _mentions(item, igsid)]
+                if isinstance(value, list) else value
                 for key, value in entry.items()
             }
         if not _mentions(entry, igsid):
@@ -261,9 +343,32 @@ def _without_person(body: bytes, igsid: str) -> bytes | None:
     return json.dumps(cleaned, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "surrogatepass")
 
 
+def forget_strangers(c: Any, row_id: int, people: list[tuple[str, float]]) -> None:
+    """After a webhook was handled: whatever it brought about people we do not keep goes away again.
+
+    That is a person erased after the event happened, and the channel ids of somebody who did not become a contact.
+    """
+    for igsid, at in set(people):
+        if at and erased_since(c, igsid, at):
+            for name in _channel_names(c, igsid):
+                row = c.execute("SELECT body FROM inbox WHERE id = ?", (row_id,)).fetchone()
+                if row is None:
+                    break                        # it went with the previous account while it was handled
+                cleaned = _without_person(bytes(row[0]), name)
+                if cleaned is not None:
+                    c.execute("UPDATE inbox SET body = ? WHERE id = ?", (cleaned, row_id))
+        for table in ("channel_contacts", "channel_aliases"):
+            c.execute(f"DELETE FROM {table} WHERE contact_id = ? "
+                      "AND NOT EXISTS (SELECT 1 FROM contacts WHERE igsid = contact_id)", (igsid,))
+        c.execute("DELETE FROM channel_payloads WHERE token = 'contact:' || ? "
+                  "AND NOT EXISTS (SELECT 1 FROM contacts WHERE igsid = ?)", (igsid, igsid))
+
+
 def _scrub_inbox(c: Any, igsid: str) -> int:
     """Rewrite bodies in place: the digest still recognises a repeated delivery."""
-    rows = c.execute("SELECT id, body FROM inbox WHERE instr(body, CAST(? AS BLOB))", (igsid,)).fetchall()
+    # TikTok's ids end with "=", which JSON may write in another way
+    rows = c.execute("SELECT id, body FROM inbox WHERE instr(body, CAST(? AS BLOB)) "
+                     "OR instr(body, CAST('\"user_openid\"' AS BLOB))", (igsid,)).fetchall()
     changed = 0
     for row_id, body in rows:
         cleaned = _without_person(bytes(body), igsid)

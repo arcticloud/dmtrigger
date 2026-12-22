@@ -2,11 +2,12 @@
 import { createContext, useCallback, useContext, useMemo, type ReactNode } from 'react'
 import { call, request } from '../../client'
 import { useResource, type Resource } from '../../lib/data'
-import type { Field, Flow, Sequence, Tag } from '../../types'
+import type { BookingService, Connection, Field, Flow, FlowSpec, Sequence, Tag } from '../../types'
+import { loadProducts } from '../../lib/payments'
 import { useDescriber, type Describe, type Names } from './describe'
-import { freshId } from './spec'
+import { freshId, linkButtons } from './spec'
 
-interface Registry { names: Names; describe: Describe; createTag: (name: string) => Promise<string>; createField: (name: string, type: Field['type']) => Promise<string> }
+interface Registry { names: Names; describe: Describe; createTag: (name: string, key?: string) => Promise<string>; createField: (name: string, type: Field['type'], key?: string) => Promise<string> }
 const Context = createContext<Registry | null>(null)
 export function useRegistry(): Registry {
   const value = useContext(Context)
@@ -30,23 +31,42 @@ export function RegistryProvider({ children, flows }: { children: ReactNode; flo
   const fields: Resource<Field[]> = useResource<Field[]>('fields', (signal) => everything(signal, '/fields'))
   const sequences = useResource<Sequence[]>('sequences', (signal) => everything(signal, '/sequences'))
   const loaded = useResource<Flow[]>(flows ? null : 'flows', (signal) => everything(signal, '/flows'))
+  const products = useResource('payment-products', (signal) => loadProducts(signal).catch(() => []))
+  const services = useResource<BookingService[]>('booking-services', (signal) => call<BookingService[]>('/booking-services', { signal }).catch(() => []))
   const all = flows ?? loaded.data
   const names = useMemo<Names>(() => ({
-    tags: tags.data ?? [], fields: fields.data ?? [], sequences: (sequences.data ?? []).map(({ key, name }) => ({ key, name })), flows: (all ?? []).map(({ id, name }) => ({ key: id, name })),
-  }), [tags.data, fields.data, sequences.data, all])
+    tags: tags.data ?? [], fields: fields.data ?? [], sequences: (sequences.data ?? []).map(({ key, name }) => ({ key, name })), flows: (all ?? []).map(({ id, name }) => ({ key: id, name })), links: [],
+    products: (products.data ?? []).map(({ id, title, link }) => ({ key: id, name: title, link })),
+    services: (services.data ?? []).map(({ id, title, confirm }) => ({ key: id, name: title, confirm })),
+  }), [tags.data, fields.data, sequences.data, all, products.data, services.data])
   const describe = useDescriber(names)
   const setTags = tags.setData
   const setFields = fields.setData
-  const createTag = useCallback(async (name: string) => {
-    const tag = await request<Tag>('POST', '/tags', { body: { key: keyFrom(name, names.tags.map((item) => item.key)), name } })
+  const createTag = useCallback(async (name: string, key?: string) => {
+    const tag = await request<Tag>('POST', '/tags', { body: { key: key ?? keyFrom(name, names.tags.map((item) => item.key)), name } })
     setTags((current) => [...current ?? [], tag])
     return tag.key
   }, [names.tags, setTags])
-  const createField = useCallback(async (name: string, type: Field['type']) => {
-    const field = await request<Field>('POST', '/fields', { body: { key: keyFrom(name, names.fields.map((item) => item.key)), name, type } })
+  const createField = useCallback(async (name: string, type: Field['type'], key?: string) => {
+    const field = await request<Field>('POST', '/fields', { body: { key: key ?? keyFrom(name, names.fields.map((item) => item.key)), name, type } })
     setFields((current) => [...current ?? [], field])
     return field.key
   }, [names.fields, setFields])
   const value = useMemo(() => ({ names, describe, createTag, createField }), [names, describe, createTag, createField])
   return <Context.Provider value={value}>{children}</Context.Provider>
 }
+
+/** Inside one flow: also knows its buttons with links, so that a condition can call them by their titles. */
+export function LinkNames({ spec, children }: { spec: FlowSpec; children: ReactNode }) {
+  const outer = useRegistry()
+  // The cards are drawn again only when a title has changed, not with every move.
+  const said = useMemo(() => JSON.stringify(linkButtons(spec).map(({ key, title }) => ({ key, name: title || '…' }))), [spec])
+  const names = useMemo<Names>(() => ({ ...outer.names, links: JSON.parse(said) as Names['links'] }), [outer.names, said])
+  const describe = useDescriber(names)
+  const value = useMemo(() => ({ ...outer, names, describe }), [outer, names, describe])
+  return <Context.Provider value={value}>{children}</Context.Provider>
+}
+
+/** Whether this server counts opened links; undefined until it has answered. */
+export const useCountsLinks = (needed = true) =>
+  useResource(needed ? 'counted-links' : null, (signal) => call<Connection>('/connection', { signal }).then((link) => link.track_links === true)).data

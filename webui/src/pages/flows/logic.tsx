@@ -1,16 +1,20 @@
 /** Forms for the steps that choose the way or do something: condition, random split, pause, actions, jump. */
 import { useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowUp, Plus, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChartNoAxesColumn, Plus, X } from 'lucide-react'
 import { useMessages } from '../../i18n'
+import { useChannel } from '../../lib/channel'
+import { useResource } from '../../lib/data'
+import { href } from '../../lib/router'
 import type { FlowAction, Predicate, PredicateOp } from '../../types'
 import { Button, Field, IconButton, Input, Notice, Segmented, Select, Switch, Textarea } from '../../ui'
 import { goodUrl, LIMIT } from './checks'
 import { Combo, Duration, FieldKind, NumberInput, Popup, RichText } from './controls'
 import { actionIcon, KindIcon } from './kinds'
-import { StepSelect, useVariables } from './message'
-import { useRegistry } from './registry'
+import { NoProducts, StepSelect, useVariables } from './message'
+import { useCountsLinks, useRegistry } from './registry'
 import type { FormProps } from './sheet'
-import { percentages, rebalance, type Step, type StepOf } from './spec'
+import { loadHours } from '../settings/schedule'
+import { asksBooking, BOOKING, isBooked, LINK, linkButtons, PAYMENT, percentages, serviceIn, rebalance, type Step, type StepOf } from './spec'
 import { M } from './text'
 
 type FieldType = 'text' | 'number' | 'bool' | 'date' | 'enum'
@@ -24,6 +28,7 @@ const at = <Item,>(list: Item[], index: number, item: Item) => list.map((old, i)
 const START: Record<string, Predicate> = {
   'contact.tags': { field: 'contact.tags', op: 'contains', value: '' }, 'contact.is_follower': { field: 'contact.is_follower', op: 'is_true' }, 'contact.email': { field: 'contact.email', op: 'contains', value: '@' },
   'contact.optin': { field: 'contact.optin', op: 'eq', value: 'in' }, 'contact.first_name': { field: 'contact.first_name', op: 'eq', value: '' }, 'message.text': { field: 'message.text', op: 'contains', value: '' },
+  'account.is_open': { field: 'account.is_open', op: 'is_true' },
 }
 
 export function ConditionForm(form: FormProps & { step: StepOf<'condition'> }) {
@@ -35,7 +40,7 @@ export function ConditionForm(form: FormProps & { step: StepOf<'condition'> }) {
     <div className="stack">{step.branches.map((branch, index) => (
       <section className="item" key={index}>
         {step.branches.length > 1 && <div className="item__title"><h3>{index + 1}</h3><IconButton label={t.removeCheck} icon={X} size="s" onClick={() => set((current) => ({ ...current, branches: current.branches.filter((_, i) => i !== index) }))} /></div>}
-        <PredicateForm when={branch.when} onChange={(when, key) => set((current) => ({ ...current, branches: at(current.branches, index, { ...current.branches[index], when }) }), key && `${index}:${key}`)} />
+        <PredicateForm spec={form.spec} when={branch.when} onChange={(when, key) => set((current) => ({ ...current, branches: at(current.branches, index, { ...current.branches[index], when }) }), key && `${index}:${key}`)} />
         <StepSelect label={t.thenGo} form={form} value={branch.next} onChange={(target) => form.lead(`branch:${index}`, target)} />
       </section>))}</div>
     <Button size="s" icon={Plus} className="self-start" onClick={() => set((current) => ({ ...current, branches: [...current.branches, { when: START['contact.tags'], next: '' }] }))}>{t.addCheck}</Button>
@@ -44,15 +49,52 @@ export function ConditionForm(form: FormProps & { step: StepOf<'condition'> }) {
   </>
 }
 
-function PredicateForm({ when, onChange }: { when: Predicate; onChange: (next: Predicate, key?: string) => void }) {
+function HoursNote() {
+  const t = useMessages(M)
+  const { data } = useResource('hours', loadHours)
+  return data === null ? <Notice tone="warn" action={<a className="btn btn--secondary btn--s" href={href('settings')}>{t.toHours}</a>}>{t.noHours}</Notice> : null
+}
+
+function LinkCheck({ spec, when, onChange }: { spec: FormProps['spec']; when: Predicate; onChange: (next: Predicate) => void }) {
+  const t = useMessages(M)
+  const { describe } = useRegistry()
+  const counted = useCountsLinks()
+  const key = when.field.slice(LINK.length)
+  const options = linkButtons(spec).map((button) => ({ value: button.key, label: button.title || '…', hint: describe.plain(button.from) }))
+  const chosen = options.find((option) => option.value === key)
+  return <>
+    {options.length > 0 ? <div className="link-choice"><Combo label={t.whichLink} value={chosen ? key : ''} options={options} onChange={(value) => onChange({ ...when, field: LINK + value })} />
+      {chosen?.hint && <p className="field__hint truncate" title={chosen.hint}>{t.inMessage(chosen.hint)}</p>}</div>
+      : <p className="field__hint">{t.noLinkButtons}</p>}
+    <Segmented label={t.cOpened} value={when.op === 'is_false' ? 'no' : 'yes'} options={[{ value: 'yes', label: t.linkYes }, { value: 'no', label: t.linkNo }]} onChange={(next) => onChange({ field: when.field, op: next === 'yes' ? 'is_true' : 'is_false' })} />
+    <p className="field__hint">{t.linkPause}</p>
+    {counted === false && <Notice tone="warn">{t.linksNotCounted}</Notice>}
+  </>
+}
+
+function PaidCheck({ when, onChange }: { when: Predicate; onChange: (next: Predicate) => void }) {
+  const t = useMessages(M)
+  const { products } = useRegistry().names
+  return <>
+    {products.length > 0 ? <Combo label={t.product} value={when.field.slice(PAYMENT.length)} options={products.map(({ key, name }) => ({ value: key, label: name }))} placeholder={t.chooseProduct} onChange={(value) => onChange({ ...when, field: PAYMENT + value })} /> : <NoProducts />}
+    <Segmented label={t.cPaid} value={when.op === 'is_false' ? 'no' : 'yes'} options={[{ value: 'yes', label: t.paidYes }, { value: 'no', label: t.paidNo }]} onChange={(next) => onChange({ field: when.field, op: next === 'yes' ? 'is_true' : 'is_false' })} />
+    <p className="field__hint">{t.paidPause}</p>
+  </>
+}
+
+function PredicateForm({ spec, when, onChange }: { spec: FormProps['spec']; when: Predicate; onChange: (next: Predicate, key?: string) => void }) {
   const t = useMessages(M)
   const { names, createTag, createField, describe } = useRegistry()
   const [kind, setKind] = useState<FieldType>('text')
+  const { knows_followers } = useChannel()
   const field = when.field.startsWith('field.') ? names.fields.find((item) => item.key === when.field.slice(6)) : undefined
   const fieldType: FieldType = field?.type ?? (typeof when.value === 'number' ? 'number' : 'text')
-  const fresh = (path: string, type?: FieldType): Predicate => START[path] ?? (type === 'bool' ? { field: path, op: 'is_true' } : type === 'number' ? { field: path, op: 'gte', value: 0 } : { field: path, op: 'eq', value: '' })
+  const links = linkButtons(spec)
+  /** The part of the path that comes before the button, the product or the service. */
+  const group = asksBooking(when.field) ? BOOKING : [LINK, PAYMENT].find((prefix) => when.field.startsWith(prefix))
+  const fresh = (path: string, type?: FieldType): Predicate => path === BOOKING ? { field: isBooked(names.services.length === 1 ? names.services[0].key : ''), op: 'is_true' } : path === LINK ? { field: LINK + (links.length === 1 ? links[0].key : ''), op: 'is_true' } : path === PAYMENT ? { field: PAYMENT + (names.products.length === 1 ? names.products[0].key : ''), op: 'is_true' } : START[path] ?? (type === 'bool' ? { field: path, op: 'is_true' } : type === 'number' ? { field: path, op: 'gte', value: 0 } : { field: path, op: 'eq', value: '' })
   const options = [
-    { value: 'contact.tags', label: t.cTag }, { value: 'contact.is_follower', label: t.cFollower }, { value: 'contact.email', label: t.cEmail }, { value: 'message.text', label: t.cText }, { value: 'contact.first_name', label: t.cName }, { value: 'contact.optin', label: t.cOptin },
+    { value: 'contact.tags', label: t.cTag }, ...(knows_followers || when.field === 'contact.is_follower' ? [{ value: 'contact.is_follower', label: t.cFollower }] : []), { value: 'contact.email', label: t.cEmail }, { value: 'message.text', label: t.cText }, { value: 'contact.first_name', label: t.cName }, { value: 'contact.optin', label: t.cOptin }, { value: 'account.is_open', label: t.cOpen }, { value: LINK, label: t.cOpened }, { value: PAYMENT, label: t.cPaid }, ...(names.services.length || asksBooking(when.field) ? [{ value: BOOKING, label: t.cBooked }] : []),
     ...names.fields.map((item) => ({ value: `field.${item.key}`, label: t.cField(item.name) }))]
   const ops: [PredicateOp, string][] = when.field.startsWith('field.') && fieldType === 'number' ? [['eq', t.opEq], ['neq', t.opNeq], ['gt', t.opGt], ['gte', t.opGte], ['lt', t.opLt], ['lte', t.opLte], ['exists', t.opExists]]
     : fieldType === 'date' ? [['eq', t.opEq], ['gt', t.opGt], ['lt', t.opLt], ['exists', t.opExists]] : fieldType === 'enum' ? [['eq', t.opEq], ['neq', t.opNeq], ['exists', t.opExists]]
@@ -64,6 +106,13 @@ function PredicateForm({ when, onChange }: { when: Predicate; onChange: (next: P
   let rest: ReactNode
   if (when.field === 'contact.tags') rest = <Combo label={t.cHasTag} value={typeof when.value === 'string' ? when.value : ''} options={names.tags.map(({ key, name }) => ({ value: key, label: name }))} onChange={(value) => onChange({ field: when.field, op: 'contains', value })} onCreate={createTag} placeholder={t.pTag} />
   else if (when.field === 'contact.is_follower') rest = yesNo(when.op !== 'is_false', (yes) => ({ field: when.field, op: yes ? 'is_true' : 'is_false' }))
+  else if (when.field === 'account.is_open') rest = <>{yesNo(when.op !== 'is_false', (yes) => ({ field: when.field, op: yes ? 'is_true' : 'is_false' }))}<HoursNote /></>
+  else if (when.field.startsWith(LINK)) rest = <LinkCheck spec={spec} when={when} onChange={onChange} />
+  else if (when.field.startsWith(PAYMENT)) rest = <PaidCheck when={when} onChange={onChange} />
+  else if (asksBooking(when.field)) rest = <>
+    <Combo label={t.bService} value={serviceIn(when.field)} options={names.services.map(({ key, name }) => ({ value: key, label: name }))} onChange={(key) => onChange({ ...when, field: isBooked(key) })} placeholder={t.pService} />
+    {yesNo(when.op !== 'is_false', (yes) => ({ field: when.field, op: yes ? 'is_true' : 'is_false' }))}
+    <p className="field__hint">{t.bookedHint}</p></>
   else if (when.field === 'contact.optin') rest = yesNo(when.value === 'in', (yes) => ({ field: when.field, op: 'eq', value: yes ? 'in' : 'out' }))
   else if (when.field === 'contact.email' && when.op === 'contains' && when.value === '@') rest = <p className="field__hint">{t.cEmail} {t.known}</p>
   else if (when.op === 'is_true' || when.op === 'is_false' || fieldType === 'bool') rest = yesNo(when.op !== 'is_false', (yes) => ({ field: when.field, op: yes ? 'is_true' : 'is_false' }))
@@ -76,7 +125,7 @@ function PredicateForm({ when, onChange }: { when: Predicate; onChange: (next: P
           : <Input aria-label={t.value} type={fieldType === 'date' ? 'date' : 'text'} value={String(when.value ?? '')} placeholder={t.value} onChange={(event) => onChange({ ...when, value: event.target.value }, 'value')} />)}
   </div>
   return <>
-    <Combo label={t.check} value={when.field === 'field.' ? '' : when.field} options={options} onChange={(path) => path !== when.field && onChange(fresh(path, names.fields.find((item) => `field.${item.key}` === path)?.type))}
+    <Combo label={t.check} value={when.field === 'field.' ? '' : group ?? when.field} options={options} onChange={(path) => path !== (group ?? when.field) && onChange(fresh(path, names.fields.find((item) => `field.${item.key}` === path)?.type))}
       onCreate={async (name) => { const key = await createField(name, kind); return `field.${key}` }} createExtra={<FieldKind value={kind} onChange={setKind} />} />
     {rest}
   </>
@@ -106,6 +155,7 @@ export function RandomForm(form: FormProps & { step: StepOf<'randomizer'> }) {
       </section>))}</div>
     <div className="row"><Button size="s" icon={Plus} disabled={step.variants.length >= 50} onClick={() => set((current) => ({ ...current, variants: even([...current.variants, { weight: 1, next: '' }]) }))}>{t.addWay}</Button>
       <Button size="s" variant="ghost" onClick={() => set((current) => ({ ...current, variants: even(current.variants) }))}>{t.evenly}</Button></div>
+    {form.live && step.variants.length > 1 && <div className="row"><a className="btn btn--ghost btn--s" href={`${href('analytics')}?${new URLSearchParams({ flow: form.spec.id, split: form.id })}`}><ChartNoAxesColumn size={15} aria-hidden />{t.compareWays}</a></div>}
   </>
 }
 
@@ -117,6 +167,7 @@ export function DelayForm(form: FormProps & { step: StepOf<'delay'> }) {
   const { step } = form
   const t = useMessages(M)
   const put = (time: { seconds: number; seconds_max?: number } | { until: string }, key?: string) => form.set((current) => current.type === 'delay' ? { type: 'delay', ...(current.ui ? { ui: current.ui } : {}), next: current.next, ...time } as Step : current, key)
+  const { window_hours } = useChannel()
   const fixed = step.seconds !== undefined
   const top = step.seconds_max
   return <>
@@ -126,7 +177,7 @@ export function DelayForm(form: FormProps & { step: StepOf<'delay'> }) {
       : <Field label={t.date}>{(props) => <Input {...props} type="datetime-local" value={localTime(step.until ?? '')} onChange={(event) => { const date = new Date(event.target.value); put({ until: Number.isNaN(date.getTime()) ? '' : `${date.toISOString().slice(0, 19)}Z` }) }} />}</Field>}
     {fixed && <Switch checked={top !== undefined} label={<span className="switch-text"><b>{t.randomWait}</b><small>{t.randomWaitHint}</small></span>} onChange={(on) => put({ seconds: step.seconds!, ...(on ? { seconds_max: Math.min(604_800, Math.max(step.seconds! * 3, step.seconds! + 5)) } : {}) })} />}
     {fixed && top !== undefined && <Duration label={t.waitAtMost} value={top} min={step.seconds} max={604_800} onChange={(seconds_max) => put({ seconds: step.seconds!, seconds_max: Math.max(seconds_max, step.seconds!) }, 'seconds_max')} />}
-    {(!fixed || (top ?? step.seconds!) >= 86_400) && <Notice tone="warn">{t.delayWindow}</Notice>}
+    {window_hours && (!fixed || (top ?? step.seconds!) >= window_hours * 3600) && <Notice tone="warn">{t.delayWindow}</Notice>}
     <StepSelect label={t.afterwards} form={form} value={step.next} onChange={(target) => form.lead('next', target)} />
   </>
 }
@@ -148,9 +199,10 @@ export function ActionsForm(form: FormProps & { step: StepOf<'action'> }) {
   const { step } = form
   const t = useMessages(M)
   const label = useActionNames()
+  const { allows_mailings } = useChannel()
   const set = useSet(form, 'action')
   const add = (type: FlowAction['type']) => set((current) => ({ ...current, actions: [...current.actions, BLANK[type]] }))
-  const list = (pick: (type: FlowAction['type']) => void) => ALL_ACTIONS.map((type) => <button key={type} type="button" role="option" aria-selected={false} data-action={type} className="menu__item" onClick={() => pick(type)}><KindIcon icon={actionIcon(type)} color="--action" />{label[type]}</button>)
+  const list = (pick: (type: FlowAction['type']) => void) => ALL_ACTIONS.filter((type) => allows_mailings || type !== 'subscribe_sequence').map((type) => <button key={type} type="button" role="option" aria-selected={false} data-action={type} className="menu__item" onClick={() => pick(type)}><KindIcon icon={actionIcon(type)} color="--action" />{label[type]}</button>)
   return <>
     <div className="stack">{step.actions.map((action, index) => (
       <section className="item" key={index}>

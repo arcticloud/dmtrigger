@@ -28,6 +28,7 @@
 .step h2 { flex: 1; font-size: 15px; font-weight: 600; }
 
 .sources { display: grid; justify-items: start; gap: 8px; margin-top: 18px; padding-top: 20px; border-top: 1px solid var(--line); }
+.sources--first { margin-top: 0; padding-top: 0; border-top: 0; }
 .sources h2 { font-size: 15px; font-weight: 600; }
 .sources h3 { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 14px; font-weight: 550; }
 .sources h3 svg { color: var(--text-3); }

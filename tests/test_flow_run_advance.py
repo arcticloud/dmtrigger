@@ -165,7 +165,7 @@ def jobs_for(store: Store, run_id: int) -> list:
 
 
 def event_rows(store: Store) -> list:
-    return store.q("SELECT * FROM events ORDER BY id")
+    return store.q("SELECT * FROM events WHERE type<>'contact_created' ORDER BY id")
 
 
 # Fake local-node evaluator: enough of runtime.evaluate to exercise advance
@@ -342,12 +342,13 @@ def test_advance_walks_start_goto_end_with_one_successor_job_per_visit(store, ru
     assert run["updated_at"] == 30.0
     assert len(jobs_for(store, run_id)) == 3
     events = event_rows(store)
-    assert [event["type"] for event in events] == [analytics.NODE_VISITED] * 3
-    assert [event["node_id"] for event in events] == ["entry", "hop", "end"]
+    assert [event["type"] for event in events] == [analytics.NODE_VISITED] * 3 + [analytics.FLOW_COMPLETED]
+    assert [event["node_id"] for event in events] == ["entry", "hop", "end", "end"]
     assert [event["event_key"] for event in events] == [
         f"run:{run_id}:step:0:node_visited",
         f"run:{run_id}:step:1:node_visited",
         f"run:{run_id}:step:2:node_visited",
+        f"run:{run_id}:completed",
     ]
     assert [call["node_id"] for call in runtime_calls] == ["entry", "hop", "end"]
     assert [call["step"] for call in runtime_calls] == [0, 1, 2]
@@ -808,7 +809,7 @@ def test_step_cap_allows_end_on_100th_visit(store, runtime_calls):
     assert run["error"] is None
     assert jobs_for(store, run_id) == []
     events = event_rows(store)
-    assert [e["type"] for e in events] == [analytics.NODE_VISITED]
+    assert [e["type"] for e in events] == [analytics.NODE_VISITED, analytics.FLOW_COMPLETED]
     assert json.loads(events[0]["meta"]) == {"run_id": run_id, "step": MAX_STEPS - 1}
 
 

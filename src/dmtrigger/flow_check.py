@@ -6,6 +6,10 @@ hint that a message is waiting, and nothing arrives later than 24 hours after th
 """
 from __future__ import annotations
 
+from collections.abc import Collection
+
+from .flow_spec import AI_EXITS, asked_links, asks_hours, product_buttons
+
 MIN_GREETINGS = MIN_REPLIES = 10
 FIRST_MESSAGE_MAX = 160
 WINDOW_S = 23 * 3600                    # an hour below Meta's 24, for the queue
@@ -37,6 +41,22 @@ _TEXT = {
                "everyone looks like a stranger.",
                "Шаг {0} проверяет подписку до первого нажатия. Так рано Instagram её не показывает, и все выглядят "
                "неподписанными."),
+    "hours": ("warn", "The flow asks about working hours, but they are not set, so everyone goes to \"otherwise\". Set them in "
+              "the settings of the panel.",
+              "Сценарий спрашивает про рабочие часы, но они не заданы, поэтому все попадают в ветку «Иначе». Задайте часы "
+              "в настройках панели."),
+    "links": ("warn", "The flow asks whether a link was opened, but openings are not counted, so everyone goes to "
+              "\"otherwise\". Add track_links = true and public_url to account.toml and restart the program.",
+              "Сценарий спрашивает, открыл ли человек ссылку, но открытия не считаются, поэтому все попадают в ветку "
+              "«Иначе». Добавьте в account.toml строки track_links = true и public_url и перезапустите программу."),
+    "at_once": ("warn", "Step {0} asks whether the link was opened in the same moment it is sent, when nobody has had "
+                "time to open it. Put a pause before this step.",
+                "Шаг {0} спрашивает, открыл ли человек ссылку, сразу после её отправки. За это время её никто не успеет "
+                "открыть. Поставьте перед этим шагом паузу."),
+    "payments": ("warn", "The flow sells {0}, but the server has no secret of the payment service, so nobody who pays "
+                 "gets the tag. The section Payments in the settings shows what is missing.",
+                 "Сценарий продаёт {0}, но на сервере нет ключа сервиса оплаты, поэтому после оплаты никто не получит "
+                 "метку. Чего не хватает, показано в настройках в разделе «Оплата»."),
     "same_word": ("warn", "The word \"{0}\" already starts the flow {1}. Only one of them will answer.",
                   "Слово «{0}» уже запускает сценарий {1}. Ответит только один из них."),
     "same_text": ("warn", "{0} message(s) repeat word for word in the flow {1}. Change them, repeated texts look "
@@ -49,6 +69,8 @@ def _variants(node: dict) -> list[str]:
     """Every text the node can send."""
     if node["type"] == "question":
         return [node["text"]]
+    if node["type"] == "booking":
+        return [text for key, text in node.items() if key.endswith("_text")]
     return [text for block in node.get("blocks", []) if block["type"] == "text"
             for text in (block["text"], *block.get("variants", ()))]
 
@@ -64,8 +86,12 @@ def _steps(node: dict) -> list[tuple[str, int, bool]]:
     if node["type"] == "question":
         out = [(node["next"], 0, True)]
         return out + ([(node["else"], node.get("timeout_s", 82800), False)] if node.get("else") else [])
+    if node["type"] == "booking":
+        ways = (("booked", 0, True), ("none", 0, False), ("timeout", node.get("timeout_s", 82800), False))
+        return [(node[key], seconds, acted) for key, seconds, acted in ways if node.get(key)]
     out = [(item["next"], 0, False) for item in node.get("branches", []) + node.get("variants", [])]
-    out += [(node[key], node.get("seconds_max", node.get("seconds", 0)), False) for key in ("next", "else", "target") if node.get(key)]
+    out += [(node[key], node.get("seconds_max", node.get("seconds", 0)), False) 
+            for key in ("next", "else", "target", *AI_EXITS) if node.get(key)]
     return out + [(item["next"], 0, True) for item in _rows(node) if item.get("next")]
 
 
@@ -120,7 +146,8 @@ def _late(spec: dict) -> list[str]:
     while todo:
         node_id = todo.pop()
         node, waited = nodes[node_id], silence[node_id]
-        if waited > WINDOW_S and node["type"] in ("message", "question") and node.get("delivery") != "comment_reply":
+        if waited > WINDOW_S and node["type"] in ("message", "question", "ai_answer", "booking") \
+                and node.get("delivery") != "comment_reply":
             late.add(node_id)
             continue
         for target, seconds, acted in _steps(node):
@@ -131,8 +158,28 @@ def _late(spec: dict) -> list[str]:
     return sorted(late)
 
 
-def check(spec: dict, others: list[dict] = (), *, lang: str = "en") -> list[dict]:
-    """Findings `{level, rule, text}` for a parsed spec; `others` are the other flows of the same account."""
+def _asked_at_once(spec: dict) -> list[str]:
+    """Conditions about a link that run right after the message with it: no pause, tap or answer in between."""
+    nodes, found = spec["nodes"], set()
+    asked = {node_id: {key.partition(".")[0] for key in asked_links(node)} for node_id, node in nodes.items()}
+    for sender in set().union(*asked.values()):
+        seen, todo = set(), [sender]
+        while todo:
+            node_id = todo.pop()
+            if node_id in seen or node_id not in nodes:
+                continue
+            seen.add(node_id)
+            if sender in asked[node_id]:
+                found.add(node_id)
+            if "until" not in nodes[node_id]:
+                todo += [target for target, seconds, acted in _steps(nodes[node_id]) if not acted and not seconds]
+    return sorted(found)
+
+
+def check(spec: dict, others: list[dict] = (), *, lang: str = "en", hours_set: bool = True,
+          links_counted: bool = True, unpaid: Collection[str] = ()) -> list[dict]:
+    """Findings `{level, rule, text}` for a parsed spec; `others` are the other flows of the same account and `unpaid`
+    the payment products whose service has no secret here."""
     found: list[dict] = []
 
     def add(rule: str, *values) -> None:
@@ -161,6 +208,15 @@ def check(spec: dict, others: list[dict] = (), *, lang: str = "en") -> list[dict
             add("fallback")
     for node_id in _late(spec):
         add("window", node_id)
+    if not hours_set and any(map(asks_hours, spec["nodes"].values())):
+        add("hours")
+    if not links_counted and any(map(asked_links, spec["nodes"].values())):
+        add("links")
+    sold = {btn["product"] for node in spec["nodes"].values() for _, btn in product_buttons(node)}
+    for product in sorted(sold & {*unpaid}):
+        add("payments", product)
+    for node_id in _asked_at_once(spec):
+        add("at_once", node_id)
     for other in others:
         if other["id"] == spec["id"]:
             continue

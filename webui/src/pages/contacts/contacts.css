@@ -114,3 +114,25 @@
   .bulk b { margin-right: 2px; }
   .import__about > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 }
+
+.draw, .draw__form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.draw__count { margin-bottom: 8px; }
+.draw__out { display: block; }
+.draw__history { border-top: 1px solid var(--line); padding-top: 16px; }
+.draw__history h3 { font-size: 13px; font-weight: 600; color: var(--text-2); }
+.draw__history ul, .draw__winners { list-style: none; margin: 0; padding: 0; }
+.draw__history li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; }
+.draw__history li .faint { font-size: 12.5px; }
+.draw__facts { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; }
+.draw__winners li { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+.draw__place { width: 22px; flex: none; text-align: right; color: var(--text-3); font-weight: 600; }
+.draw__who { flex: 1; min-width: 0; display: grid; justify-items: start; gap: 3px; }
+.draw__who > .truncate { max-width: 100%; }
+@media (max-width: 480px) {
+  .draw__write { display: none; }
+  .draw__winners li { gap: 8px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .draw--result { animation: draw-in .25s ease-out; }
+}
+@keyframes draw-in { from { opacity: 0; } }

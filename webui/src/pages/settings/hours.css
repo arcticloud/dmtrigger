@@ -1,0 +1,17 @@
+.hours { display: grid; gap: 20px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.hours > .field { max-width: 380px; }
+.hours__days { border-top: 1px solid var(--line); }
+.hours__day { display: grid; grid-template-columns: 170px minmax(0, 1fr) auto; align-items: start; gap: 8px 16px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.hours__day > .switch { min-height: 38px; }
+.hours__closed { display: flex; align-items: center; min-height: 38px; color: var(--text-3); }
+.hours__spans { display: grid; gap: 8px; min-width: 0; }
+.hours__spans small { margin-top: -4px; font-size: 12.5px; color: var(--text-3); }
+.hours__span { display: flex; align-items: center; gap: 8px; }
+.hours__span .input { width: 132px; padding-right: 8px; }
+.hours__span > span { color: var(--text-3); }
+.hours__tools { display: flex; align-items: center; gap: 2px; min-height: 38px; }
+
+@media (max-width: 560px) {
+  .hours__day { grid-template-columns: minmax(0, 1fr) auto; }
+  .hours__spans { grid-column: 1 / -1; grid-row: 2; }
+}

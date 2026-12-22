@@ -12,8 +12,9 @@ import sqlite3
 import threading
 import time
 
-from . import alerts, analytics
-from . import broadcast_delivery, messaging_profile
+from . import ai_answers, alerts, analytics
+from . import booking, broadcast_delivery, mailings, messaging_profile, moderation
+from .ai_client import Reply
 from .broadcasts import BroadcastError
 from .contacts import ContactError, _valid_id
 from .flow import PRIO, PRIVATE_KINDS, Engine, _is_contact_send, _is_sequence_send, job_suppressed, sync_linked_message
@@ -25,10 +26,15 @@ from .sequence_delivery import SequenceError, close_stuck, process_step, settle_
 
 log = logging.getLogger("dmtrigger.worker")
 READS = ("check", "read_follower")
+# Hiding a hidden comment changes nothing, so after a crash or a lost answer it is simply done again.
+REPEATABLE = (*READS, moderation.KIND)
+# what a crash during the send means for a code word: the same as an unconfirmed answer of Meta
+LOST_STATES = {"material": "unconfirmed", "not_subscribed": "stale", "greet_comment": "greet_unconfirmed",
+               "greet_catchup": "greet_unconfirmed", "greet_dm": "greet_unconfirmed"}
 LOCAL_JOBS = frozenset({"run_step", "sequence_step", "broadcast_fanout"})
 DM_KINDS = ("send_dm", "material", "not_subscribed", "greet_dm")
 CAMPAIGN_SQL = "(j.dedupe_key GLOB 'broadcast:*' OR j.dedupe_key GLOB 'sequence:*')"
-SUPPORTED_KINDS = PRIO.keys() | LOCAL_JOBS | {"action_http", "read_follower"}
+SUPPORTED_KINDS = PRIO.keys() | LOCAL_JOBS | {"action_http", "read_follower", ai_answers.KIND, moderation.KIND}
 HOUSEKEEPING_EVERY = 6 * 3600
 CATCHUP_EVERY = 60
 CONNECTION_EVERY = 60
@@ -54,7 +60,7 @@ def _job_paused(c, job, now: float) -> bool:
     flow_id = job["flow_id"]
     if flow_id is None:
         if (job["run_id"] is not None or job["kind"] in LOCAL_JOBS or _is_sequence_send(job) or _is_contact_send(job)
-                or broadcast_delivery.is_broadcast_send(job)):
+                or booking.is_reminder(job) or broadcast_delivery.is_broadcast_send(job)):
             return bool(job["contact_id"]) and _contact_paused(c, job["contact_id"], now)
         return False
     row = c.execute("SELECT igsid FROM flows WHERE id=?", (flow_id,)).fetchone()
@@ -71,10 +77,17 @@ def _deadline_expired(job, now: float) -> bool:
     return now > deadline
 
 
+def _count_interrupted(c, job, now: float) -> None:
+    """Meta may have hidden the comment before the interruption, so the attempt counts towards the hourly cap."""
+    if job["kind"] == moderation.KIND:
+        c.execute("INSERT INTO sends (job_id, at, kind, ok) VALUES (?, ?, ?, 0)", (job["id"], now, job["kind"]))
+
+
 class Worker:
     def __init__(self, engine: Engine, *, clock=time.time, sleep=None, alert_webhook: str | None = None,
-                 connection=None):
+                 connection=None, answers: ai_answers.Answers | None = None):
         self.e = engine
+        self.answers = answers
         self.connection = connection
         self.db = engine.db
         self.lim = engine.acc.limits
@@ -87,6 +100,8 @@ class Worker:
         self._last_catchup = 0.0
         self._last_reconcile = 0.0
         self._last_connection = 0.0
+        self._channel_started = False
+        self._channel_start_at = 0.0
         self._alert_webhook = alert_webhook if not engine.acc.dry_run else None
         self._alert_http = HTTPSClient.for_destination(self._alert_webhook) if self._alert_webhook else None
         self._action_http = HTTPSClient(engine.acc.http_hosts)
@@ -95,9 +110,10 @@ class Worker:
         now = self.clock()
         with self.db.tx() as c:
             sending_reads = c.execute(
-                f"SELECT * FROM jobs WHERE status='sending' AND kind IN ({','.join('?' * len(READS))})",
-                READS).fetchall()
+                f"SELECT * FROM jobs WHERE status='sending' AND kind IN ({','.join('?' * len(REPEATABLE))})",
+                REPEATABLE).fetchall()
             for j in sending_reads:
+                _count_interrupted(c, j, now)
                 reason = job_suppressed(c, j)
                 if reason is not None:
                     c.execute("UPDATE jobs SET status='cancelled', result=?, updated_at=? "
@@ -105,7 +121,8 @@ class Worker:
                 else:
                     c.execute("UPDATE jobs SET status='pending', updated_at=? "
                               "WHERE id=? AND status='sending'", (now, j["id"]))
-            lost = c.execute("SELECT id, kind FROM jobs WHERE status='sending'").fetchall()
+            ai_answers.recover(c, now=now)
+            lost = c.execute("SELECT id, kind, flow_id FROM jobs WHERE status='sending'").fetchall()
             c.executemany("INSERT INTO sends (job_id, at, kind, ok) VALUES (?, ?, ?, 0)",
                           [(j["id"], now, j["kind"]) for j in lost
                            if j["kind"] not in ("owner_alert", "action_http")])
@@ -117,6 +134,12 @@ class Worker:
 
                     job = c.execute("SELECT * FROM jobs WHERE id=?", (j["id"],)).fetchone()
                     complete_http(c, job, "unconfirmed", now=now)
+                state = LOST_STATES.get(j["kind"]) if j["flow_id"] is not None else None
+                if state:
+                    c.execute("UPDATE flows SET state=?, updated_at=? WHERE id=? "
+                              "AND state IN ('new', 'refused', 'pressed', 'checking')", (state, now, j["flow_id"]))
+                if j["kind"] == "greet_comment":
+                    self.e.reply_under_comment(c, j["flow_id"], now)
                 sync_linked_message(c, j["id"], "unconfirmed")
             close_stuck(c, now=now)
             if self.e.graph.token_fp and self.db.get_state("token_blocked") and self.db.get_state("token_fp") != self.e.graph.token_fp:
@@ -134,12 +157,13 @@ class Worker:
             return kinds
         if float(self.db.get_state("pause_all_until", 0) or 0) > now:
             return kinds
-        blocked = set()
+        blocked = {ai_answers.KIND} if self.answers is not None and self.answers.busy else set()
         if float(self.db.get_state("pause_private_until", 0) or 0) > now:
             blocked.update(PRIVATE_KINDS)
         caps = [(PRIVATE_KINDS, self.lim.private_replies_per_hour, PRIVATE_KINDS),
                  (("comment_reply", "send_comment"), self.lim.comment_replies_per_hour, ("comment_reply", "send_comment")),
-                (("greet_catchup",), self.lim.catchup_per_hour, ("greet_catchup",))]
+                (("greet_catchup",), self.lim.catchup_per_hour, ("greet_catchup",)),
+                ((moderation.KIND,), self.lim.hide_comments_per_hour, (moderation.KIND,))]
         for counted, cap, blocks in caps:
             # every attempt that reached Meta counts, including ones whose outcome is unknown
             n = self.db.q1(f"SELECT COUNT(*) n FROM sends WHERE kind IN ({','.join('?' * len(counted))}) AND at>?",
@@ -170,15 +194,18 @@ class Worker:
             f"AND j.kind IN ({','.join('?' * len(allowed))}) "
             f"AND NOT (? AND j.kind='send_dm' AND {CAMPAIGN_SQL}) "
              "AND (j.flow_id IS NOT NULL OR j.run_id IS NOT NULL "
-            "OR (j.run_id IS NULL AND (j.kind IN ('sequence_step','broadcast_fanout') "
+            "OR (j.run_id IS NULL AND (j.kind IN ('sequence_step','broadcast_fanout','hide_comment') "
             "OR (j.kind='send_dm' AND (j.dedupe_key GLOB 'sequence:*' OR "
             "j.dedupe_key GLOB 'broadcast:*' OR j.dedupe_key GLOB 'contact_send:*' OR "
+            "j.dedupe_key GLOB 'booking_reminder:*' OR "
             "CASE WHEN json_valid(j.params) THEN json_extract(j.params, '$.author_type')='agent' ELSE 1 END))))) "
             "AND (j.dedupe_key NOT GLOB 'broadcast:*' OR NOT EXISTS "
             "(SELECT 1 FROM broadcasts b WHERE b.status='paused' AND b.id= "
             "CASE WHEN json_valid(j.params) THEN json_extract(j.params, '$.broadcast_id') END)) "
-             "AND ((j.flow_id IS NULL AND j.run_id IS NULL AND j.kind='send_dm' AND j.dedupe_key NOT GLOB 'sequence:*' "
-            "AND j.dedupe_key NOT GLOB 'broadcast:*' AND j.dedupe_key NOT GLOB 'contact_send:*') "
+             "AND (j.kind='hide_comment' OR "
+             "(j.flow_id IS NULL AND j.run_id IS NULL AND j.kind='send_dm' AND j.dedupe_key NOT GLOB 'sequence:*' "
+            "AND j.dedupe_key NOT GLOB 'broadcast:*' AND j.dedupe_key NOT GLOB 'contact_send:*' "
+            "AND j.dedupe_key NOT GLOB 'booking_reminder:*') "
             "OR NOT EXISTS (SELECT 1 FROM threads t WHERE t.contact_id=COALESCE(f.igsid,j.contact_id) "
             "AND (t.automation_paused_forever<>0 OR "
             "(t.automation_paused_until IS NOT NULL AND t.automation_paused_until>?))) "
@@ -186,6 +213,31 @@ class Worker:
             "(? > j.deadline_at OR (j.flow_id IS NULL AND ? = j.deadline_at)))) "
             "ORDER BY j.priority, j.due_at, j.id LIMIT 1",
             (now, *allowed, campaign_full, now, now, now))
+
+    def _drop(self, c, job, reason: str, now: float) -> None:
+        """Cancel a pending job that must not run, and whatever waits for its result."""
+        c.execute("UPDATE jobs SET status='cancelled', result=?, updated_at=? WHERE id=? AND status='pending'",
+                  (reason, now, job["id"]))
+        sync_linked_message(c, job["id"], "cancelled")
+        if reason == mailings.CODE:
+            broadcast_delivery.refuse(c, job, now=now)
+
+    def _close_mailings(self, limit: int = 100) -> bool:
+        """Where mailings are forbidden, end the due ones also while a pause or a dead token holds the queue.
+
+        They would go out later by themselves. A broadcast that the owner has paused only goes on when he says so.
+        """
+        if not self.db.get_state(mailings.STATE_KEY):
+            return False
+        now = self.clock()
+        with self.db.tx() as c:
+            jobs = c.execute(
+                f"SELECT j.* FROM jobs j WHERE j.status='pending' AND j.due_at<=? AND {CAMPAIGN_SQL} "
+                "AND NOT EXISTS (SELECT 1 FROM broadcasts b WHERE b.status='paused' AND j.dedupe_key GLOB "
+                "'broadcast:' || b.id || ':*') ORDER BY j.due_at, j.id LIMIT ?", (now, limit)).fetchall()
+            for job in jobs:
+                self._drop(c, job, mailings.CODE, now)
+        return bool(jobs)
 
     def _run_broadcast_fanout(self, c, job, now: float) -> None:
         if c.execute(
@@ -312,6 +364,30 @@ class Worker:
                 log.error("connection upkeep failed: %s", type(exc).__name__)
         return self.connection.run_request()
 
+    def _start_channel(self) -> None:
+        """Let the channel register its webhook and so on; repeated every minute until it worked.
+
+        A channel whose messenger forgets webhooks is asked again after ``start_every``.
+        """
+        now = self.clock()
+        if self._channel_started or now < max(self._channel_start_at, self.db.get_state("pause_all_until") or 0):
+            return
+        self._channel_start_at = self.clock() + CONNECTION_EVERY
+        try:
+            done = getattr(self.e.graph, "start", lambda: True)()
+            again = getattr(self.e.graph, "start_every", 0)
+            self._channel_started = done and not again
+            if done and again:
+                self._channel_start_at = now + again
+        except Exception as exc:
+            log.error("channel start failed: %s", type(exc).__name__)
+        fp = getattr(self.e.graph, "token_fp", "")
+        if fp and self.db.get_state("token_blocked") and self.db.get_state("token_fp") not in (None, fp):
+            with self.db.tx() as c:             # the channel renewed its token by itself
+                self.db.set_state(c, "token_blocked", False)
+                self.db.set_state(c, "token_fp", fp)
+            log.info("new access token found: sending resumed")
+
     def _sync_profile(self) -> bool:
         grant = self.connection.grant if self.connection is not None else None
         try:
@@ -323,12 +399,14 @@ class Worker:
     # ---------------------------------------------------------------- loop
     def tick(self) -> bool:
         """One step. Returns True if it did something."""
+        self._start_channel()
         did = self._tend_connection()
         did |= self._sync_profile()
         # One bounded batch per tick, before the inbox: a DM or press that came after the pause ran out
         # must find its run waiting again.
         did |= self._resume_elapsed_pauses() > 0
         did |= self.e.process_inbox() > 0
+        did |= self.e.release_held() > 0
         if self.clock() - self._last_housekeeping > HOUSEKEEPING_EVERY:
             self._last_housekeeping = self.clock()
             self.e.housekeeping()
@@ -345,13 +423,15 @@ class Worker:
                 except Exception as exc:
                     log.error("reconcile failed: %s", type(exc).__name__)
         did |= self._send_owner_alert()
+        did |= self.answers is not None and self.answers.settle()
+        did |= self._close_mailings()
         job = self.next_job()
         if job is None:
             with self.db.tx() as c:
                 broadcast_delivery.finish(c, now=self.clock())
             return did
         gap = self.lim.sends_min_gap_s - (self.clock() - self._last_send)
-        if job["kind"] not in LOCAL_JOBS and gap > 0:
+        if job["kind"] not in LOCAL_JOBS and job["kind"] != ai_answers.KIND and gap > 0:
             self._sleep(gap)
         with self.db.tx() as c:
             cur = c.execute("SELECT * FROM jobs WHERE id=?", (job["id"],)).fetchone()
@@ -359,9 +439,7 @@ class Worker:
                 return True                          # taken, cancelled or put off since next_job looked
             reason = job_suppressed(c, cur)
             if reason is not None:
-                c.execute("UPDATE jobs SET status='cancelled', result=?, updated_at=? "
-                          "WHERE id=? AND status='pending'", (reason, self.clock(), job["id"]))
-                sync_linked_message(c, job["id"], "cancelled")
+                self._drop(c, cur, reason, self.clock())
                 return True
             now = self.clock()
             if _job_paused(c, cur, now):
@@ -379,7 +457,13 @@ class Worker:
                 return True
             claimed = c.execute("UPDATE jobs SET status='sending', attempts=attempts+1, updated_at=? "
                                 "WHERE id=? AND status='pending'", (now, job["id"])).rowcount
+            if claimed and cur["kind"] == ai_answers.KIND:
+                # in the transaction of the claim: after a database error the job is still pending
+                claimed = self._check_ai_job(c, cur, now)
         if not claimed:
+            return True
+        if cur["kind"] == ai_answers.KIND:
+            self.answers.start(cur, self.wake.set)
             return True
         job = self.db.q1("SELECT * FROM jobs WHERE id=?", (job["id"],))
         if job["kind"] == "action_http":
@@ -396,9 +480,12 @@ class Worker:
                 if reason is not None or (cur is not None and cur["status"] == "cancelled"):
                     status = "cancelled"
                 else:
-                    status = "pending" if job["kind"] in READS and job["attempts"] < 5 else "failed"
+                    status = ("pending" if job["kind"] in REPEATABLE and job["attempts"] < 5
+                              # the request had left already: nobody knows whether the message arrived
+                              else "unconfirmed" if self.e.graph.called and job["kind"] not in REPEATABLE else "failed")
                 c.execute("UPDATE jobs SET status=?, due_at=?, result='exception', updated_at=? WHERE id=?",
                           (status, self.clock() + 30, self.clock(), job["id"]))
+                _count_interrupted(c, job, self.clock())
                 sync_linked_message(c, job["id"], status)
                 if job["kind"] == "read_follower" and status == "failed":
                     from .actions import complete_follower
@@ -407,6 +494,25 @@ class Worker:
             return True
         if r is not None:
             self._last_send = self.clock()
+        return True
+
+    def _check_ai_job(self, c, job, now: float) -> bool:
+        """Whether the model has to be asked. Otherwise the job is closed here."""
+        try:
+            if not ai_answers.begin(c, job["id"], now=now):
+                return False
+            if self.answers is None:
+                ai_answers.complete(c, job["id"], Reply("failed", reason="no_model"), now=now)
+                return False
+        except sqlite3.Error:
+            raise
+        except Exception as exc:                     # this run fails, the queue behind it goes on
+            log.error("run %s failed: %s", job["run_id"], type(exc).__name__)
+            c.execute("UPDATE flow_runs SET state='failed', error='internal_error', next_due_at=NULL, updated_at=? "
+                      "WHERE id=? AND state='waiting'", (now, job["run_id"]))
+            c.execute("UPDATE jobs SET status='failed', result='internal_error', updated_at=? WHERE id=?",
+                      (now, job["id"]))
+            return False
         return True
 
     def _run_http_action(self, job) -> None:

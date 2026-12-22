@@ -435,7 +435,7 @@ def test_replay_ordered_resume_fields_and_bounded_paging(db, monkeypatch):
 
     def recording_q(sql, args=()):
         if sql.startswith("SELECT id, at, type") and "FROM events" in sql:
-            recorded_limits.append(int(args[1]))
+            recorded_limits.append(int(args[-1]))
         return original_q(sql, args)
 
     monkeypatch.setattr(db, "q", recording_q)
@@ -820,6 +820,27 @@ def test_lifetime_expires_and_server_shutdown_closes_stream(db):
             srv.shutdown()
             srv.server_close()
             server_thread.join(5)
+
+
+@pytest.mark.parametrize("how", ["revoked", "expired"])
+def test_the_stream_ends_with_its_key(db, how):
+    made = create_token(db, "leaving", ["read"], now=10.0)
+    staying = token(db)
+    routes = (events_stream_route(idle_wait=0.05, heartbeat_interval=20.0, max_lifetime=20.0),)
+    with running(db, routes=routes) as (_, port, _, _):
+        with open_stream(port, made["token"], query="?after=0") as client, \
+                open_stream(port, staying, query="?after=0") as other:
+            insert_event(db, event_id=1)
+            assert client.read_frame()[0] == other.read_frame()[0] == "id: 1"
+            if how == "revoked":
+                revoke_token(db, made["record"]["id"], now=20.0)
+            else:
+                with db.tx() as c:
+                    c.execute("UPDATE api_tokens SET expires_at=? WHERE id=?", (20.0, made["record"]["id"]))
+            insert_event(db, event_id=2)
+            client.sock.settimeout(5.0)
+            assert client.read_frame() is None
+            assert other.read_frame()[0] == "id: 2"
 
 
 def test_a_new_stream_starts_at_the_end_and_says_where_it_is(db):

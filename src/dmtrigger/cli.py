@@ -6,7 +6,7 @@
   dmtrigger check   word.toml                                 # validate a word spec offline
   dmtrigger --socket /run/dmtrigger/studio/admin.sock word add word.toml [--replace]
   dmtrigger --socket ... word list | word disable KEY | word enable KEY | status | flows
-  dmtrigger --socket ... token create NAME --scope admin [--scope ...]
+  dmtrigger --socket ... token create NAME --scope admin [--scope ...] [--shared]
   dmtrigger --socket ... token list | token revoke ID
 """
 from __future__ import annotations
@@ -23,28 +23,48 @@ import tomllib
 from pathlib import Path
 
 from . import admin, api, api_tokens
+from .ai_answers import Answers
+from .ai_client import Model
+from .api_ai import ai_routes
+from .api_bookings import booking_routes
 from .api_broadcasts import broadcast_routes
+from .api_accounts import account_routes, closing
+from .api_channel import channel_routes, describe
 from .api_connection import connection_routes
 from .api_contacts import contact_routes
+from .api_event_hooks import event_hook_routes
+from .api_draws import draw_routes
 from .api_events import event_routes, events_stream_route
+from .api_flow_share import flow_share_routes
 from .api_flows import flow_routes
+from .api_hours import hours_routes
 from .api_inbox import inbox_routes
+from .api_knowledge import knowledge_routes
 from .api_media import MediaFeed, media_routes
 from .api_messaging_profile import messaging_profile_routes
+from .api_moderation import moderation_routes
 from .api_observability import observability_routes
+from .api_payments import payment_routes
 from .api_registries import registry_routes
 from .api_runs import run_routes
+from .api_saved_replies import saved_reply_routes
 from .api_send import contact_send_route
 from .api_sequences import sequence_routes
 from .api_token_routes import token_routes
-from .config import load_account, load_secrets
+from .booking_feed import Feed
+from .channels import channel_class, claim_database, make_channel
+from .config import Account, Secrets, load_account, load_secrets
 from .connection import Connection, effective
+from .event_hooks import EventSender
 from .flow import Engine
 from .flow_spec import load_spec
+from .links import Links
 from .meta import Graph, Result
+from .payments import Payments
 from .runtime import simulate
 from .store import Store
 from .texts import SpecError, parse_spec
+from .webchat import WebChat
 from .webhook import make_server
 from .worker import Worker
 
@@ -65,33 +85,57 @@ def read_spec(path: str) -> dict:
     return tomllib.loads(text) if p.suffix == ".toml" else json.loads(text)
 
 
-def _control_routes(connection: Connection | None = None, media: MediaFeed | None = None):
+def _control_routes(connection: Connection | None = None, media: MediaFeed | None = None, channel=(),
+                    messenger=None, public_url: str = "", payments: Payments | None = None, answers: Answers | None = None,
+                    accounts=(), tell=lambda *key: None):
     return (
+        *channel,
+        *accounts,
         *(connection_routes(connection) if connection is not None else ()),
         *(media_routes(media) if media is not None else ()),
         *contact_routes(),
         contact_send_route(),
         *inbox_routes(),
+        *saved_reply_routes(),
+        *knowledge_routes(),
+        *ai_routes(answers),
+        *hours_routes(),
         *registry_routes(),
         *flow_routes(),
+        *draw_routes(),
+        *flow_share_routes(messenger),
         *messaging_profile_routes(),
+        *moderation_routes(),
+        *(payment_routes(payments) if payments is not None else ()),
         *sequence_routes(),
-        *token_routes(),
+        *token_routes(tell),
         *observability_routes(),
         *broadcast_routes(),
         *run_routes(),
+        *booking_routes(public_url),
         *event_routes(),
         events_stream_route(),
+        *event_hook_routes(),
     )
+
+
+def _secrets(acc: Account, directory: str | None) -> Secrets:
+    if acc.channel == "instagram":
+        return load_secrets(directory, require_token=acc.login != "instagram")
+    cls = channel_class(acc.channel)
+    return load_secrets(directory, require_token=cls.needs_secrets, require_verify_token=cls.needs_secrets,
+                        require_app_secret=cls.needs_secrets and cls.needs_app_secret)
 
 
 def cmd_serve(a) -> int:
     acc = load_account(Path(a.account))
-    sec = load_secrets(a.secrets, require_token=acc.login != "instagram")
+    sec = _secrets(acc, a.secrets)
+    instagram = acc.channel == "instagram"
     acc.state_dir.mkdir(parents=True, exist_ok=True)
     acc.runtime_dir.mkdir(parents=True, exist_ok=True)
     store = Store(acc.db_path)
     srv = None
+    chat = None
     control_srv = None
     control_thread = None
     control_started = False
@@ -100,21 +144,35 @@ def cmd_serve(a) -> int:
     worker = None
     worker_thread = None
     worker_started = False
+    answers = None
+    sender = None
+    sender_thread = None
     webhook_serving = False
     webhook_shutdown_started = False
     try:
         try:
-            graph = (DryGraph if acc.dry_run else Graph)(acc, sec)
+            claim_database(store, acc)
+            graph = (DryGraph if acc.dry_run else Graph)(acc, sec) if instagram else make_channel(acc, sec)
             engine = Engine(acc, store, graph)
-            connection = Connection(acc, sec, store)
-            connection.attach(engine)
-            worker = Worker(engine, alert_webhook=getattr(sec, "alert_webhook", None), connection=connection)
-            connection.wake = worker.wake.set
+            connection = Connection(acc, sec, store) if instagram else None
+            if connection is not None:
+                connection.attach(engine)
+            answers = Answers(store, Model(acc.ai, sec.ai_key)) if acc.ai is not None else None
+            worker = Worker(engine, alert_webhook=getattr(sec, "alert_webhook", None), connection=connection,
+                            answers=answers)
+            if connection is not None:
+                connection.wake = worker.wake.set
+            payments = Payments(store, sec.payments, acc.public_url, worker.wake.set)
+            if acc.channel == "web":
+                chat = WebChat(engine, wake=worker.wake.set)
             srv = make_server(acc.listen_host, acc.listen_port, app_secret=sec.signing_secrets,
                               verify_token=sec.verify_token, ingest=engine.ingest, wake=worker.wake.set,
-                              connection=connection)
+                              connection=connection, channel=None if instagram else graph,
+                              links=Links(store, acc.public_url), payments=payments, chat=chat,
+                              feed=Feed(store, acc.public_url))
             # Request handlers are drained by server_close() before the Store is closed.
             srv.daemon_threads = False
+            tell = closing(lambda: engine.acc, sec.panel_secret)
             if acc.control is not None:
                 control_srv = api.make_server(
                     acc.control.host,
@@ -123,13 +181,20 @@ def cmd_serve(a) -> int:
                     wake=worker.wake.set,
                     static_dir=acc.control.static_dir,
                     origins=acc.control.origins,
-                    routes=_control_routes(connection, MediaFeed(graph, store)),
+                    routes=_control_routes(connection, MediaFeed(graph, store) if instagram else None,
+                                           channel_routes(acc, graph, connection=not instagram),
+                                           lambda: describe(acc, graph), acc.public_url, payments, answers,
+                                           account_routes(lambda: engine.acc, graph, sec.panel_secret), tell),
                 )
             # Both listening sockets must be bound before any background work starts.
-            admin_server = admin.serve(acc.admin_socket, store, time.time, worker.wake.set)
+            admin_server = admin.serve(acc.admin_socket, store, time.time, worker.wake.set, tell=tell)
+            sender = EventSender(store, lambda: engine.acc, dry_run=acc.dry_run)
+            sender.start()                                  # before the worker: it adds events
             worker_thread = threading.Thread(target=worker.run, name="worker", daemon=True)
             worker_thread.start()
             worker_started = True
+            sender_thread = threading.Thread(target=sender.run, name="events", daemon=True)
+            sender_thread.start()
             if control_srv is not None:
                 control_thread = threading.Thread(
                     target=control_srv.serve_forever,
@@ -142,6 +207,7 @@ def cmd_serve(a) -> int:
 
             def bye(*_):
                 nonlocal webhook_shutdown_started, control_shutdown_started
+                sender.stop.set()
                 worker.stop.set()
                 worker.wake.set()
                 if not webhook_shutdown_started:
@@ -168,9 +234,15 @@ def cmd_serve(a) -> int:
             # Single cleanup path for normal shutdown and partial startup failure:
             # stop admission, wake SSE streams, drain accepted handlers and the
             # worker, then let the outer finally close the Store.
+            if sender is not None:
+                sender.stop.set()
             if worker is not None:
                 worker.stop.set()
                 worker.wake.set()
+            if answers is not None:
+                answers.stop()                          # or a slow model would hold up everything below
+            if chat is not None:
+                chat.stop()
             if control_srv is not None and control_started and not control_shutdown_started:
                 control_shutdown_started = True
                 control_srv.shutdown()
@@ -189,6 +261,11 @@ def cmd_serve(a) -> int:
                 srv.server_close()
             if worker_started and worker_thread is not None:
                 worker_thread.join()
+                if answers is not None:
+                    answers.join()
+                getattr(graph, "close", lambda: None)()
+            if sender_thread is not None:
+                sender_thread.join(timeout=1)       # not for a request in flight: its event is sent again later
     finally:
         store.close()
     return 0
@@ -262,6 +339,8 @@ def main(argv: list[str] | None = None) -> int:
     tc = tsub.add_parser("create")
     tc.add_argument("name")
     tc.add_argument("--scope", dest="scopes", action="append", choices=api_tokens.SCOPES, required=True)
+    tc.add_argument("--shared", action="store_true",
+                    help="the key also opens the other accounts of [panel] accounts in account.toml")
     tsub.add_parser("list")
     tr = tsub.add_parser("revoke")
     tr.add_argument("token_id")
@@ -277,8 +356,12 @@ def main(argv: list[str] | None = None) -> int:
         return run_demo(host=a.host, port=a.port, lang=a.lang, static_dir=a.static)
     if a.cmd == "check-meta":
         acc = load_account(Path(a.account))
-        acc, sec = effective(acc, load_secrets(a.secrets, require_token=acc.login != "instagram"))
-        result = Graph(acc, sec).token_health()
+        sec = _secrets(acc, a.secrets)
+        if acc.channel == "instagram":
+            acc, sec = effective(acc, sec)
+        graph = (Graph(acc, sec) if acc.channel == "instagram"
+                 else make_channel(acc, sec, channel_class(acc.channel).network()))
+        result = graph.token_health()
         print(json.dumps({"ok": result.ok, "outcome": result.outcome, "code": result.code}))
         return 0 if result.ok else 1
     if a.cmd == "check":
@@ -346,7 +429,7 @@ def main(argv: list[str] | None = None) -> int:
             req = {"cmd": f"flow.{a.flow_action}", "id": a.id}
     elif a.cmd == "token":
         if a.token_action == "create":
-            req = {"cmd": "token.create", "name": a.name, "scopes": a.scopes}
+            req = {"cmd": "token.create", "name": a.name, "scopes": a.scopes, **({"shared": True} if a.shared else {})}
         elif a.token_action == "list":
             req = {"cmd": "token.list"}
         else:

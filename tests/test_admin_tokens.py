@@ -27,6 +27,9 @@ _RECORD_KEYS = [
     "created_at",
     "last_used_at",
     "revoked_at",
+    "shared",
+    "expires_at",
+    "signed_in_from",
 ]
 
 
@@ -76,6 +79,9 @@ def test_token_create_returns_plaintext_once_and_persists_only_hash(db):
         "created_at": 1234.5,
         "last_used_at": None,
         "revoked_at": None,
+        "shared": False,
+        "expires_at": None,
+        "signed_in_from": None,
     }
 
     digest = hashlib.sha256(plaintext.encode("utf-8")).hexdigest()
@@ -121,6 +127,9 @@ def test_token_revoke_is_idempotent_and_revoked_token_cannot_replay(db):
             "created_at": 10.0,
             "last_used_at": 200.0,
             "revoked_at": 300.0,
+            "shared": False,
+            "expires_at": None,
+            "signed_in_from": None,
         }
     ]
     assert "token" not in listed[0] and "token_hash" not in listed[0]
@@ -421,6 +430,9 @@ def test_cli_token_create_wiring_output_and_no_logs(monkeypatch, capsys):
                 "created_at": 1.0,
                 "last_used_at": None,
                 "revoked_at": None,
+                "shared": False,
+                "expires_at": None,
+                "signed_in_from": None,
             },
         },
     }
@@ -473,6 +485,12 @@ def test_cli_token_create_repeatable_scopes(monkeypatch, capsys):
         )
     ]
     assert "tok" not in captured.err
+
+
+def test_cli_token_create_shared(monkeypatch, capsys):
+    calls = _fake_call(monkeypatch, {"ok": True, "result": {}})
+    assert cli.main(["--socket", "sock", "token", "create", "me", "--scope", "admin", "--shared"]) == 0
+    assert calls[-1][1] == {"cmd": "token.create", "name": "me", "scopes": ["admin"], "shared": True}
 
 
 def test_cli_token_list_and_revoke_wiring(monkeypatch, capsys):

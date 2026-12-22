@@ -1,6 +1,7 @@
 """Per-account settings (TOML, no secrets) and secrets (systemd credentials directory)."""
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 import tomllib
@@ -15,6 +16,10 @@ _NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 _VERSION = re.compile(r"^v[0-9]{2}\.[0-9]$")
 _URL_PATH = re.compile(r"(?:/[A-Za-z0-9._~-]+)*")
 LOGIN_HOSTS = {"facebook": "https://graph.facebook.com", "instagram": "https://graph.instagram.com"}
+PAYMENT_PROVIDERS = ("stripe", "prodamus", "generic")       # credential files payment_<name>, see payments.py
+CHANNELS = ("instagram", "telegram", "messenger", "whatsapp", "tiktok", "vk", "max", "web")
+_ACCOUNT_ID = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}")      # TikTok ids can start with "_"
+_HEX = re.compile(r"[0-9a-fA-F]+")
 _CONTROL_KEYS = frozenset(("port", "host", "origins", "static_dir"))
 
 
@@ -25,6 +30,7 @@ class Limits:
     campaign_dms_per_hour: int = 200        # broadcasts and sequences, counted apart so that answers never wait for them
     sends_min_gap_s: float = 1.5            # between any two Graph sends of this account
     comment_replies_per_hour: int = 120
+    hide_comments_per_hour: int = 60        # spam under posts; Meta documents no limit of its own for hiding
     rate_limit_pause_s: int = 15 * 60       # after a Meta rate-limit refusal
     rate_limit_jitter_s: int = 120
     block_pause_s: int = 30 * 60            # after a burst of 2534001 refusals
@@ -64,6 +70,66 @@ class Control:
 ControlConfig = Control
 
 
+AI_PROVIDERS = ("ollama", "openai_compatible")
+_PRIVATE = tuple(map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")))
+
+
+@dataclass(frozen=True)
+class AI:
+    """The language model of the `ai_answer` step. Without the table [ai] there is none."""
+    provider: str
+    url: str                     # up to the part both providers share: http://127.0.0.1:11434, https://host/v1
+    model: str
+    daily_limit: int = 200       # calls to the model in one day (UTC), tests in the panel included
+    timeout_s: int = 30
+
+    def __post_init__(self) -> None:
+        if self.provider not in AI_PROVIDERS:
+            raise ValueError(f"ai.provider must be one of {', '.join(AI_PROVIDERS)}")
+        if check_base_url(self.url, "ai.url", schemes=("https", "http")) != self.url:
+            raise ValueError("ai.url must not end with a slash")
+        if urlsplit(self.url).scheme == "http":
+            self._check_plain_http(urlsplit(self.url).hostname or "")
+        if (not isinstance(self.model, str) or not 1 <= len(self.model) <= 200 or not self.model.isascii()
+                or not self.model.isprintable() or " " in self.model):
+            raise ValueError("ai.model must be the name of a model")
+        if type(self.daily_limit) is not int or not 1 <= self.daily_limit <= 100_000:
+            raise ValueError("ai.daily_limit must be a whole number from 1 to 100000")
+        if type(self.timeout_s) is not int or not 1 <= self.timeout_s <= 60:
+            raise ValueError("ai.timeout_s must be a whole number of seconds from 1 to 60")
+
+    def _check_plain_http(self, host: str) -> None:
+        """Without encryption only inside this machine, and for Ollama inside the owner's own network."""
+        try:
+            ip = ipaddress.ip_address("127.0.0.1" if host == "localhost" else host)
+        except ValueError:
+            ip = None
+        if ip is not None and ip.is_loopback:
+            return
+        if self.provider != "ollama":
+            raise ValueError("ai.url must start with https:// unless the model runs on this machine")
+        if ip is None or not any(ip in network for network in _PRIVATE):
+            raise ValueError("ai.url with http:// must hold the address of this machine or a private IP address")
+
+
+def _load_ai(raw: object) -> AI | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError("ai must be a table")
+    if unknown := raw.keys() - AI.__dataclass_fields__.keys():
+        raise ValueError(f"unknown ai keys: {', '.join(sorted(unknown))}")
+    if missing := {"provider", "url", "model"} - raw.keys():
+        raise ValueError(f"ai needs {', '.join(sorted(missing))}")
+    return AI(**{**raw, "url": raw["url"].rstrip("/") if isinstance(raw["url"], str) else raw["url"]})
+
+
+@dataclass(frozen=True)
+class PanelAccount:
+    name: str
+    url: str                     # normalised by panel_address()
+
+
 @dataclass(frozen=True)
 class Account:
     name: str                    # short id, also the systemd instance name
@@ -78,6 +144,7 @@ class Account:
     runtime_dir: Path = Path("/run/dmtrigger")
     dry_run: bool = False        # log sends instead of calling Meta
     signature: bool = False      # one line about the program under the first flow message a person gets
+    track_links: bool = False    # link buttons of flows lead through public_url, so that clicks are counted
     limits: Limits = field(default_factory=Limits)
     control: Control | None = None
     http_hosts: tuple[str, ...] = ()
@@ -85,6 +152,14 @@ class Account:
     login: str = "facebook"      # which Meta login issued the token: decides host, app id/secret and token refresh
     public_url: str = ""         # HTTPS base of the public (webhook) listener, no trailing slash
     panel_url: str = ""          # where the web panel lives when it is not on the same origin as public_url
+    channel: str = "instagram"   # which messenger; ig_user_id then holds the id of our account there
+    options: dict = field(default_factory=dict)      # the table named after the channel, checked by its class
+    ai: AI | None = None         # the model behind AI answers, off without the table [ai]
+    panel_accounts: tuple[PanelAccount, ...] = ()    # panels between which one key may switch; may name this one too
+
+    @property
+    def counts_links(self) -> bool:
+        return self.track_links and bool(self.public_url)
 
     @property
     def db_path(self) -> Path:
@@ -104,10 +179,15 @@ class Secrets:
     # App settings > Basic secret. Instagram Login apps have a second, separate Instagram app secret (app_secret above)
     # and Meta does not document which of the two signs webhooks, so a signature by either is accepted.
     meta_app_secret: str | None = field(default=None, repr=False)
+    refresh_token: str = field(default="", repr=False)      # only channels whose access tokens are short-lived
+    payments: dict[str, str] = field(default_factory=dict, repr=False)      # provider: what it signs with
+    ai_key: str = field(default="", repr=False)             # key of the model behind AI answers, when it needs one
+    panel_secret: str = field(default="", repr=False)       # the same in all accounts of one panel (panel_tickets.py)
 
     @property
     def signing_secrets(self) -> tuple[str, ...]:
-        return (self.app_secret, self.meta_app_secret) if self.meta_app_secret else (self.app_secret,)
+        # an empty secret must never sign anything
+        return tuple(secret for secret in (self.app_secret, self.meta_app_secret) if secret)
 
     def __repr__(self) -> str:  # never leak into logs or tracebacks
         return "Secrets(<redacted>)"
@@ -172,6 +252,43 @@ def check_base_url(value: object, name: str, *, schemes: tuple[str, ...] = ("htt
     return value
 
 
+def panel_address(value: object, name: str) -> str:
+    """One spelling per panel, because a ticket names it as text. No ticket goes over plain http to another computer."""
+    value = check_base_url(value, name, schemes=("https", "http"))
+    parsed = urlsplit(value)
+    if parsed.scheme == "http" and parsed.hostname not in ("127.0.0.1", "::1", "localhost"):
+        raise ValueError(f"{name} must start with https://, only an address on this computer may start with http://")
+    host = parsed.netloc.lower().removesuffix(":443" if parsed.scheme == "https" else ":80")
+    return f"{parsed.scheme}://{host}{parsed.path}"
+
+
+def _load_panel_accounts(raw: object, *, panel_url: object) -> tuple[PanelAccount, ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, dict):
+        raise ValueError("panel must be a table")
+    if unknown := set(raw) - {"accounts"}:
+        raise ValueError(f"unknown panel keys: {', '.join(sorted(unknown))}")
+    entries = raw.get("accounts", [])
+    if not isinstance(entries, list):
+        raise ValueError("panel.accounts must be an array of tables")
+    found = []
+    for entry in entries:
+        if not isinstance(entry, dict) or set(entry) != {"name", "url"}:
+            raise ValueError("every entry of panel.accounts needs name and url, and nothing else")
+        name = entry["name"].strip() if isinstance(entry["name"], str) else ""
+        if not 1 <= len(name) <= 60 or not name.isprintable():
+            raise ValueError("panel.accounts: a name must have 1 to 60 printable characters")
+        found.append(PanelAccount(name, panel_address(entry["url"], "panel.accounts url")))
+    if len({account.url for account in found}) != len(found):
+        raise ValueError("panel.accounts names the same url twice")
+    if found:
+        if not panel_url:
+            raise ValueError("panel.accounts needs panel_url, the address under which the browser opens this panel")
+        panel_address(panel_url, "panel_url")
+    return tuple(found)
+
+
 def _load_control(raw: object, *, listen_port: int, account_dir: Path) -> Control | None:
     if raw is None:
         return None
@@ -200,6 +317,17 @@ def _load_control(raw: object, *, listen_port: int, account_dir: Path) -> Contro
     return Control(port=port, host=host, origins=origins, static_dir=static_dir)
 
 
+def _instagram_ids(raw: dict, login: str) -> tuple[str, str, str]:
+    if not _ID.match(str(raw["app_id"])):
+        raise ValueError("bad app_id")
+    # Instagram Login reports the account id itself; with Facebook Login it has to be configured.
+    ig_user_id = str(raw["ig_user_id"] if login == "facebook" else raw.get("ig_user_id", ""))
+    if not _ID.match(ig_user_id) and (ig_user_id or login == "facebook"):
+        raise ValueError("bad ig_user_id")
+    username = str(raw["username"] if login == "facebook" else raw.get("username", "")).lstrip("@")
+    return str(raw["app_id"]), ig_user_id, username
+
+
 def load_account(path: Path, *, state_dir: str | None = None, runtime_dir: str | None = None) -> Account:
     raw = tomllib.loads(path.read_text(encoding="utf-8"))
     name = str(raw["name"])
@@ -215,13 +343,23 @@ def load_account(path: Path, *, state_dir: str | None = None, runtime_dir: str |
         login = "instagram" if host == LOGIN_HOSTS["instagram"] else "facebook"
     elif host != LOGIN_HOSTS[login]:
         raise ValueError(f'graph_host does not belong to login = "{login}"')
-    if not _ID.match(str(raw["app_id"])):
-        raise ValueError("bad app_id")
-    # Instagram Login reports the account id itself; with Facebook Login it has to be configured.
-    ig_user_id = str(raw["ig_user_id"] if login == "facebook" else raw.get("ig_user_id", ""))
-    if not _ID.match(ig_user_id) and (ig_user_id or login == "facebook"):
-        raise ValueError("bad ig_user_id")
-    username = str(raw["username"] if login == "facebook" else raw.get("username", "")).lstrip("@")
+    channel = raw.get("channel", "instagram")
+    if channel not in CHANNELS:
+        raise ValueError(f"channel must be one of {', '.join(CHANNELS)}")
+    options = raw.get(channel, {}) if channel != "instagram" else {}
+    if not isinstance(options, dict):
+        raise ValueError(f"{channel} must be a table")
+    if channel == "instagram":
+        app_id, ig_user_id, username = _instagram_ids(raw, login)
+    else:
+        if "login" in raw:
+            raise ValueError("login is a setting of Instagram accounts")
+        app_id, ig_user_id = str(raw.get("app_id", "")), raw.get("account_id")
+        if app_id and not _ACCOUNT_ID.fullmatch(app_id):
+            raise ValueError("bad app_id")
+        if not isinstance(ig_user_id, str) or not _ACCOUNT_ID.fullmatch(ig_user_id):
+            raise ValueError("bad account_id")
+        username = str(raw.get("username", "")).lstrip("@")
     version = str(raw.get("graph_version", "v24.0"))
     if not _VERSION.match(version):
         raise ValueError("bad graph_version")
@@ -238,7 +376,7 @@ def load_account(path: Path, *, state_dir: str | None = None, runtime_dir: str |
         name=name,
         username=username,
         ig_user_id=ig_user_id,
-        app_id=str(raw["app_id"]),
+        app_id=app_id,
         graph_host=host,
         graph_version=version,
         listen_host=str(raw.get("listen_host", "127.0.0.1")),
@@ -247,6 +385,7 @@ def load_account(path: Path, *, state_dir: str | None = None, runtime_dir: str |
         runtime_dir=Path(runtime_dir or os.environ.get("RUNTIME_DIRECTORY") or raw.get("runtime_dir", "/run/dmtrigger")),
         dry_run=bool(raw.get("dry_run", False)),
         signature=bool(raw.get("signature", False)),
+        track_links=bool(raw.get("track_links", False)),
         limits=limits,
         control=control,
         http_hosts=tuple(check_host(host) for host in http_hosts),
@@ -255,10 +394,29 @@ def load_account(path: Path, *, state_dir: str | None = None, runtime_dir: str |
         public_url=check_base_url(raw["public_url"], "public_url") if raw.get("public_url") else "",
         panel_url=(check_base_url(raw["panel_url"], "panel_url", schemes=("https", "http"))
                    if raw.get("panel_url") else ""),
+        channel=channel,
+        options=options,
+        ai=_load_ai(raw.get("ai")),
+        panel_accounts=_load_panel_accounts(raw.get("panel"), panel_url=raw.get("panel_url")),
     )
 
 
-def load_secrets(directory: str | None = None, *, require_token: bool = True) -> Secrets:
+def _check_panel_secret(value: str) -> str:
+    """At least 32 bytes: 64 hexadecimal digits, or 32 characters of anything else."""
+    size = len(value) // 2 if _HEX.fullmatch(value) else len(value.encode())
+    if value and size < 32:
+        raise RuntimeError("credential panel_secret is too short, create it with: openssl rand -hex 32")
+    return value
+
+
+def _check_private(path: Path) -> None:
+    """Whoever reads panel_secret can sign in as the owner of every account that has it."""
+    if os.name == "posix" and path.stat().st_mode & 0o026:
+        raise RuntimeError(f"other users of this computer can open the credential {path.name}: chmod 600 {path}")
+
+
+def load_secrets(directory: str | None = None, *, require_token: bool = True,
+                 require_app_secret: bool = True, require_verify_token: bool = True) -> Secrets:
     """Secrets come from systemd LoadCredential= ($CREDENTIALS_DIRECTORY) or an explicit directory.
 
     Without ``require_token`` a missing or empty access_token file means "not connected yet".
@@ -277,8 +435,22 @@ def load_secrets(directory: str | None = None, *, require_token: bool = True) ->
         path = d / name
         return path.read_text(encoding="utf-8").strip() if path.is_file() else ""
 
+    ai_key = optional("ai_key")
+    if not ai_key.isascii() or not ai_key.isprintable() or " " in ai_key:
+        raise RuntimeError("credential ai_key is not a key")
+
+    panel_secret = _check_panel_secret(optional("panel_secret"))
+    if panel_secret and str(d) != os.environ.get("CREDENTIALS_DIRECTORY"):
+        _check_private(d / "panel_secret")
+
     return Secrets(
-        access_token=read("access_token") if require_token else optional("access_token"), app_secret=read("app_secret"), verify_token=read("verify_token"),
+        access_token=read("access_token") if require_token else optional("access_token"), 
+        app_secret=read("app_secret") if require_app_secret else optional("app_secret"),
+        verify_token=read("verify_token") if require_verify_token else optional("verify_token"),
         alert_webhook=read("alert_webhook") if (d / "alert_webhook").is_file() else None,
         meta_app_secret=optional("meta_app_secret") or None,
+        refresh_token=optional("refresh_token"),
+        payments={name: secret for name in PAYMENT_PROVIDERS if (secret := optional(f"payment_{name}"))},
+        ai_key=ai_key,
+        panel_secret=panel_secret,
     )

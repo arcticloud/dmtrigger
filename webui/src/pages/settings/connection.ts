@@ -30,6 +30,7 @@ const M = messages({
     appTitle: 'The server does not know your Meta app yet', appText: 'The app number, its secret or the public address of the server is missing. The setup guide shows where to put them.',
     otherTitle: 'The Instagram connection needs your attention', otherText: 'The server reported a problem that this version of the panel does not know. Update the panel to see what it is.',
 
+    uncheckedTitle: 'The messenger has not confirmed yet whose key this is', uncheckedText: 'The bot asks about it once a minute. Until there is an answer, messages wait in the queue and are not lost. If this lasts longer than an hour, check the key and the account number on the server.',
     foreignTitle: 'The token on the server belongs to another account', foreignText: 'The bot stands still, because contacts of the previous account are still stored and people from two accounts must not mix. Put back the token of the previous account or connect the account with the button in Settings.',
 
     cancelled: 'You closed the Instagram window without confirming. Press the button again when you are ready.',
@@ -59,6 +60,7 @@ const M = messages({
     appTitle: 'Сервер ещё не знает ваше приложение Meta', appText: 'Не хватает номера приложения, его секрета или публичного адреса сервера. Куда их вписать, показано в инструкции по настройке.',
     otherTitle: 'С подключением Instagram нужно разобраться', otherText: 'Сервер сообщил о проблеме, которой эта версия панели не знает. Обновите панель, чтобы увидеть, в чём дело.',
 
+    uncheckedTitle: 'Мессенджер ещё не подтвердил, чей это ключ', uncheckedText: 'Бот спрашивает об этом раз в минуту. Пока ответа нет, сообщения ждут в очереди и никуда не пропадут. Если это длится дольше часа, проверьте ключ и номер аккаунта на сервере.',
     foreignTitle: 'Токен на сервере от другого аккаунта', foreignText: 'Бот стоит, потому что на сервере остались контакты прежнего аккаунта, а людей из двух аккаунтов нельзя смешивать. Верните токен прежнего аккаунта или подключите аккаунт кнопкой в настройках.',
 
     cancelled: 'Вы закрыли окно Instagram и не подтвердили вход. Нажмите на кнопку ещё раз, когда будете готовы.',
@@ -97,13 +99,14 @@ export function useTroubles(): (link: Link) => Trouble[] {
   return useCallback(({ health, connection }: Link) => {
     const now = Date.now() / 1000
     const codes = new Set(connection.problems.map(({ code }) => code))
-    const byHand = connection.login === 'facebook'
+    const byHand = connection.login !== 'instagram'
     const stop = (code: string, title: string, text: string): Trouble[] => [{ code, tone: 'danger', title, text: byHand ? t.ownText : text }]
     // While nothing can work at all, one message is enough.
     if (codes.has('token_file_invalid')) return stop('token_file_invalid', t.damagedTitle, t.damagedText)
     if (codes.has('token_expired')) return stop('token_expired', t.endedTitle, t.endedText)
     if (codes.has('token_rejected') || health.token_blocked) return stop('token_rejected', t.refusedTitle, t.refusedText)
     if (codes.has('previous_account_data')) return [{ code: 'previous_account_data', tone: 'danger', title: t.foreignTitle, text: t.foreignText }]
+    if (codes.has('not_checked')) return [{ code: 'not_checked', tone: 'warn', title: t.uncheckedTitle, text: t.uncheckedText }]
     if (!connection.connected) return stop('not_connected', t.offTitle, t.offText)
 
     const found: Trouble[] = []

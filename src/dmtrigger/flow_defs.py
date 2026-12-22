@@ -18,10 +18,13 @@ import json
 import math
 import re
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
-from .flow_spec import ValidationError, dump_spec, parse_draft, parse_spec
+from . import links, mailings, next_media
+from .entrypoints import REF_TOO_LONG, ref_max
+from .flow_spec import (_TEMPLATE, PAYMENT_PREFIX, ValidationError, _esc, dump_spec, parse_draft, parse_spec,
+                        product_buttons)
 from .store import Store
 
 _FLOW_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
@@ -37,8 +40,11 @@ _STATUS = f"""CASE
   AND ({_TRIGGERS} AND v.version < active_version ORDER BY v.version DESC LIMIT 1) > 0 THEN 'stopped'
  ELSE 'live' END"""
 _FLOW_COLUMNS = f"id, name, draft, active_version, created_at, updated_at, {_STATUS} AS status"
-Targets = tuple[set[str], set[str]]
-_GONE = {"sequence": "this sequence does not exist", "flow_id": "this flow does not exist"}
+Targets = tuple[set[str], set[str], bool, bool, set[str], dict, int, set[str]]
+_GONE = {"sequence": "this sequence does not exist", "flow_id": "this flow does not exist",
+         "product": "this product does not exist",
+         "model": "no AI model is set up: add the table [ai] to account.toml and restart the program",
+         "links": "the links do not fit into one message", "service": "this service does not exist"}
 _VERSION_COLUMNS = "flow_id, version, spec, created_at"
 
 
@@ -102,23 +108,68 @@ def _issues(draft: object, targets: Targets) -> list[dict[str, Any]]:
 
 
 def _targets(c: sqlite3.Connection) -> Targets:
-    """Sequences and flows an action can point to."""
+    """Sequences and flows an action can point to, whether it may add people to a sequence, whether there is a model
+    for AI answers, the payment products, how many links a message can hold, the longest ref, and the services
+    people can book."""
     return ({row[0] for row in c.execute("SELECT key FROM sequences WHERE deleted_at IS NULL")},
-            {row[0] for row in c.execute("SELECT id FROM flow_defs WHERE deleted_at IS NULL")})
+            {row[0] for row in c.execute("SELECT id FROM flow_defs WHERE deleted_at IS NULL")},
+            mailings.allowed(c),
+            c.execute("SELECT 1 FROM account_state WHERE key='ai_ready' AND value='true'").fetchone() is not None,
+            {row[0] for row in c.execute("SELECT id FROM payment_products")},
+            links.limits(c), ref_max(c),
+            {row[0] for row in c.execute("SELECT id FROM booking_services WHERE deleted_at IS NULL")})
+
+
+def _booked_services(path: str, value: Any) -> Iterator[tuple[str, str]]:
+    """The services whose booking the texts name, each with the place of the text."""
+    if isinstance(value, str):
+        for found in _TEMPLATE.finditer(value):
+            root, _, rest = found[1].partition(".")
+            service, dot, _ = rest.partition(".")
+            if root == "booking" and service and dot:
+                yield path, service
+    elif isinstance(value, (dict, list)):
+        for key, item in value.items() if isinstance(value, dict) else enumerate(value):
+            yield from _booked_services(f"{path}/{_esc(str(key))}", item)
 
 
 def _dead_ends(spec: Any, targets: Targets) -> list[dict[str, str]]:
-    """Actions of a well-formed document that name a sequence or a flow which does not exist. Empty names are gaps already."""
-    sequences, flows = targets
-    out = []
+    """What can never work in a well-formed document: a sequence or a flow which does not exist, a product or a service
+    which is gone, a mailing which is not allowed, a step that needs a model while none is set up, more links than a
+    message holds, a link whose ref the messenger drops. Empty names are gaps already."""
+    sequences, flows, mailings_allowed, model, products, limits, longest, services = targets
+    out = [{"path": f"/triggers/{i}/match/ref/{n}", "message": REF_TOO_LONG.format(longest)}
+           for i, trigger in enumerate(spec["triggers"]) if trigger["type"] == "ref_link"
+           for n, ref in enumerate(trigger["match"].get("ref", ())) if len(ref) > longest]
     for node_id, node in spec["nodes"].items():
+        if node["type"] == "ai_answer" and not model:
+            out.append({"path": f"/nodes/{node_id}", "message": _GONE["model"]})
+        if node["type"] == "message" and links.never_fit(node, limits):
+            out.append({"path": f"/nodes/{node_id}/blocks", "message": _GONE["links"]})
+        if (node["type"] == "booking" and not node.get("manage") and node.get("service")
+                and node["service"] not in services):
+            out.append({"path": f"/nodes/{node_id}/service", "message": _GONE["service"]})
+        out += [{"path": path, "message": _GONE["service"]}
+                for path, service in _booked_services(f"/nodes/{node_id}", node) if service not in services]
+        for index, branch in enumerate(node["branches"] if node["type"] == "condition" else ()):
+            path = branch["when"]["field"].split(".")
+            if path[0] == "booking" and len(path) > 1 and path[1] and path[1] not in services:
+                out.append({"path": f"/nodes/{node_id}/branches/{index}/when/field", "message": _GONE["service"]})
         for index, action in enumerate(node["actions"] if node["type"] == "action" else ()):
             path = f"/nodes/{node_id}/actions/{index}"
-            if action["type"] in ("subscribe_sequence", "unsubscribe_sequence"):
+            if action["type"] == "subscribe_sequence" and not mailings_allowed:
+                out.append({"path": path, "message": mailings.MESSAGE})
+            elif action["type"] in ("subscribe_sequence", "unsubscribe_sequence"):
                 if action["sequence"] and action["sequence"] not in sequences:
                     out.append({"path": f"{path}/sequence", "message": _GONE["sequence"]})
             elif action["type"] == "start_flow" and action["flow_id"] and action["flow_id"] not in flows:
                 out.append({"path": f"{path}/flow_id", "message": _GONE["flow_id"]})
+        named = [(f"{path}/product", btn["product"]) for path, btn in product_buttons(node)]
+        named += [(f"/branches/{index}/when/field", branch["when"]["field"][len(PAYMENT_PREFIX):])
+                  for index, branch in enumerate(node.get("branches", ()))
+                  if branch["when"]["field"].startswith(PAYMENT_PREFIX)]
+        out += [{"path": f"/nodes/{node_id}{path}", "message": _GONE["product"]}
+                for path, product in named if product and product not in products]
     return out
 
 
@@ -126,7 +177,7 @@ def _decode(raw: object) -> dict[str, Any]:
     return json.loads(raw)  # type: ignore[arg-type]
 
 
-def _flow_shape(row: Any, targets: Targets) -> dict[str, Any]:
+def _flow_shape(c: sqlite3.Connection, row: Any, targets: Targets) -> dict[str, Any]:
     draft = _decode(row[2])
     return {
         "id": row[0],
@@ -138,6 +189,7 @@ def _flow_shape(row: Any, targets: Targets) -> dict[str, Any]:
         "active_version": row[3],
         "created_at": row[4],
         "updated_at": row[5],
+        "next_media": next_media.states(c, row[0]),
     }
 
 
@@ -172,7 +224,7 @@ def list_flows(db: Store, *, limit: int, offset: int) -> list[dict[str, Any]]:
             (limit, offset),
         ).fetchall()
         targets = _targets(c)
-    return [_flow_shape(row, targets) for row in rows]
+        return [_flow_shape(c, row, targets) for row in rows]
 
 
 def get_flow(db: Store, flow_id: str) -> dict[str, Any]:
@@ -182,7 +234,7 @@ def get_flow(db: Store, flow_id: str) -> dict[str, Any]:
         row = _live_row(c, flow_id)
         if row is None:
             raise FlowError("not_found", "flow not found")
-        return _flow_shape(row, _targets(c))
+        return _flow_shape(c, row, _targets(c))
 
 
 def save_flow(
@@ -233,7 +285,7 @@ def save_flow(
                 raise FlowError("not_found", "flow not found")
         row = _live_row(c, flow_id)
         assert row is not None
-        return _flow_shape(row, _targets(c))
+        return _flow_shape(c, row, _targets(c))
 
 
 def delete_flow(db: Store, flow_id: str, *, now: float) -> None:
@@ -272,19 +324,21 @@ def publish(db: Store, flow_id: str, *, now: float) -> dict[str, Any]:
     """Atomically snapshot the draft as the next immutable version and activate it.
 
     This is the gate between a draft and the engine: an unfinished draft, or one that leads to a sequence or a flow
-    which does not exist, is refused with everything that is wrong."""
+    which does not exist, to a mailing which is not allowed, or has links that cannot work,
+    is refused with everything that is wrong."""
     flow_id = _check_id(flow_id)
     timestamp = _check_time(now)
     with db.tx() as c:
         flow = c.execute(
-            "SELECT draft FROM flow_defs WHERE id = ? AND deleted_at IS NULL",
+            "SELECT draft, active_version FROM flow_defs WHERE id = ? AND deleted_at IS NULL",
             (flow_id,),
         ).fetchone()
         if flow is None:
             raise FlowError("not_found", "flow not found")
         draft = _decode(flow[0])
-        errors = [(issue["path"], issue["message"]) for issue in _issues(draft, _targets(c))
-                  if issue["message"] in _GONE.values()]
+        targets = _targets(c)
+        errors = [(issue["path"], issue["message"]) for issue in _issues(draft, targets)
+                  if issue["message"] in (*_GONE.values(), mailings.MESSAGE, REF_TOO_LONG.format(targets[6]))]
         try:
             spec = dump_spec(parse_spec(draft))
         except ValidationError as exc:
@@ -303,6 +357,7 @@ def publish(db: Store, flow_id: str, *, now: float) -> dict[str, Any]:
             "VALUES (?, ?, ?, ?)",
             (flow_id, version, spec, timestamp),
         )
+        next_media.on_publish(c, flow_id, draft, live=flow[1] is not None, now=timestamp)
         cur = c.execute(
             "UPDATE flow_defs SET active_version = ?, updated_at = ? "
             "WHERE id = ? AND deleted_at IS NULL",
@@ -334,4 +389,4 @@ def stop(db: Store, flow_id: str, *, now: float) -> dict[str, Any]:
         row = _live_row(c, flow_id)
         if row is None:
             raise FlowError("not_found", "flow not found")
-        return _flow_shape(row, _targets(c))
+        return _flow_shape(c, row, _targets(c))

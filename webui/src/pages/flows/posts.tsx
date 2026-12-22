@@ -2,11 +2,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, Images, Search, X } from 'lucide-react'
 import { ApiError, call } from '../../client'
+import { useChannel } from '../../lib/channel'
 import { useErrorText } from '../../lib/data'
 import { href } from '../../lib/router'
 import { useCommon, useFormat, useLang, useMessages } from '../../i18n'
 import type { MediaPage, Post } from '../../types'
 import { Button, Dialog, Empty, Field, IconButton, Input, Notice, Skeleton } from '../../ui'
+import { postNumber } from './checks'
 import { Shot } from './steps'
 import { M } from './text'
 
@@ -89,6 +91,19 @@ export function PostsField({ value, onChange }: { value: string[]; onChange: (ne
   )
 }
 
+/** One post that is already decided. */
+export function PostLine({ id }: { id: string }) {
+  const t = useMessages(M)
+  const { date } = useFormat()
+  const post = usePosts((posts) => !posts.some((item) => item.id === id)).posts.find((item) => item.id === id)
+  return (
+    <ul className="posts-chosen">
+      <li><Shot url={post?.thumbnail_url ?? undefined} />
+        <div><b className="truncate">{post ? post.caption || t.noCaption : t.postNumber}</b><small className="truncate">{post ? [t[KIND[post.type]], post.timestamp !== null && date(post.timestamp)].filter(Boolean).join(', ') : id}</small></div></li>
+    </ul>
+  )
+}
+
 function Trouble({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   const t = useMessages(M)
   const common = useCommon()
@@ -106,19 +121,20 @@ function ByNumber({ opened, onAdd }: { opened: boolean; onAdd: (id: string) => v
   const t = useMessages(M)
   const common = useCommon()
   const [text, setText] = useState('')
-  const [wrong, setWrong] = useState(false)
+  const [wrong, setWrong] = useState<'number' | 'foreign' | null>(null)
   const input = useRef<HTMLInputElement>(null)
+  const { post_link } = useChannel()
   const add = () => {
-    const id = text.replace(/\s/g, '')
-    if (!/^\d{5,30}$/.test(id)) { setWrong(true); input.current?.focus(); return }
-    onAdd(id)
+    const found = postNumber(text, post_link)
+    if ('problem' in found) { setWrong(found.problem); input.current?.focus(); return }
+    onAdd(found.id)
     setText('')
   }
   return (
     <details className="extras" open={opened}><summary>{t.byNumber}<ChevronDown size={15} aria-hidden /></summary>
       <form className="posts__number" onSubmit={(event) => { event.preventDefault(); add() }}>
-        <Field label={t.postNumber} hint={t.postIdsHint} error={wrong ? t.pPostNumber : null}>{(props) => (
-          <div><input {...props} ref={input} className="input" inputMode="numeric" value={text} placeholder="17900000000000001" onChange={(event) => { setText(event.target.value); setWrong(false) }} />
+        <Field label={t.postNumber} hint={post_link ? t.vkPostHint : t.postIdsHint} error={wrong === 'foreign' ? t.pPostForeign : wrong ? t.pPostNumber : null}>{(props) => (
+          <div><input {...props} ref={input} className="input" inputMode={post_link ? 'text' : 'numeric'} value={text} placeholder={post_link ? 'vk.com/wall-1_25' : '17900000000000001'} onChange={(event) => { setText(event.target.value); setWrong(null) }} />
             <Button type="submit" disabled={!text.trim()}>{common.add}</Button></div>)}</Field>
       </form>
     </details>

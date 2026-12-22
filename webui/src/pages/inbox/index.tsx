@@ -4,6 +4,7 @@ import { ApiError, call, request } from '../../client'
 import { useCommon, useMessages } from '../../i18n'
 import { useDebounced, useResource } from '../../lib/data'
 import { announce, useLive } from '../../lib/live'
+import { useRole } from '../../lib/role'
 import { go, href, useRoute } from '../../lib/router'
 import type { Contact, Thread } from '../../types'
 import { Avatar, Button, Empty, IconButton, Input, Notice, Segmented, Skeleton, useFeedback } from '../../ui'
@@ -93,13 +94,14 @@ function ThreadList({ filter, setFilter, q, setQ, searching, items, error, activ
   const problem = useProblem()
   const nameOf = usePersonName()
   const when = useWhen()
+  const { canEdit } = useRole()
   const filters: { value: Filter; label: string }[] = [
     { value: 'needs', label: t.fNeeds }, { value: 'open', label: t.fOpen }, { value: 'closed', label: t.fClosed }, { value: 'all', label: t.fAll },
   ]
   const nothing = searching
     ? <Empty icon={SearchX} title={t.notFoundTitle} text={t.notFoundText}>{filter !== 'all' && <Button size="s" onClick={() => setFilter('all')}>{t.showAll}</Button>}</Empty>
     : filter === 'needs' ? <Empty icon={MessagesSquare} title={t.emptyNeedsTitle} text={t.emptyNeedsText}><Button size="s" onClick={() => setFilter('all')}>{t.showAll}</Button></Empty>
-      : filter === 'all' || filter === 'open' && !items?.length && active === null ? <Empty icon={MessagesSquare} title={t.emptyTitle} text={t.emptyText}><a className="btn btn--primary btn--s" href={href('flows')}>{t.emptyAction}</a></Empty>
+      : filter === 'all' || filter === 'open' && !items?.length && active === null ? <Empty icon={MessagesSquare} title={t.emptyTitle} text={t.emptyText}>{canEdit && <a className="btn btn--primary btn--s" href={href('flows')}>{t.emptyAction}</a>}</Empty>
         : <Empty icon={MessagesSquare} title={t.emptyFilterTitle} text={t.emptyFilterText}><Button size="s" onClick={() => setFilter('all')}>{t.showAll}</Button></Empty>
   return (
     <aside className="threads" aria-label={t.title}>
@@ -177,10 +179,10 @@ function Opened({ id, known, registry, news, refresh, personOpen, onTogglePerson
   const missing = (error: unknown) => error instanceof ApiError && error.status === 404
   if (!thread) {
     return (
-      <section className="chat chat--state">
-        {!loaded.error ? <div className="chat__head"><Skeleton height={38} width={180} /></div>
+      <section className="talk talk--state">
+        {!loaded.error ? <div className="talk__head"><Skeleton height={38} width={180} /></div>
           : missing(loaded.error) ? <Empty icon={MessagesSquare} title={t.goneTitle} text={t.goneText}><Button size="s" onClick={() => go('inbox')}>{t.toInbox}</Button></Empty>
-            : <div className="chat__state"><Notice tone="danger" action={<Button size="s" onClick={reloadThread}>{common.retry}</Button>}>{problem(loaded.error)}</Notice></div>}
+            : <div className="talk__state"><Notice tone="danger" action={<Button size="s" onClick={reloadThread}>{common.retry}</Button>}>{problem(loaded.error)}</Notice></div>}
       </section>
     )
   }
@@ -195,7 +197,7 @@ function Opened({ id, known, registry, news, refresh, personOpen, onTogglePerson
               refresh={refresh} onChange={(next) => { person.setData(next); reloadThread(); announce() }} onNewField={() => setNewField(true)}
               onErased={() => { announce(); go('inbox') }} />
           : missing(person.error) ? <p className="inbox__person-gone muted">{t.deletedPerson}</p>
-            : person.error || registry.error ? <div className="chat__state"><Notice tone="danger" action={<Button size="s" onClick={() => { reloadPerson(); registry.reload() }}>{common.retry}</Button>}>{problem(person.error ?? registry.error)}</Notice></div>
+            : person.error || registry.error ? <div className="talk__state"><Notice tone="danger" action={<Button size="s" onClick={() => { reloadPerson(); registry.reload() }}>{common.retry}</Button>}>{problem(person.error ?? registry.error)}</Notice></div>
               : <div className="person-panel"><div className="person-panel__head"><span className="thread__ghost" style={{ width: 56, height: 56 }} /><div style={{ flex: 1, display: 'grid', gap: 8 }}><Skeleton height={16} width="60%" /><Skeleton height={12} width="40%" /></div></div>{[70, 90, 80, 60].map((width) => <Skeleton key={width} height={14} width={`${width}%`} />)}</div>}
         <FieldDialog open={newField} registry={registry} onClose={() => setNewField(false)} />
       </aside>

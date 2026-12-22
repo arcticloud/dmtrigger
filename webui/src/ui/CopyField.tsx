@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, Copy } from 'lucide-react'
 import { messages, useMessages } from '../i18n'
 import { Button } from './index'
@@ -6,8 +6,8 @@ import './copy.css'
 
 const M = messages({ en: { copy: 'Copy', copied: 'Copied' }, ru: { copy: 'Скопировать', copied: 'Скопировано' } })
 
-/** A value to take elsewhere: selected on focus, copied by the button. Works on plain HTTP too. */
-export function CopyField({ value, label }: { value: string; label: string }) {
+/** A value to take elsewhere: selected on focus, copied by the button. Works on plain HTTP too. `children` are more buttons. */
+export function CopyField({ value, label, children }: { value: string; label: string; children?: ReactNode }) {
   const t = useMessages(M)
   const input = useRef<HTMLInputElement>(null)
   const [copied, setCopied] = useState(false)
@@ -30,6 +30,7 @@ export function CopyField({ value, label }: { value: string; label: string }) {
     <div className="copy-field">
       <input ref={input} className="input" readOnly value={value} aria-label={label} onFocus={(event) => event.target.select()} />
       <Button icon={copied ? Check : Copy} onClick={() => void copy()}>{copied ? t.copied : t.copy}</Button>
+      {children}
     </div>
   )
 }

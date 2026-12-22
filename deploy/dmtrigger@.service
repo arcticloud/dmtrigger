@@ -17,6 +17,7 @@ RuntimeDirectoryMode=0711
 LoadCredential=access_token:/etc/dmtrigger/secrets/%i/access_token
 LoadCredential=app_secret:/etc/dmtrigger/secrets/%i/app_secret
 LoadCredential=verify_token:/etc/dmtrigger/secrets/%i/verify_token
+LoadCredential=panel_secret:/etc/dmtrigger/secrets/%i/panel_secret
 ExecStart=/usr/bin/python3 -I /opt/dmtrigger/bin/dmtrigger-run serve --account /etc/dmtrigger/%i.toml
 Restart=always
 RestartSec=5
@@ -51,7 +52,7 @@ SystemCallFilter=chown fchown fchownat lchown
 UMask=0077
 MemoryMax=256M
 # control API (64) + webhook (32) connections, worker and stream threads
-TasksMax=128
+TasksMax=192
 
 [Install]
 WantedBy=multi-user.target

@@ -7,7 +7,8 @@ comment/DM keyword -> greet (one message, button, no link, no delay)
        -> not yet / unknown: "not seeing a follow" with a reusable "check again" button
 
 Flow states: new, greeted, greet_unconfirmed, refused, failed, expired, pressed, checking, not_subscribed,
-delivered, unconfirmed, stale (a press-chain ran out of the 24 h window; a new press restarts it).
+delivered, unconfirmed, stale (a press-chain ran out of the 24 h window or its message was refused; a new press
+restarts it).
 
 Every job result is committed in ONE transaction: job status, flow state, successor jobs, send log, account pauses.
 Network calls happen outside transactions.
@@ -23,32 +24,36 @@ import re
 import secrets as pysecrets
 import sqlite3
 import time
+import unicodedata
 from contextlib import nullcontext
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from typing import Callable
 
 from . import events as ev
-from . import alerts, analytics, broadcast_delivery, messaging_profile
+from . import (ai_answers, alerts, analytics, booking, broadcast_delivery, event_hooks, links, mailings,
+               messaging_profile, moderation, next_media, payments)
+from .channels.refs import PAYLOAD_KEEP
 from .config import Account
-from .contacts import (ContactError, _valid_id, ensure_contact, erased_since, is_stop, opted_out, remember_stop,
-                       set_consent)
-from .entrypoints import ITEM_PREFIX
-from .erasure import forget_older
+from .contacts import (ContactError, _cancel_contact_work, _valid_id, ensure_contact, erased_since, is_stop, opted_out,
+                       remember_stop, restart_bot, set_consent, stop_bot)
+from .delivery import CAMPAIGN_KEYS
+from .entrypoints import ITEM_PREFIX, REF_MAX, REF_MAX_KEY
+from .erasure import forget_older, forget_strangers
 from .flow_messages import SIGNATURE_KEY
 from .flow_spec import TEXT_BUTTONS_CHARS
-from .inbox import _check_reply_text, is_paused, mark_taken, record_inbound
+from .inbox import _check_reply_text, clean_inbound, is_paused, mark_taken, record_inbound
 from .matching import find, find_home, normalize
 from .meta import RATE_CODES, Graph, Result
 from .store import Store
 from .texts import WordSpec, press_delay_s, render_greeting, spec_from_json
+from .window import DM_WINDOW, STATE_KEY as WINDOW_KEY
 
 log = logging.getLogger("dmtrigger.flow")
 
 DAY = 86400.0
 PRIVATE_REPLY_WINDOW = 7 * DAY - 3600       # Meta: 7 days after the comment; keep an hour of margin
 LIVE_REPLY_WINDOW = 600                     # Meta: only while the broadcast runs, and nothing tells us it ended
-DM_WINDOW = DAY - 300                       # 24 h after the user's last action
 RECHECK_AFTER_GREETING = [20]               # after the first check, if not following yet
 RECHECK_AFTER_RECHECK = [20, 20]            # "check again": +20 s, +40 s (Meta updates the follow late)
 MAX_RETRIES = 5
@@ -56,6 +61,16 @@ INBOX_KEEP = 7 * DAY
 SEEN_KEEP = 9 * DAY
 HOME_RECHECK_S = 6 * 3600                   # a caption without a code word is re-read at most every 6 h
 CAPTION_BACKOFF_S = 60                      # after a failed caption read, so comments do not wait on Meta one by one
+NEXT_MEDIA_LIMIT = 100                      # posts read at once to find the next one: Meta's largest page
+NEXT_MEDIA_PAGES = 10
+POSTS_EVERY_S = 60
+LONG_LIST_EVERY_S = 15 * 60                 # ten pages at once are too much for every minute
+POST_RECHECK_S = 120                        # a post whose age Meta did not tell, or a new one missing in the list
+HOLD_EVERY_S = 60
+HOLD_MAX_S = 30 * 60                        # then other flows may answer the comment
+HOLD_MAX_ROWS = 2000
+HOLD_TRIES = 5                              # when answering fails on our side: again after 1, 2, 4 and 8 minutes
+CLOCK_SKEW_S = 5                            # less between our clock and Meta's is not worth correcting
 
 # Caption "comment 'BAKTOOL'" / 'напиши «промпт»' / 'слово "гайд"' ... -- the word a reel advertises,
 # straight quotes or paired curly/guillemets, bounded keywords only.
@@ -83,6 +98,10 @@ class Word:
     spec: WordSpec
 
 
+def _is_recheck(kind: str, newest: int) -> bool:
+    return kind[:1] == "r" and kind[1:].isdecimal() and kind[1:].isascii() and int(kind[1:]) <= newest
+
+
 class Engine:
     def __init__(self, account: Account, store: Store, graph: Graph, *, rng: random.Random | None = None,
                  clock=time.time):
@@ -92,60 +111,142 @@ class Engine:
         self.graph = graph
         self.rng = rng or random.SystemRandom()
         self.clock = clock
-        self._caption_retry_at = 0.0
+        self._new_press = False                         # the webhook in hand brought a press nobody has handled yet
+        self._skew: float | None = None                 # seconds our clock is ahead of Meta's; None: not known yet
+        self._forget_posts()
+        self.dm_window = getattr(graph, "dm_window", DM_WINDOW)
+        if hasattr(graph, "bind"):
+            graph.bind(store)
+            graph.note = self.note_limits
+        if store.get_state(WINDOW_KEY, DM_WINDOW) != self.dm_window:
+            with store.tx() as c:
+                store.set_state(c, WINDOW_KEY, self.dm_window)
         if bool(store.get_state(SIGNATURE_KEY)) != account.signature:
             with store.tx() as c:
                 store.set_state(c, SIGNATURE_KEY, account.signature)
+        mailings_off = not getattr(graph, "allows_mailings", True)
+        if bool(store.get_state(mailings.STATE_KEY)) != mailings_off:
+            with store.tx() as c:
+                store.set_state(c, mailings.STATE_KEY, mailings_off)
+        if bool(store.get_state(ai_answers.READY_KEY)) != (account.ai is not None):
+            with store.tx() as c:
+                store.set_state(c, ai_answers.READY_KEY, account.ai is not None)
+        need_consent = bool(getattr(graph, "mailings_need_consent", False))
+        if bool(store.get_state(mailings.CONSENT_KEY)) != need_consent:
+            with store.tx() as c:
+                store.set_state(c, mailings.CONSENT_KEY, need_consent)
+        ref_max = getattr(graph, "ref_max", REF_MAX)
+        if store.get_state(REF_MAX_KEY, REF_MAX) != ref_max:
+            with store.tx() as c:
+                store.set_state(c, REF_MAX_KEY, ref_max)
+        choices = getattr(graph, "choices_max", booking.CHOICES)
+        if store.get_state(booking.CHOICES_KEY, booking.CHOICES) != choices:
+            with store.tx() as c:
+                store.set_state(c, booking.CHOICES_KEY, choices)
+        tracking = links.setting(account.public_url, getattr(graph, "link_room", None)) if account.track_links else None
+        if store.get_state(links.STATE_KEY) != tracking:
+            with store.tx() as c:
+                store.set_state(c, links.STATE_KEY, tracking)
+        if bool(store.get_state(payments.DRY_KEY)) != account.dry_run:
+            with store.tx() as c:
+                store.set_state(c, payments.DRY_KEY, account.dry_run)
+        card_links = getattr(graph, "card_links", None)
+        if store.get_state(links.CARD_LINKS_KEY) != (card_links and list(card_links)):
+            with store.tx() as c:
+                store.set_state(c, links.CARD_LINKS_KEY, card_links)
 
     def use_account(self, ig_user_id: str, username: str) -> None:
         """The connected account changed while running (see connection.py)."""
+        if ig_user_id != self.acc.ig_user_id:
+            self._forget_posts()
         self.acc = replace(self.acc, ig_user_id=ig_user_id, username=username)
+
+    def _forget_posts(self) -> None:
+        """What is known about the posts of the connected account."""
+        self._caption_retry_at = 0.0
+        self._posts_next_at = 0.0
+        self._newest_posts: tuple = (None, None)        # the account and the first page of the last read
+        self._posts_known = False                       # the last read of the posts was answered
+        self._post_ask_at: dict[str, float] = {}        # a single post is not asked about before
+        self._old_posts: set[str] = set()               # none of them is a next post any more
 
     # ------------------------------------------------------------------ inbox
     def ingest(self, raw: bytes) -> bool:
         """Persist a verified webhook body. Returns False for an exact duplicate delivery."""
-        digest = hashlib.sha256(raw).hexdigest()
         with self.db.tx() as c:
-            Store.set_state(c, "webhook_last_event_at", self.clock())
-            if not getattr(self.graph, "token_fp", "-"):
-                return False                    # no account connected: nothing to answer, keep no personal data
-            cur = c.execute("INSERT OR IGNORE INTO inbox (received_at, digest, body) VALUES (?, ?, ?)",
-                            (self.clock(), digest, raw))
-            return cur.rowcount == 1
+            return self.keep(c, raw)
+
+    def keep(self, c, raw: bytes) -> bool:
+        """The same inside the caller's transaction."""
+        Store.set_state(c, "webhook_last_event_at", self.clock())
+        if not getattr(self.graph, "token_fp", "-"):
+            return False                        # no account connected: nothing to answer, keep no personal data
+        cur = c.execute("INSERT OR IGNORE INTO inbox (received_at, digest, body) VALUES (?, ?, ?)",
+                        (self.clock(), hashlib.sha256(raw).hexdigest(), raw))
+        return cur.rowcount == 1
 
     def process_inbox(self, limit: int = 100) -> int:
-        if not self.acc.ig_user_id:
+        own_id = self.acc.ig_user_id
+        if not own_id:
             return 0                            # the account id is still being looked up: keep the events queued
-        rows = self.db.q("SELECT id, body FROM inbox WHERE processed_at IS NULL ORDER BY id LIMIT ?", (limit,))
+        account = next_media.connection(self.db, self.graph)
+        rows = self.db.q("SELECT id, digest, body, received_at FROM inbox WHERE processed_at IS NULL "
+                         "ORDER BY id LIMIT ?", (limit,))
         for row in rows:
+            if self._moved(account):
+                break                           # these may be events of the new account: the next pass reads them anew
+            # An erasure of the account empties the table, and new events get the old numbers.
+            same = "SELECT 1 FROM inbox WHERE id=? AND digest=?", (row["id"], row["digest"])
+            if not self.db.q1(*same):
+                break
             errors = []
             try:
                 envelope = json.loads(bytes(row["body"]).decode("utf-8"))
-                events = ev.parse(envelope, self.acc.ig_user_id)
+                events = self.graph.parse(envelope, own_id)
                 stories = {
                     (event["contact_id"], event["id"].partition(":")[2]): event
-                    for event in ev.parse_product(envelope, self.acc.ig_user_id)
+                    for event in self.graph.parse_product(envelope, own_id)
                     if event["type"] in ("story_reply", "story_mention")
                 }
             except Exception as exc:          # malformed but signed: quarantine, never block the queue
-                events, stories, errors = [], {}, [type(exc).__name__]
+                envelope, events, stories, errors = None, [], {}, [type(exc).__name__]
+            if getattr(self.graph, "name", "instagram") != "instagram":
+                # a channel that does not say when: not "now", or a person erased meanwhile would come back
+                events = [e if e.at else replace(e, at=row["received_at"]) for e in events]
+            self._new_press = False
             for e in events:                    # one bad event must not drop its neighbours
                 try:
                     story = stories.pop((e.igsid, e.mid), None) if isinstance(e, ev.DirectText) else None
                     if story is None:
-                        self.handle(e)
+                        self.handle(e, account)
                     else:
-                        self.on_direct(e, story=story)
+                        self.on_direct(e, story=story, account=account)
                 except Exception as exc:
                     errors.append(type(exc).__name__)
                     log.error("inbox %s: %s while handling %s", row["id"], type(exc).__name__, type(e).__name__)
             for (contact_id, mid), story in stories.items():
                 try:
-                    self.on_direct(ev.DirectText(mid, contact_id, story["text"], story["at"]), story=story)
+                    self.on_direct(ev.DirectText(mid, contact_id, story["text"], story["at"]), story=story,
+                                   account=account)
                 except Exception as exc:
                     errors.append(type(exc).__name__)
                     log.error("inbox %s: %s while handling a story", row["id"], type(exc).__name__)
+            if self._moved(account):
+                break
+            # one envelope may bring messages too: they are acknowledged also next to a repeated press
+            repeated = bool(events) and all(isinstance(e, ev.Postback) for e in events) and not self._new_press
+            try:
+                if not repeated and not self._quiet():      # nobody waits for a late acknowledgement: it is left out
+                    self.graph.received(envelope)
+            except Exception as exc:
+                log.error("inbox %s: %s while acknowledging", row["id"], type(exc).__name__)
             with self.db.tx() as c:
+                if self._moved(account) or not c.execute(*same).fetchone():
+                    break
+                forget_strangers(c, row["id"], [(e.igsid, e.at) for e in events])
+                if getattr(self.graph, "name", "instagram") != "instagram" and not events and not errors:
+                    # delivery reports, stickers and the like: nothing to answer, so nothing to keep about a person
+                    c.execute("UPDATE inbox SET body=? WHERE id=?", (b"{}", row["id"]))
                 c.execute("UPDATE inbox SET processed_at=?, error=? WHERE id=?",
                           (self.clock(), ",".join(errors) or None, row["id"]))
         return len(rows)
@@ -155,20 +256,41 @@ class Engine:
         with self.db.tx() as c:
             c.execute("DELETE FROM inbox WHERE processed_at IS NOT NULL AND received_at<?", (now - INBOX_KEEP,))
             c.execute("DELETE FROM seen_events WHERE at<?", (now - SEEN_KEEP,))
+            c.execute("DELETE FROM channel_payloads WHERE at<? AND NOT EXISTS (SELECT 1 FROM flow_runs r "
+                      "WHERE r.state IN ('waiting','paused') AND payload GLOB 'dmtrigger2:' || r.id || ':*')",
+                      (now - PAYLOAD_KEEP,))
+            c.execute("DELETE FROM tracked_links WHERE created_at<?", (now - links.KEEP,))
+            c.execute("DELETE FROM payments WHERE status='waiting' AND created_at<?", (now - payments.KEEP,))
             # by now nothing from before the erasure can arrive again; only a STOP is kept for good
             c.execute("DELETE FROM erased_contacts WHERE opted_out=0 AND erased_at<?", (now - SEEN_KEEP,))
+            event_hooks.clean(c, now=now)
+            c.execute("DELETE FROM hidden_comments WHERE text='' AND created_at<?", (now - SEEN_KEEP,))
+            # polling cannot find these comments any more
+            c.execute("DELETE FROM held_comments WHERE state IS NOT NULL AND created_at<?",
+                      (now - self.lim.reconcile_lookback_s - DAY,))
+            c.execute("DELETE FROM web_sessions WHERE last_at IS NULL AND created_at<?", (now - DAY,))
+            booking.settle(c, now=now)
         if self.acc.retention_days:
             forget_older(self.db, now - self.acc.retention_days * 86400)
 
-    def handle(self, e: ev.Event) -> None:
+    def handle(self, e: ev.Event, account: tuple | None = None) -> None:
+        if isinstance(e, (ev.Comment, ev.DirectText)):
+            e = replace(e, text=clean_inbound(e.text))
         if isinstance(e, ev.Comment):
-            self.on_comment(e)
+            self.on_comment(e, account=account)
         elif isinstance(e, ev.DirectText):
-            self.on_direct(e)
+            self.on_direct(e, account=account)
         elif isinstance(e, ev.Postback):
-            self.on_postback(e)
+            self.on_postback(e, account=account)
         elif isinstance(e, ev.ReferralOpen):
-            self.on_referral(e)
+            self.on_referral(e, account=account)
+        elif isinstance(e, ev.Permission):
+            self.on_permission(e, account=account)
+        elif isinstance(e, ev.BotStopped):
+            now = self.clock()
+            with self.db.tx() as c:
+                if not self._moved(account):
+                    stop_bot(c, e.igsid, at=min(e.at or now, now), now=now)
 
     # ------------------------------------------------------------------ words
     def aliases(self) -> dict[str, int]:
@@ -185,7 +307,7 @@ class Engine:
         rows = self.db.q("SELECT media_id FROM word_media WHERE word_id=?", (word_id,))
         return not rows or any(r["media_id"] == media_id for r in rows)
 
-    def _home_word(self, media_id: str) -> int | None:
+    def _home_word(self, media_id: str, account: tuple | None = None) -> int | None:
         """The word this reel advertises in its caption; the generous matching applies only under it.
         A media-bound word answers without an API call, the caption lookup is cached per media."""
         bound = self.db.q("SELECT wm.word_id FROM word_media wm JOIN words w ON w.id=wm.word_id "
@@ -200,11 +322,13 @@ class Engine:
                 return row["word_id"] if active else None
             if now - row["checked_at"] < HOME_RECHECK_S:
                 return None
-        if (now < self._caption_retry_at or self.db.get_state("token_blocked")
-                or float(self.db.get_state("pause_all_until", 0) or 0) > now):
+        if now < self._caption_retry_at or self._quiet():
             return None                    # reconcile brings the comment back once Meta answers again
-        res = self.graph.get(media_id, {"fields": "caption"})
-        if not self._read_ok(res):
+        res = self.graph.caption(media_id)
+        usable = self.note_limits(res)
+        if self._moved(account):
+            return None
+        if not usable:
             self._caption_retry_at = now + CAPTION_BACKOFF_S
             return None                    # no cache write: a lost lookup is retried on the next comment
         word_id = None
@@ -216,10 +340,154 @@ class Engine:
             if word_id is not None:
                 break
         with self.db.tx() as c:
+            if self._moved(account):
+                return None
             c.execute("INSERT INTO media_home (media_id, word_id, checked_at) VALUES (?, ?, ?) "
                       "ON CONFLICT(media_id) DO UPDATE SET word_id=excluded.word_id, checked_at=excluded.checked_at",
                       (media_id, word_id, now))
         return word_id
+
+    def _quiet(self) -> bool:
+        """Meta asked for a pause or refused the token."""
+        return (bool(self.db.get_state("token_blocked"))
+                or float(self.db.get_state("pause_all_until", 0) or 0) > self.clock())
+
+    def _look_for_next_post(self, media_id: str) -> None:
+        """A comment under a post we do not know may be under the one a trigger waits for. One read a minute serves
+        all such posts, because each of them asks for the same list."""
+        if media_id not in self._old_posts and self.clock() >= self._posts_next_at and not self._quiet():
+            self._bind_next_posts()
+
+    def _bind_next_posts(self, first: Result | None = None, account: tuple | None = None) -> None:
+        """Bind the triggers that wait for the next post.
+
+        ``first``: the newest posts when they have just been read, with the ``account`` they were asked for."""
+        started = self.clock()
+        rows = next_media.waiting(self.db)
+        if not rows:
+            return
+        self._posts_next_at = started + POSTS_EVERY_S
+        self._posts_known = False
+        account = account or next_media.connection(self.db, self.graph)
+        since = min(row["since"] for row in rows)
+        posts, after, seen, complete = [], None, set(), True
+        for _ in range(NEXT_MEDIA_PAGES):          # back to the publication, or the earliest post would be missed
+            more = (after,) if after else ()
+            listed, first = first or self._ask(self.graph.recent_media, NEXT_MEDIA_LIMIT, *more), None
+            if listed is None or self._moved(account):
+                return
+            if not posts:
+                self._newest_posts = account, listed
+            posts += self._posts(listed)
+            if _last_page(listed.data) or (posts and not next_media.is_later(posts[-1][1], since)):
+                break
+            after = _next_after(listed.data)
+            if after is None or after in seen:
+                log.warning("next post: the list of posts breaks off, still waiting")
+                return
+            seen.add(after)
+        else:
+            log.warning("next post: more than %d posts since the publication, still waiting", len(posts))
+            self._posts_next_at = started + LONG_LIST_EVERY_S
+            complete = False
+            rows = [row for row in rows if posts and not next_media.is_later(posts[-1][1], row["since"])]
+        if not next_media.bind(self.db, rows, posts, now=self.clock(), skew=self._skew,
+                               valid=lambda: account == next_media.connection(self.db, self.graph)):
+            return
+        self._posts_known = True
+        if len(self._old_posts) > 5000:
+            self._old_posts.clear()
+        if complete:                       # a flow published during the read may wait for a post of that time
+            self._old_posts.update(media_id for media_id, at in posts if not next_media.is_later(at, started))
+
+    def _must_wait(self, e: ev.Comment, at: float) -> bool:
+        """Whether a waiting trigger wants this comment and nobody can say yet if its post is the next one."""
+        if e.media_id in self._old_posts or not next_media.wanted(self.db, _comment_event(e, at), skew=self._skew):
+            return False
+        now = self.clock()
+        if self._posts_known and now >= self._post_ask_at.get(e.media_id, 0) and not self._quiet():
+            # not in the list: older than it, an advertisement, or too new for it
+            if len(self._post_ask_at) > 5000:
+                self._post_ask_at.clear()
+            self._post_ask_at[e.media_id] = now + POST_RECHECK_S
+            r = self._ask(self.graph.post_time, e.media_id)
+            published = _ts(r.data.get("timestamp"), 0) if r else 0
+            rows = next_media.waiting(self.db)
+            if published and not any(next_media.is_later(published + self._skew, row["since"]) for row in rows):
+                self._old_posts.add(e.media_id)
+                return False
+        return True
+
+    def _hold(self, e: ev.Comment, at: float, account: tuple) -> bool:
+        """Put the comment aside. False: it is answered already, may not be answered, has waited before, or there are
+        too many."""
+        now = self.clock()
+        with self.db.tx() as c:
+            if (self._moved(account) or erased_since(c, e.igsid, at)
+                    or c.execute("SELECT 1 FROM flow_runs WHERE contact_id=? AND source_event_id=? UNION ALL "
+                                 "SELECT 1 FROM comment_claims WHERE comment_id=? UNION ALL "
+                                 "SELECT 1 FROM held_comments WHERE comment_id=? AND state IS NOT NULL",
+                                 (e.igsid, "comment:" + e.comment_id, e.comment_id, e.comment_id)).fetchone()):
+                return False
+            if c.execute("SELECT COUNT(*) FROM held_comments WHERE state IS NULL AND comment_id<>?",
+                         (e.comment_id,)).fetchone()[0] >= HOLD_MAX_ROWS:
+                return False
+            c.execute("INSERT OR IGNORE INTO held_comments (comment_id, contact_id, event, next_at, created_at) "
+                      "VALUES (?, ?, ?, ?, ?)",
+                      (e.comment_id, e.igsid, json.dumps(asdict(replace(e, at=at))), now + HOLD_EVERY_S, now))
+        return True
+
+    def release_held(self, limit: int = 50) -> int:
+        """Answer the comments that were put aside, once their post is settled or they have waited long enough."""
+        if not self.acc.ig_user_id:
+            return 0
+        released = 0
+        account = next_media.connection(self.db, self.graph)
+        for row in self.db.q("SELECT * FROM held_comments WHERE state IS NULL AND next_at<=? "
+                             "ORDER BY created_at LIMIT ?", (self.clock(), limit)):
+            comment_id, end, state = row["comment_id"], row["created_at"] + HOLD_MAX_S, "ended"
+            try:
+                e = ev.Comment(**json.loads(row["event"]))
+                self._look_for_next_post(e.media_id)
+                if self.clock() < end and self._must_wait(e, e.at):
+                    with self.db.tx() as c:
+                        c.execute("UPDATE held_comments SET next_at=? WHERE comment_id=?",
+                                  (min(self.clock() + HOLD_EVERY_S, end), comment_id))
+                    continue
+                if not self.db.q1("SELECT 1 FROM held_comments WHERE comment_id=?", (comment_id,)):
+                    continue               # erased while Meta was asked
+                self.on_comment(e, hold=False, account=account)
+            except Exception as exc:
+                tries, state = (row["attempts"] or 0) + 1, "failed"
+                log.error("held comment: %s, attempt %d of %d", type(exc).__name__, tries, HOLD_TRIES)
+                if tries < HOLD_TRIES:
+                    with self.db.tx() as c:
+                        c.execute("UPDATE held_comments SET attempts=?, next_at=? WHERE comment_id=?",
+                                  (tries, self.clock() + HOLD_EVERY_S * 2 ** (tries - 1), comment_id))
+                    continue
+            with self.db.tx() as c:        # after the answer: a crash in between repeats it, and a repeat is recognised
+                # the mark stays without the text, or the comment would wait anew each time polling finds it
+                c.execute("UPDATE held_comments SET state=?, event='{}' WHERE comment_id=?", (state, comment_id))
+            released += 1
+        return released
+
+    def _ask(self, read: Callable[..., Result], *args) -> Result | None:
+        """A read whose times are compared with ours: notes how far our clock is ahead of Meta's."""
+        before = self.clock()
+        r = read(*args)
+        after = self.clock()
+        self.note_limits(r)
+        if r.date:
+            skew, unsure = (before + after) / 2 - r.date, (after - before) / 2
+            self._skew = skew if abs(skew) > unsure + CLOCK_SKEW_S else 0
+        elif r.ok and self._skew is None:
+            self._skew = 0                 # Meta answers without its time: there is nothing to wait for
+        return r if r.ok and isinstance(r.data, dict) and not r.pause_s else None
+
+    def _posts(self, listed: Result) -> list[tuple[str, float]]:
+        """Id and time of each post, with the time moved to our clock, which also dates the publication of a flow."""
+        rows = [m for m in listed.data.get("data") or [] if isinstance(m, dict) and isinstance(m.get("id"), str)]
+        return [(m["id"], at + self._skew) for m in rows if (at := _ts(m.get("timestamp"), 0))]
 
     # ------------------------------------------------------------------ events
     def _start_comment_graph(self, c, e: ev.Comment, commented_at: float, *, now: float) -> bool:
@@ -234,9 +502,9 @@ class Engine:
         if erased_since(c, e.igsid, commented_at):
             return True
         _upsert_contact(c, e.igsid, username=e.username, now=now)
-        event = {"id": "comment:" + e.comment_id, "type": "live_comment" if e.live else "comment",
-                 "at": commented_at, "contact_id": e.igsid, "comment_id": e.comment_id,
-                 "media_id": e.media_id, "text": e.text}
+        if e.first_name:
+            _learn_names(c, e)
+        event = _comment_event(e, commented_at)
         claimed = c.execute("SELECT 1 FROM flow_runs WHERE contact_id=? AND source_event_id=? LIMIT 1",
                             (e.igsid, event["id"])).fetchone()
         if claimed:
@@ -246,41 +514,59 @@ class Engine:
         _transcribe(c, e.igsid, event["id"], e.text, kind="comment", media_id=e.media_id, now=now)
         return True
 
-    def on_comment(self, e: ev.Comment) -> None:
+    def _moved(self, account: tuple | None) -> bool:
+        """Another account took over since the event was read, so it is not ours. Look inside the transaction."""
+        return account is not None and account != next_media.connection(self.db, self.graph)
+
+    def on_comment(self, e: ev.Comment, *, hold: bool = True, account: tuple | None = None) -> None:
+        """``account``: whose comment it is (next_media.connection), read before anything was asked of Meta."""
         now = self.clock()
+        account = account or next_media.connection(self.db, self.graph)
         if e.live:
             # Only graphs listen to broadcasts, and an answer makes sense only while one is running.
             commented_at = min(e.at or now, now)
             if _valid_id(e.igsid) and now - commented_at < LIVE_REPLY_WINDOW:
                 with self.db.tx() as c:
-                    self._start_comment_graph(c, e, commented_at, now=now)
+                    if not self._moved(account):
+                        self._start_comment_graph(c, e, commented_at, now=now)
             return
+        commented_at = min(e.at or now, now)
+        self._look_for_next_post(e.media_id)     # whoever answers: the next comment may be for the trigger that waits
         hit = find(e.text, self.aliases())
         if not hit:
             with self.db.tx() as c:
+                if self._moved(account):
+                    return
                 existing = c.execute("SELECT 1 FROM contacts WHERE igsid=?", (e.igsid,)).fetchone()
                 if existing is not None and _contact_opted_out(c, e.igsid):
+                    self._moderate(c, e, commented_at, now=now)
                     return
             # Under the reel advertising the word, a viewer's typos still match.
-            home = self._home_word(e.media_id)
+            home = self._home_word(e.media_id, account)
             if home:
                 hit = find_home(e.text, {a: w for a, w in self.aliases().items() if w == home})
                 if hit:
                     log.info("home match media %s word %s", e.media_id, hit[0])
+        has_word = bool(hit)                     # also the word of another post: never spam
         if hit and not self._media_ok(hit[0], e.media_id):
             hit = None
-        commented_at = min(e.at or now, now)
         if now - commented_at > PRIVATE_REPLY_WINDOW:
             return
-        if not hit and _valid_id(e.igsid):
-            with self.db.tx() as c:
-                if self._start_comment_graph(c, e, commented_at, now=now):
-                    return
         if not hit:
+            if hold and _valid_id(e.igsid) and self._must_wait(e, commented_at) \
+                    and self._hold(e, commented_at, account):
+                return
+            with self.db.tx() as c:
+                if self._moved(account):
+                    return
+                if _valid_id(e.igsid) and self._start_comment_graph(c, e, commented_at, now=now):
+                    return
+                if not has_word:
+                    self._moderate(c, e, commented_at, now=now)
             return
         word_id, _ = hit
         with self.db.tx() as c:
-            if erased_since(c, e.igsid, commented_at):
+            if self._moved(account) or erased_since(c, e.igsid, commented_at):
                 return
             if c.execute("SELECT 1 FROM flow_runs WHERE source_event_id=? LIMIT 1",
                          ("comment:" + e.comment_id,)).fetchone():
@@ -296,29 +582,65 @@ class Engine:
             _upsert_contact(c, e.igsid, username=e.username, now=now)
             if _contact_opted_out(c, e.igsid):
                 return
+            if e.first_name:
+                _learn_names(c, e)
             fid = self._new_flow(c, word_id, e.igsid, e.username, "comment", e.comment_id, e.media_id, commented_at)
             c.execute("UPDATE comment_claims SET flow_id=? WHERE comment_id=?", (fid, e.comment_id))
             self._job(c, fid, "greet_comment", now, deadline=commented_at + PRIVATE_REPLY_WINDOW)
             _transcribe(c, e.igsid, "comment:" + e.comment_id, e.text, kind="comment", media_id=e.media_id, now=now)
         log.info("comment -> flow %s (word %s)", fid, word_id)
 
-    def on_direct(self, e: ev.DirectText, *, story: dict | None = None, tap=None) -> None:
+    def _moderate(self, c, e: ev.Comment, commented_at: float, *, now: float) -> None:
+        """A comment that got no answer may be spam. In the caller's transaction, together with the queued call."""
+        if (not getattr(self.graph, "can_hide_comments", False) or now - commented_at > PRIVATE_REPLY_WINDOW
+                or erased_since(c, e.igsid, commented_at)):
+            return
+        reason = moderation.consider(c, e, at=commented_at, now=now, own=self.acc.username)
+        if reason is None or self._undecided(e, commented_at):
+            return                         # undecided: polling brings the comment back, or it stays visible
+        if c.execute("SELECT 1 FROM contacts WHERE igsid=?", (e.igsid,)).fetchone() is None:
+            _upsert_contact(c, e.igsid, username=e.username, now=now)
+            _learn_names(c, e)
+        moderation.record(c, e, reason, at=commented_at, now=now, own=self.acc.username)
+        log.info("comment matches the stop words")
+
+    def _undecided(self, e: ev.Comment, at: float) -> bool:
+        """Whether the comment may still get an answer: its post may be the next one of a trigger, or it may be a
+        typo of the word in a caption that was not read. Runs in a transaction, so Meta is not asked here."""
+        if (e.media_id not in self._old_posts
+                and next_media.wanted(self.db, _comment_event(e, at), skew=self._skew)):
+            return True
+        if not find_home(e.text, self.aliases()):
+            return False                   # no caption could make this a code word
+        return not self.db.q1(
+            "SELECT 1 FROM media_home WHERE media_id=:id AND (word_id IS NOT NULL OR checked_at>:fresh) UNION ALL "
+            "SELECT 1 WHERE (SELECT COUNT(*) FROM word_media m JOIN words w ON w.id=m.word_id "
+            "WHERE m.media_id=:id AND w.active=1)=1",
+            {"id": e.media_id, "fresh": self.clock() - HOME_RECHECK_S})
+
+    def on_direct(self, e: ev.DirectText, *, story: dict | None = None, tap=None,
+                  account: tuple | None = None) -> None:
         """The person wrote to us, so the 24 h window is open. A keyword here is the advertised fallback.
 
         ``tap`` is the open transaction of a tapped starter or menu item that started nothing: its title counts as
-        a typed message, except that it does not answer an open question.
+        a typed message, except that it does not answer an open question. Neither does an opened bot (``e.opened``):
+        the Start button only counts as the word "start", and a link is not even a code word.
         """
         now = self.clock()
         stopped = is_stop(e.text)
-        hit = None if stopped else find(e.text, self.aliases())
+        hit = None if stopped or e.opened == "link" else find(e.text, self.aliases())
         action_at = min(e.at or now, now)
         with self.db.tx() if tap is None else nullcontext(tap) as c:
+            if self._moved(account):
+                return
             if erased_since(c, e.igsid, action_at):
                 if stopped:
                     remember_stop(c, e.igsid)
                 return
             if not self._first_seen(c, "mid:" + e.mid):
                 return
+            if tap is None:                    # only a started bot can be written to, also when that event was lost
+                restart_bot(c, e.igsid, at=action_at)
             row = c.execute("SELECT deleted_at FROM contacts WHERE igsid=?", (e.igsid,)).fetchone()
             tombstoned = row is not None and row["deleted_at"] is not None
             if stopped:
@@ -337,6 +659,9 @@ class Engine:
             _upsert_contact(c, e.igsid, action_at=action_at, now=now)
             if _contact_opted_out(c, e.igsid):
                 return
+            _learn_names(c, e)
+            if tap is None:
+                e = self.graph.accept(c, e)
             event_id = story["id"] if story is not None else "dm:" + e.mid
             if e.text.strip():
                 try:
@@ -345,7 +670,7 @@ class Engine:
                     # A transcript validation failure must not change legacy keyword matching.
                     log.warning("DM transcript failed validation")
             origin = e.referral.fields() if e.referral else {}
-            if e.referral and _valid_id(e.igsid) and action_at + DM_WINDOW > now:
+            if e.referral and _valid_id(e.igsid) and action_at + self.dm_window > now:
                 from .flow_dispatch import dispatch_referral
 
                 if dispatch_referral(c, {"id": event_id, "contact_id": e.igsid, "at": action_at, "text": e.text},
@@ -354,12 +679,12 @@ class Engine:
                     return
             if not e.text.strip() and story is None:
                 return
-            if story is None and tap is None and _valid_id(e.igsid):
+            if story is None and tap is None and not e.opened and _valid_id(e.igsid):
                 from .questions import answer
 
                 if answer(c, e.igsid, e.text, external_id=event_id, at=action_at, now=now):
                     return                     # the DM is the answer to a question and starts nothing else
-            if not hit and _valid_id(e.igsid) and action_at + DM_WINDOW > now:
+            if not hit and _valid_id(e.igsid) and action_at + self.dm_window > now:
                 from .flow_dispatch import dispatch
 
                 event = {**(story or {}), "id": event_id, "type": story["type"] if story else "dm",
@@ -378,27 +703,52 @@ class Engine:
             username = self._username(c, e.igsid)
             fid = self._new_flow(c, word_id, e.igsid, username, "dm", None, None, None)
             mark_taken(c, event_id, flow_id=fid)
-            self._job(c, fid, "greet_dm", now, deadline=action_at + DM_WINDOW)
+            self._job(c, fid, "greet_dm", now, deadline=action_at + self.dm_window)
         log.info("dm keyword -> flow %s (word %s)", fid, word_id)
 
-    def on_postback(self, e: ev.Postback) -> None:
+    def on_permission(self, e: ev.Permission, *, account: tuple | None = None) -> None:
+        """What was planned for a person who forbids messages ends here; the channel refuses whatever comes later.
+
+        Allowing them opens the conversation like a message does, but starts nothing and undoes no STOP.
+        """
+        now = self.clock()
+        at = min(e.at or now, now)
+        with self.db.tx() as c:
+            if (self._moved(account) or erased_since(c, e.igsid, at)
+                    or e.event_id and not self._first_seen(c, "permission:" + e.event_id)
+                    or not c.execute("SELECT 1 FROM contacts WHERE igsid=? AND deleted_at IS NULL",
+                                     (e.igsid,)).fetchone()):
+                return                       # nothing is planned for a stranger, and none becomes a contact here
+            self.graph.accept(c, e)
+            if e.allowed:
+                _upsert_contact(c, e.igsid, action_at=at, now=now)
+            else:
+                _cancel_contact_work(c, e.igsid, now)
+
+    def on_postback(self, e: ev.Postback, *, account: tuple | None = None) -> None:
         now = self.clock()
         key = "pb:" + (e.mid or f"{e.igsid}:{e.payload}:{e.at}")
         parts = e.payload.split(":")
         press_id = "postback:" + (e.mid or hashlib.sha256(key.encode("utf-8", "surrogatepass")).hexdigest())
         with self.db.tx() as c:
-            if erased_since(c, e.igsid, min(e.at or now, now)):
+            if self._moved(account) or erased_since(c, e.igsid, min(e.at or now, now)):
+                return
+            if not e.private and not _sent_to(c, e):
                 return
             if not self._first_seen(c, key):
                 return
-            if e.at and now - e.at > DM_WINDOW:
+            self._new_press = True
+            if e.at and now - e.at > self.dm_window:
                 return                       # a press delivered too late: the window it opened is gone
             if e.payload.startswith("dmtrigger2:"):
                 if _valid_id(e.igsid):
                     from .flow_runs import postback
 
-                    if postback(c, contact_id=e.igsid, payload=e.payload, now=now):
+                    # a button that leads nowhere any more was pressed all the same: the person is here
+                    if postback(c, contact_id=e.igsid, payload=e.payload, now=now) or not _contact_opted_out(c, e.igsid):
                         _upsert_contact(c, e.igsid, action_at=min(e.at or now, now), now=now)
+                        _learn_names(c, e)
+                        self.graph.accept(c, e)
                     if not _contact_opted_out(c, e.igsid):
                         _transcribe(c, e.igsid, press_id, e.title, kind="press", now=now)
                 return
@@ -408,6 +758,8 @@ class Engine:
             _upsert_contact(c, e.igsid, action_at=min(e.at or now, now), now=now)
             if _contact_opted_out(c, e.igsid):
                 return
+            _learn_names(c, e)
+            e = self.graph.accept(c, e)
             if e.payload.startswith(ITEM_PREFIX):
                 self._item_tap(c, e, press_id, now)
                 return
@@ -437,10 +789,9 @@ class Engine:
                 delay = press_delay_s(flow["greeting_idx"])
                 self._job(c, flow["id"], "check", now + delay, params={"left": RECHECK_AFTER_GREETING},
                           seq=f"g{flow['checks']}-{int(now * 1000)}")
-            elif flow["state"] in ("not_subscribed", "stale") and (
-                    kind == f"r{flow['prompt_gen']}"
-                    or (flow["state"] == "stale" and kind == f"r{flow['prompt_gen'] - 1}")):
-                # an expired chain left the user holding the previous button: let it start a new chain
+            elif (flow["state"] == "not_subscribed" and kind == f"r{flow['prompt_gen']}"
+                    or flow["state"] == "stale" and _is_recheck(kind, flow["prompt_gen"])):
+                # an ended chain left the person with an earlier button, after several refusals with a much earlier one
                 # "check again": reusable, but each prompt generation starts at most one chain
                 c.execute("UPDATE flows SET prompt_gen=prompt_gen+1 WHERE id=?", (flow["id"],))
                 self._set(c, flow["id"], "checking")
@@ -466,7 +817,7 @@ class Engine:
             mid = "tap:" + hashlib.sha256(press_id.encode("utf-8", "surrogatepass")).hexdigest()[:32]
             self.on_direct(ev.DirectText(mid, e.igsid, title, e.at, e.referral), tap=c)
 
-    def on_referral(self, e: ev.ReferralOpen) -> None:
+    def on_referral(self, e: ev.ReferralOpen, *, account: tuple | None = None) -> None:
         """The person opened the existing chat through a link or an ad and has written nothing yet.
 
         Meta says that an ig.me link opens the 24 h window. For an ad the window opens with the first message after
@@ -474,7 +825,7 @@ class Engine:
         """
         now = self.clock()
         at = min(e.at or now, now)
-        if not _valid_id(e.igsid) or at + DM_WINDOW <= now:
+        if not _valid_id(e.igsid) or at + self.dm_window <= now:
             return
         from .flow_dispatch import dispatch_referral
 
@@ -482,7 +833,7 @@ class Engine:
         key = json.dumps([e.igsid, e.at, e.referral.kind, e.referral.ref, e.referral.ad_id])
         event_id = "referral:" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]
         with self.db.tx() as c:
-            if erased_since(c, e.igsid, at) or not self._first_seen(c, event_id):
+            if self._moved(account) or erased_since(c, e.igsid, at) or not self._first_seen(c, event_id):
                 return
             known = c.execute("SELECT 1 FROM contacts WHERE igsid=?", (e.igsid,)).fetchone()
             if known and _contact_opted_out(c, e.igsid):
@@ -546,12 +897,23 @@ class Engine:
 
     def reconcile(self) -> int:
         """Poll recent comments and feed the ones the webhook lost through the normal path (claims dedupe)."""
-        now = self.clock()
-        r = self.graph.recent_media(self.lim.reconcile_media)
-        if not self._read_ok(r):
+        if not getattr(self.graph, "has_comments", True):
             return 0
+        now = self.clock()
+        account = next_media.connection(self.db, self.graph)
+        if now >= self._posts_next_at:           # one read a minute, together with _look_for_next_post
+            self._posts_next_at = now + POSTS_EVERY_S
+            r = self._ask(self.graph.recent_media, self.lim.reconcile_media)
+            if r is None or self._moved(account):
+                return 0
+            self._newest_posts = account, r
+            self._bind_next_posts(r, account)
+        else:
+            read_for, r = self._newest_posts
+            if r is None or read_for != account:
+                return 0                       # the next pass looks as far back
         found = 0
-        for m in r.data.get("data") or []:
+        for m in (r.data.get("data") or [])[:self.lim.reconcile_media]:
             if not isinstance(m, dict) or not isinstance(m.get("id"), str):
                 continue
             if now - _ts(m.get("timestamp"), now) > PRIVATE_REPLY_WINDOW:
@@ -559,8 +921,10 @@ class Engine:
             after = None
             seen: set[str] = set()
             for _ in range(self.lim.reconcile_comment_pages):
+                if self._quiet() or self._moved(account):
+                    return found               # the previous comments led to a pause
                 cr = self.graph.media_comments(m["id"], after, limit=self.lim.reconcile_comment_page_size)
-                if not self._read_ok(cr):
+                if not self.note_limits(cr):
                     return found               # quota or error: stop the whole pass, try next time
                 for cm in cr.data.get("data") or []:
                     e = self._comment_from_api(cm, m["id"], now)
@@ -571,7 +935,10 @@ class Engine:
                     if find(e.text, self.aliases()):
                         found += 1
                         log.info("reconcile: comment the webhook missed")
-                    self.on_comment(e)
+                    try:
+                        self.on_comment(e, account=account)
+                    except Exception as exc:   # the next pass tries it again
+                        log.error("reconcile: %s while handling a comment", type(exc).__name__)
                 nxt = _next_after(cr.data)
                 if nxt is None or nxt in seen:
                     break
@@ -583,16 +950,17 @@ class Engine:
         """Polling shares the app's quota with sends: honour quota headers and rate limits right away."""
         if r.pause_s or r.outcome == "rate_limit":
             with self.db.tx() as c:
-                pause(c, "pause_all_until", self.clock() + max(r.pause_s, self.lim.rate_limit_pause_s
+                pause(c, "pause_all_until", self.clock() + max(r.pause_s, (r.retry_after or self.lim.rate_limit_pause_s)
                                                                if r.outcome == "rate_limit" else 0))
         return r.ok and isinstance(r.data, dict) and not r.pause_s
 
-    def note_limits(self, r: Result) -> None:
-        """What an answer outside the job queue says about the whole account: quota pauses and a dead token."""
-        self._read_ok(r)
+    def note_limits(self, r: Result) -> bool:
+        """What an answer outside the job queue says about the whole account: quota pauses and a dead token.
+        True when the answer can be used."""
         if r.outcome == "token":
             with self.db.tx() as c:
-                self._token_rejected(c, self.clock())
+                self._token_rejected(c, self.clock(), r)
+        return self._read_ok(r)
 
     def _comment_from_api(self, cm: object, media_id: str, now: float) -> ev.Comment | None:
         if not isinstance(cm, dict):
@@ -607,11 +975,27 @@ class Engine:
         if not at or now - at > self.lim.reconcile_lookback_s or now - at < self.lim.reconcile_grace_s:
             return None
         uname = frm.get("username") if isinstance(frm.get("username"), str) else None
-        return ev.Comment(cid, sender, uname, media_id, text, at)
+        return ev.Comment(cid, sender, uname, media_id, text, at, first_name=frm.get("first_name"))
 
     # ------------------------------------------------------------------ jobs
     def run_job(self, job: sqlite3.Row) -> Result | None:
         """Execute one job already marked 'sending'. Returns the Graph result (None if nothing was sent)."""
+        self.graph.send_key = f"{job['id']}:{job['created_at']}"
+        self.graph.still_wanted = lambda: self._still_wanted(job["id"])
+        self.graph.called = False
+        try:
+            return self._run_job(job)
+        finally:
+            self.graph.send_key = ""
+            self.graph.still_wanted = lambda: True
+
+    def _still_wanted(self, job_id: int) -> bool:
+        """Whether nobody has stopped, erased or cancelled the message while a call for it was on its way."""
+        with self.db.tx() as c:
+            job = c.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+            return job is not None and job["status"] == "sending" and job_suppressed(c, job) is None
+
+    def _run_job(self, job: sqlite3.Row) -> Result | None:
         if job["flow_id"] is None:
             return self._run_product_job(job)
         kind = job["kind"]
@@ -646,23 +1030,23 @@ class Engine:
             def after(c):
                 if r.ok:
                     self._set(c, flow["id"], "delivered", delivered_at=now)
-                elif r.outcome == "unconfirmed":
-                    self._set(c, flow["id"], "unconfirmed")
-                elif r.outcome == "permanent":
-                    self._set(c, flow["id"], "failed")
+                else:                    # a refused answer must not leave a dead button: the next press tries again
+                    self._set(c, flow["id"], "unconfirmed" if r.outcome == "unconfirmed" else "stale")
             return self._commit(job, r, after=after)
         if kind == "not_subscribed":
             payload = f"dmtrigger:{flow['id']}:r{flow['prompt_gen']}:{flow['nonce']}"
             r = self.graph.dm_buttons(flow["igsid"], word.spec.not_subscribed,
                                       [{"type": "postback", "title": word.spec.recheck_button, "payload": payload}])
-            return self._commit(job, r, after=lambda c: r.outcome in ("ok", "unconfirmed", "permanent")
-                                and self._set(c, flow["id"], "not_subscribed"))
+            # Refused or lost, the person still holds only the previous button: stale accepts both of them.
+            return self._commit(job, r, after=lambda c: self._set(c, flow["id"], "not_subscribed" if r.ok else "stale"))
         return self._commit(job, None, "failed", "unknown kind")
 
     def _run_product_job(self, job: sqlite3.Row) -> Result | None:
         kind = job["kind"]
         if kind == "read_follower":
             return self._read_follower(job)
+        if kind == moderation.KIND:
+            return self._hide_comment(job)
         if kind not in PRODUCT_SEND_KINDS:
             return self._commit(job, None, "failed", "unknown kind")
         status, note, _ = self._preflight(job)
@@ -681,7 +1065,7 @@ class Engine:
         if not isinstance(params, dict):
             return self._commit(job, None, "failed", "invalid params")
         sequence_send = _is_sequence_send(job)
-        automated = (job["run_id"] is not None or sequence_send or _is_contact_send(job)
+        automated = (job["run_id"] is not None or sequence_send or _is_contact_send(job) or booking.is_reminder(job)
                      or broadcast_delivery.is_broadcast_send(job))
         if params.get("author_type") != ("automation" if automated else "agent"):
             return self._commit(job, None, "failed", "unsupported author_type")
@@ -694,6 +1078,15 @@ class Engine:
                 raise ValueError("text is too long for a message with buttons")
         except ValueError:
             return self._commit(job, None, "failed", "invalid text")
+        if booking.is_reminder(job):               # into the conversation now, and not days before it is sent
+            from .sequence_delivery import _linked_message
+
+            with self.db.tx() as c:
+                reason = job_suppressed(c, job)
+                if reason is None:
+                    _linked_message(c, contact_id=igsid, job_id=job["id"], text=text, now=now)
+            if reason is not None:                # cancelled, stopped or erased since the check above
+                return self._commit(job, None, "cancelled", reason)
         # Plain-text DM: same endpoint as dm_buttons, without the button template wrapper.
         # The response id is intentionally not persisted (external_id stays NULL).
         if kind == "send_private":
@@ -724,6 +1117,13 @@ class Engine:
 
         return self._commit(job, r, after=after)
 
+    def _hide_comment(self, job: sqlite3.Row) -> Result | None:
+        status, note, _ = self._preflight(job)
+        if status is not None:
+            return self._commit(job, None, status, note)
+        params = json.loads(job["params"])
+        return self._commit(job, self.graph.hide_comment(params["comment_id"], params.get("hidden", True)))
+
     def _read_follower(self, job: sqlite3.Row) -> Result | None:
         """The live read behind `contact.is_follower`; any failure is an unknown status, not a failed run."""
         from .actions import complete_follower
@@ -738,7 +1138,7 @@ class Engine:
                             after=lambda c: complete_follower(c, job, following, now=self.clock()))
 
     def _product_window_open(self, igsid: str, now: float) -> bool:
-        """Current normal messaging window for a product send: closed exactly at DM_WINDOW."""
+        """Current normal messaging window for a product send: closed exactly at its end."""
         row = self.db.q1("SELECT last_user_action_at FROM contacts WHERE igsid=?", (igsid,))
         if row is None:
             return False
@@ -749,11 +1149,12 @@ class Engine:
             last_action = float(last_action)
         except (OverflowError, ValueError):
             return False
-        return math.isfinite(last_action) and last_action != 0.0 and now - last_action < DM_WINDOW
+        return math.isfinite(last_action) and last_action != 0.0 and now - last_action < self.dm_window
 
     def _greet(self, job: sqlite3.Row, flow: sqlite3.Row, word: Word) -> Result:
         greeting = word.spec.greetings[flow["greeting_idx"] % len(word.spec.greetings)]
-        text = render_greeting(greeting, flow["username"])
+        contact = self.db.q1("SELECT first_name FROM contacts WHERE igsid=?", (flow["igsid"],))
+        text = render_greeting(greeting, flow["username"], contact["first_name"] if contact else None)
         payload = f"dmtrigger:{flow['id']}:g:{flow['nonce']}"
         if job["kind"] in PRIVATE_KINDS:
             r = self.graph.private_reply_button(flow["comment_id"], text, word.spec.greeting_button, payload)
@@ -764,15 +1165,19 @@ class Engine:
 
         def after(c):
             state = {"ok": "greeted", "unconfirmed": "greet_unconfirmed", "thread_refused": "refused",
-                     "permanent": "failed", "token": "failed"}.get(r.outcome)
+                     "not_allowed": "failed", "permanent": "failed", "token": "failed"}.get(r.outcome)
             if state:
                 self._set(c, flow["id"], state)
-            if (job["kind"] == "greet_comment" and word.spec.comment_replies
-                    and r.outcome in ("ok", "unconfirmed", "thread_refused")):
-                # the reply under the comment carries the fallback "write the word in DM",
-                # which is exactly what a person needs when the DM did not arrive
-                self._job(c, flow["id"], "comment_reply", now + self.rng.uniform(2, 8))
+            if job["kind"] == "greet_comment" and r.outcome in ("ok", "unconfirmed", "thread_refused", "not_allowed"):
+                self.reply_under_comment(c, flow["id"], now)
         return self._commit(job, r, after=after)
+
+    def reply_under_comment(self, c, flow_id: int, now: float) -> None:
+        """It carries the fallback "write the word in DM": what a person needs when the greeting did not arrive."""
+        flow = c.execute("SELECT word_id FROM flows WHERE id=? AND state<>'cancelled' AND comment_id IS NOT NULL",
+                         (flow_id,)).fetchone()
+        if flow is not None and self.word(flow["word_id"]).spec.comment_replies:
+            self._job(c, flow_id, "comment_reply", now + self.rng.uniform(2, 8))
 
     def _check(self, job: sqlite3.Row, flow: sqlite3.Row) -> Result:
         following, username, r = self.graph.follows_us(flow["igsid"])
@@ -780,7 +1185,8 @@ class Engine:
         left = list(params.get("left") or [])
         now = self.clock()
         if r.outcome in ("rate_limit", "token") or (r.outcome == "retry" and job["attempts"] < MAX_RETRIES):
-            return self._commit(job, r)      # re-queued or blocked as a whole, no state change
+            # re-queued, or ended by a rejected token: then a press after the repair starts the check again
+            return self._commit(job, r, after=lambda c: self._set(c, flow["id"], "stale"))
 
         def after(c):
             if username:
@@ -805,9 +1211,11 @@ class Engine:
         requeue_at = None
         if r is not None and status is None:
             if r.outcome == "rate_limit":
-                requeue_at = now + self.lim.rate_limit_pause_s + self.rng.uniform(0, self.lim.rate_limit_jitter_s)
-            elif r.outcome == "retry":
-                if job["attempts"] < MAX_RETRIES:
+                requeue_at = now + self._rate_limit_wait(r)
+            elif r.outcome == "token" and job["kind"] == moderation.KIND:
+                requeue_at = now                         # held by token_blocked until there is a new token
+            elif r.outcome == "retry" or (r.outcome == "unconfirmed" and job["kind"] == moderation.KIND):
+                if job["attempts"] < MAX_RETRIES:        # hiding twice is the same as hiding once
                     requeue_at = now + 30 * job["attempts"]
                 else:
                     status, note = "failed", "not sent after retries"
@@ -844,6 +1252,9 @@ class Engine:
                 self._account_effects(c, job, r, now, log_send)
         return r
 
+    def _rate_limit_wait(self, r: Result) -> float:
+        return r.retry_after or self.lim.rate_limit_pause_s + self.rng.uniform(0, self.lim.rate_limit_jitter_s)
+
     def _account_effects(self, c, job: sqlite3.Row, r: Result, now: float, log_send: bool) -> None:
         igsid = ""
         keys = job.keys()
@@ -861,17 +1272,22 @@ class Engine:
                       (job["id"], now, job["kind"], int(r.ok), r.status, r.code, r.subcode, igsid))
         if r.pause_s:
             pause(c, "pause_all_until", now + r.pause_s)
-        if r.outcome == "rate_limit" or r.code in RATE_CODES or r.subcode == 2534040:
-            pause(c, "pause_all_until",
-                  now + self.lim.rate_limit_pause_s + self.rng.uniform(0, self.lim.rate_limit_jitter_s))
-            alerts.emit(c, "rate_limit", now=now)
+        meta = self.graph.meta_codes
+        if r.outcome == "rate_limit" or meta and (r.code in RATE_CODES or r.subcode == 2534040):
+            pause(c, "pause_all_until", now + self._rate_limit_wait(r))
+            if not 0 < r.retry_after < 60:       # a short exact wait is everyday flow control, not a problem
+                alerts.emit(c, "rate_limit", now=now)
             log.warning("rate limited (code %s/%s): account paused", r.code, r.subcode)
-        if r.outcome == "token" or r.code == 190:
-            self._token_rejected(c, now)
+        if r.outcome == "token" or meta and r.code == 190:
+            self._token_rejected(c, now, r)
         if job["kind"] in PRIVATE_KINDS:
             self._refusals(c, now, r, igsid)
+        if r.stopped and igsid:              # the event about it was lost; since when we do not know
+            stop_bot(c, igsid, at=job["updated_at"], now=now)
 
-    def _token_rejected(self, c, now: float) -> None:
+    def _token_rejected(self, c, now: float, r: Result) -> None:
+        if r.token_fp and r.token_fp != self.graph.token_fp:
+            return                         # the answer is about the token that was in use before
         Store.set_state(c, "token_blocked", True)
         Store.set_state(c, "token_fp", getattr(self.graph, "token_fp", ""))
         alerts.emit(c, "meta_token_rejected", now=now)
@@ -924,7 +1340,11 @@ class Engine:
             reason = job_suppressed(c, probe)
             if reason:
                 return "cancelled", reason, flow
-            if (probe["run_id"] is not None or _is_sequence_send(probe) or _is_contact_send(probe)) and is_paused(c, probe["contact_id"], now=self.clock()):
+            if probe["kind"] == moderation.KIND:
+                reason = moderation.unwanted(c, probe, self._undecided)
+                return ("cancelled", reason, flow) if reason else (None, None, flow)
+            if ((probe["run_id"] is not None or _is_sequence_send(probe) or _is_contact_send(probe)
+                    or booking.is_reminder(probe)) and is_paused(c, probe["contact_id"], now=self.clock())):
                 return "pending", "automation paused", flow
             if broadcast_delivery.is_broadcast_send(probe):
                 status, note = broadcast_delivery.preflight(c, probe, now=self.clock())
@@ -964,7 +1384,7 @@ class Engine:
 
     def _window_open(self, igsid: str) -> bool:
         row = self.db.q1("SELECT last_user_action_at FROM contacts WHERE igsid=?", (igsid,))
-        return bool(row and row["last_user_action_at"] and self.clock() - row["last_user_action_at"] < DM_WINDOW)
+        return bool(row and row["last_user_action_at"] and self.clock() - row["last_user_action_at"] < self.dm_window)
 
 
 def _upsert_contact(c, igsid: str, *, username: str | None = None,
@@ -988,6 +1408,21 @@ def _upsert_contact(c, igsid: str, *, username: str | None = None,
     )
 
 
+def _learn_names(c, e: ev.Comment | ev.DirectText | ev.Postback) -> None:
+    """Names a channel sends with its messages. The username follows the channel, a first name we have stays."""
+    username, first_name = _clean_name(e.username, 100), _clean_name(e.first_name, 120)
+    if username or first_name:
+        c.execute("UPDATE contacts SET username=COALESCE(?, username), first_name=COALESCE(first_name, ?) "
+                  "WHERE igsid=? AND deleted_at IS NULL", (username, first_name, e.igsid))
+
+
+def _clean_name(value: str | None, cap: int) -> str | None:
+    """Strangers choose these: no control or formatting characters, and not longer than the field."""
+    if not value:
+        return None
+    return "".join(ch for ch in value if unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Zl", "Zp"))[:cap].strip() or None
+
+
 def _transcribe(c, igsid: str, external_id: str, text: str, *, kind: str, now: float,
                 media_id: str | None = None) -> None:
     """Show a comment or a press in the conversation; what the transcript refuses never stops the flow."""
@@ -995,6 +1430,18 @@ def _transcribe(c, igsid: str, external_id: str, text: str, *, kind: str, now: f
         record_inbound(c, igsid, external_id=external_id, text=text, kind=kind, media_id=media_id, now=now)
     except ContactError:
         log.warning("%s transcript failed validation", kind)
+
+
+def _sent_to(c, e: ev.Postback) -> bool:
+    """Whether we sent the pressed button to exactly this person."""
+    from .flow_runs import button_owner
+
+    parts = e.payload.split(":")
+    if parts[0] == "dmtrigger" and len(parts) == 4 and parts[1].isdecimal() and len(parts[1]) < 19:
+        flow = c.execute("SELECT igsid, nonce FROM flows WHERE id=?", (int(parts[1]),)).fetchone()
+        return (flow is not None and flow["igsid"] == e.igsid
+                and pysecrets.compare_digest(flow["nonce"].encode(), parts[3].encode("utf-8", "replace")))
+    return button_owner(c, e.payload) == e.igsid
 
 
 def _taken_by_run(c, igsid: str, event_id: str) -> None:
@@ -1045,6 +1492,7 @@ def sync_linked_message(c, job_id: int, job_status: str) -> None:
 
     complete(c, job_id, job_status)
     settle_job(c, job_id)
+    moderation.settle_job(c, job_id, job_status)
     status = _MESSAGE_JOB_STATUS.get(job_status)
     if status is None:
         return
@@ -1082,7 +1530,7 @@ def _is_contact_send(job) -> bool:
 
 
 def job_suppressed(c, job) -> str | None:
-    """Why a queued job must not run: cancelled legacy flow or suppressed contact, else None.
+    """Why a queued job must not run: cancelled legacy flow, suppressed contact or a forbidden mailing, else None.
 
     Legacy jobs carry `flow_id` (contact via flows.igsid); product jobs carry `contact_id`.
     """
@@ -1095,6 +1543,8 @@ def job_suppressed(c, job) -> str | None:
         and job["result"] == "contact opted out"
     ):
         return "contact opted out"
+    if "kind" in keys and job["kind"] == moderation.KIND:
+        return None                              # not a message: a STOP does not keep spam under a post
     contact_ids: list[str] = []
     contact_id = job["contact_id"] if "contact_id" in keys else None
     if contact_id:
@@ -1108,9 +1558,18 @@ def job_suppressed(c, job) -> str | None:
     for cid in contact_ids:
         if _contact_opted_out(c, cid):
             return "contact opted out"
+    if ("dedupe_key" in keys and (job["dedupe_key"] or "").startswith(CAMPAIGN_KEYS)
+            and not mailings.allowed(c)):
+        return mailings.CODE
     if {"kind", "dedupe_key", "params"}.issubset(keys) and broadcast_delivery.is_broadcast_send(job):
         if broadcast_delivery.is_cancelled(c, job):
             return "broadcast cancelled"
+    if {"kind", "dedupe_key"}.issubset(keys) and booking.is_reminder(job) and booking.reminder_off(c, job):
+        return "booking cancelled"
+    if "params" in keys and booking.changed(c, job):
+        return "booking changed"
+    if {"kind", "run_id", "contact_id", "params"}.issubset(keys) and ai_answers.stale(c, job):
+        return ai_answers.DROPPED
     if {"flow_id", "run_id", "kind", "dedupe_key"}.issubset(keys) and _is_sequence_send(job):
         from .sequence_delivery import SequenceError, check_send
 
@@ -1147,6 +1606,18 @@ def _next_after(data: object) -> str | None:
     if not isinstance(after, str) or not _CURSOR.fullmatch(after):
         return None
     return after
+
+
+def _last_page(data: dict) -> bool:
+    """Whether a list says itself that it ends here. A missing cursor alone may also be a broken answer."""
+    paging = data.get("paging")
+    return isinstance(data.get("data"), list) and (
+        paging is None or isinstance(paging, dict) and "next" not in paging)
+
+
+def _comment_event(e: ev.Comment, at: float) -> dict:
+    return {"id": "comment:" + e.comment_id, "type": "live_comment" if e.live else "comment", "at": at,
+            "contact_id": e.igsid, "comment_id": e.comment_id, "media_id": e.media_id, "text": e.text}
 
 
 def _ts(value: object, default: float) -> float:

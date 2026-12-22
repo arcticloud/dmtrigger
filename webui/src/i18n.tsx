@@ -7,6 +7,7 @@
  * `ru` must have exactly the keys of `en`; TypeScript checks it. Values may be functions for plurals and names.
  */
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { adaptText, useChannel, type Channel } from './lib/channel'
 
 export type Lang = 'en' | 'ru'
 type Entry = string | ((...args: never[]) => string)
@@ -19,7 +20,20 @@ export function messages<T extends Record<string, Entry>>(dictionary: { en: T; r
 const LangContext = createContext<{ lang: Lang; setLang: (lang: Lang) => void }>({ lang: 'en', setLang: () => {} })
 export const useLang = () => useContext(LangContext)
 export function useMessages<T>(dictionary: Record<Lang, T>): T {
-  return dictionary[useLang().lang]
+  const channel = useChannel()
+  return adapted(dictionary[useLang().lang], channel)
+}
+
+/** One copy per dictionary, so that `t` stays the same object between renders. */
+const COPIES = new WeakMap<object, unknown>()
+function adapted<T>(entries: T, channel: Channel): T {
+  if (channel.channel === 'instagram') return entries
+  const known = COPIES.get(entries as object)
+  if (known) return known as T
+  const copy = Object.fromEntries(Object.entries(entries as Record<string, Entry>).map(([key, entry]) => [key,
+    typeof entry === 'string' ? adaptText(entry, channel) : (...args: never[]) => adaptText(entry(...args), channel)])) as T
+  COPIES.set(entries as object, copy)
+  return copy
 }
 
 function initialLang(): Lang {
@@ -45,7 +59,7 @@ const COMMON = messages({
     offline: 'The server does not answer. Check that it is running and try again.',
     broken: 'The server sent an answer this panel does not understand. Update both to the same version.',
     unknown: 'Something went wrong. Try again.', unauthorized: 'This key no longer works. Sign in again.',
-    forbidden: 'This key may only read. Sign in with a key that can make changes.',
+    forbidden: 'This key does not allow that. Sign in with another key.',
   },
   ru: {
     close: 'Закрыть', cancel: 'Отмена', save: 'Сохранить', saved: 'Сохранено', delete: 'Удалить', edit: 'Изменить', create: 'Создать',
@@ -53,7 +67,7 @@ const COMMON = messages({
     offline: 'Сервер не отвечает. Проверьте, что он запущен, и попробуйте ещё раз.',
     broken: 'Панель не поняла ответ сервера. Обновите панель и сервер до одной версии.',
     unknown: 'Что-то пошло не так. Попробуйте ещё раз.', unauthorized: 'Этот ключ больше не работает. Войдите заново.',
-    forbidden: 'С этим ключом можно только смотреть. Войдите с ключом, который разрешает изменения.',
+    forbidden: 'Этот ключ такого не разрешает. Войдите с другим ключом.',
   },
 })
 export const useCommon = () => useMessages(COMMON)

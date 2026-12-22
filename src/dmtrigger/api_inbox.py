@@ -254,9 +254,9 @@ def inbox_routes() -> tuple[Route, ...]:
     """Return the authenticated inbox thread, transcript and takeover routes."""
     return (
         Route("GET", "/api/v1/inbox/threads", "read", _list_threads),
-        Route("POST", "/api/v1/inbox/threads", "write", _create_thread),
+        Route("POST", "/api/v1/inbox/threads", "operator", _create_thread),
         Route("GET", "/api/v1/inbox/threads/{thread_id}", "read", _get_thread),
-        Route("PATCH", "/api/v1/inbox/threads/{thread_id}", "write", _update_thread),
+        Route("PATCH", "/api/v1/inbox/threads/{thread_id}", "operator", _update_thread),
         Route(
             "GET",
             "/api/v1/inbox/threads/{thread_id}/messages",
@@ -266,19 +266,19 @@ def inbox_routes() -> tuple[Route, ...]:
         Route(
             "POST",
             "/api/v1/inbox/threads/{thread_id}/messages",
-            "write",
+            "operator",
             _reply_to_thread,
         ),
         Route(
             "POST",
             "/api/v1/inbox/threads/{thread_id}/pause",
-            "write",
+            "operator",
             _pause_thread,
         ),
         Route(
             "POST",
             "/api/v1/inbox/threads/{thread_id}/resume",
-            "write",
+            "operator",
             _resume_thread,
         ),
         Route(
@@ -290,7 +290,7 @@ def inbox_routes() -> tuple[Route, ...]:
         Route(
             "POST",
             "/api/v1/inbox/threads/{thread_id}/notes",
-            "write",
+            "operator",
             _add_note,
         ),
     )

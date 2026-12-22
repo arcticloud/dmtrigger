@@ -8,7 +8,9 @@ import { goodUrl, letters, LIMIT, room } from './checks'
 import { Combo, Duration, FieldKind, NumberInput, RichText, type Option } from './controls'
 import { iconOf, KindIcon, colorOf } from './kinds'
 import { useRegistry } from './registry'
-import { freshId, isPublicReply, partsOf, setPresses, waitsForPress, withParts, type MessageParts, type MessageStep, type StepOf } from './spec'
+import { DigitalGoods } from '../../lib/payments'
+import { href } from '../../lib/router'
+import { bookedAt, freshId, isPublicReply, partsOf, setPresses, waitsForPress, withParts, type MessageParts, type MessageStep, type StepOf } from './spec'
 import { M } from './text'
 import type { FormProps } from './sheet'
 
@@ -17,7 +19,8 @@ export function useVariables() {
   const { names } = useRegistry()
   return useMemo(() => [
     { path: 'contact.username', label: t.vUsername }, { path: 'contact.first_name', label: t.vName }, { path: 'contact.email', label: t.vEmail }, { path: 'message.text', label: t.vMessage },
-    ...names.fields.map((field) => ({ path: `field.${field.key}`, label: field.name }))], [t, names.fields])
+    ...names.fields.map((field) => ({ path: `field.${field.key}`, label: field.name })),
+    ...names.services.map(({ key, name }) => ({ path: bookedAt(key), label: names.services.length > 1 ? `${t.vBooking} (${name})` : t.vBooking }))], [t, names.fields, names.services])
 }
 
 export function Counter({ left, hint }: { left: number; hint?: string }) {
@@ -165,6 +168,25 @@ function Order({ index, count, onMove, onRemove }: { index: number; count: numbe
 }
 const over = (title: string) => letters(title.trim()) > LIMIT.title
 
+export function NoProducts() {
+  const t = useMessages(M)
+  return <Notice action={<a className="btn btn--secondary btn--s" href={href('settings', 'payments')}>{t.toProducts}</a>}>{t.noProducts}</Notice>
+}
+
+function LinkTarget({ button, set }: { button: Extract<FlowButton, { type: 'url' }>; set: (next: FlowButton, key?: string) => void }) {
+  const t = useMessages(M)
+  const { products } = useRegistry().names
+  const { id, type, title } = button
+  return <>
+    <Segmented label={t.linkTo} value={button.product === undefined ? 'url' : 'product'} options={[{ value: 'url', label: t.toAddress }, { value: 'product', label: t.toPayment }]}
+      onChange={(next) => next === 'url' ? button.product !== undefined && set({ id, type, title, url: '' }) : button.product === undefined && set({ id, type, title, product: products.length === 1 ? products[0].key : '' })} />
+    {button.product === undefined
+      ? <Field label={t.link} hint={button.url ? undefined : t.linkHint} error={button.url && !goodUrl(button.url) ? t.pButtonUrl : null}>{(props) => <Input {...props} icon={ExternalLink} value={button.url} placeholder="https://" inputMode="url" onChange={(event) => set({ ...button, url: event.target.value.trim() }, 'url')} />}</Field>
+      : products.length > 0 ? <div className="link-choice"><Combo label={t.product} value={button.product} options={products.map(({ key, name }) => ({ value: key, label: name }))} placeholder={t.chooseProduct} onChange={(product) => set({ id, type, title, product })} />
+        <p className="field__hint">{t.productHint}</p><DigitalGoods /></div> : <NoProducts />}
+  </>
+}
+
 function ButtonsEditor({ form, buttons, onChange }: { form: FormProps; buttons: FlowButton[]; onChange: (next: FlowButton[], key?: string) => void }) {
   const t = useMessages(M)
   const set = (next: FlowButton, key?: string) => onChange(buttons.map((item) => item.id === next.id ? next : item), key && `${next.id}:${key}`)
@@ -177,7 +199,7 @@ function ButtonsEditor({ form, buttons, onChange }: { form: FormProps; buttons: 
       {!(form.first && button.type === 'postback') && <Segmented label={t.leads} value={button.type} options={[{ value: 'postback', label: t.toStep }, { value: 'url', label: t.toLink }]}
         onChange={(type) => type !== button.type && set(type === 'url' ? { id: button.id, type, title: button.title, url: '' } : { id: button.id, type, title: button.title, next: '' })} />}
       {button.type === 'url'
-        ? <Field label={t.link} hint={button.url ? undefined : t.linkHint} error={button.url && !goodUrl(button.url) ? t.pButtonUrl : null}>{(props) => <Input {...props} icon={ExternalLink} value={button.url} placeholder="https://" inputMode="url" onChange={(event) => set({ ...button, url: event.target.value.trim() }, 'url')} />}</Field>
+        ? <LinkTarget button={button} set={set} />
         : <StepSelect label={t.toStep} hideLabel={!form.first} form={form} value={button.next} onChange={(target) => form.lead(`press:${button.id}`, target)} />}
     </div>))}</>
 }

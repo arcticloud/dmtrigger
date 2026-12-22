@@ -42,3 +42,19 @@ def test_predicates_use_typed_json_values(field, op, operand, expected):
         "field": {"null": None, "flag": True, "number": 1, "text": "alpha", "list": [{"enabled": True}]},
     }
     assert matches({"field": field, "op": op, "value": operand}, context) is expected
+
+
+@pytest.mark.parametrize(("template", "named", "unnamed"), [
+    ("{{contact.first_name}}, what next?", "Ann, what next?", "What next?"),
+    ("{{ contact.username }},  что показать?", "ann,  что показать?", "Что показать?"),
+    ("Hi, {{contact.first_name}}!", "Hi, Ann!", "Hi!"),
+    ("One\n{{contact.first_name}}, two", "One\nAnn, two", "One\nTwo"),
+    ("Your name: {{contact.first_name}}", "Your name: Ann", "Your name: "),
+    ("{{contact.first_name}},", "Ann,", ""),
+    ("{{contact.email}}, {{field.city}}", ", ", ", "),
+])
+def test_an_unknown_name_takes_its_comma_along(template, named, unnamed):
+    from dmtrigger.render import render_text
+
+    assert render_text(template, {"contact": {"first_name": "Ann", "username": "ann"}}) == named
+    assert render_text(template, {"contact": {"first_name": None}}) == unnamed

@@ -3,9 +3,11 @@ import { ArrowDown, ArrowLeft, ArrowUp, Copy, Ellipsis, Plus, Trash2, UserRoundC
 import { ApiError, call } from '../../client'
 import { messages, plural, useCommon, useMessages } from '../../i18n'
 import { useErrorText, useResource } from '../../lib/data'
+import { useRole } from '../../lib/role'
 import { go, href } from '../../lib/router'
 import type { Field, Flow, Sequence } from '../../types'
-import { Button, IconButton, Input, Menu, Notice, Select, Switch, useFeedback } from '../../ui'
+import { Badge, Button, IconButton, Input, Menu, Notice, Select, Switch, useFeedback } from '../../ui'
+import { useChannel } from '../../lib/channel'
 import { dropKeptDraft, useAccountName, useKeptDraft } from '../../ui/hooks'
 import { ChatPreview, emptyMessage, MessageEditor } from '../../ui/Message'
 import { blockers, create, DAY, feeders, HOUR, isReady, keyFor, MAX_DELAY, newStep, remove, toForm, toSteps, update, useDuration, type Draft, type StepDraft } from './model'
@@ -20,7 +22,7 @@ const M = messages({
     message: (n: number) => `Message ${n}`, up: 'Move up', down: 'Move down', copy: 'Duplicate', remove: 'Delete the message', actions: (n: number) => `Actions for message ${n}`, add: 'Add a message', end: 'The sequence ends here',
     window: 'Instagram delivers this message only if the person wrote to you or tapped a button in the 24 hours before it. If not, the sequence stops for them here. Ask a question earlier, so they have a reason to answer.',
     preview: 'What the person will see', later: (time: string) => `${time} later`, atOnce: 'Right away',
-    howTitle: 'How people get here', fromFlow: 'From a flow', usedIn: 'These flows add people:', howFlow: 'Open a flow and add an action that puts people into this sequence.', openFlows: 'Open flows',
+    howTitle: 'How people get here', fromFlow: 'From a flow', usedIn: 'These flows add people:', howFlow: 'Open a flow and add an action that puts people into this sequence.', openFlows: 'Open flows', noFlow: 'No flow brings people here yet.',
     fromContact: 'By hand', howContact: 'Pick a person, see when each message would arrive, and add them.', pick: 'Choose a person', afterCreate: 'You will choose this after you create the sequence.',
     locked: 'Someone is going through this sequence right now, so its messages cannot be changed.', lockedText: 'Save your version as a new sequence and choose it in the flow instead of this one.', saveCopy: 'Save as a new sequence', copyName: (name: string) => `${name} (new)`, copied: 'Saved as a new sequence',
     erase: 'Delete the sequence', eraseTitle: 'Delete this sequence?', eraseText: 'Its messages will be gone. What people have already received stays with them.', erased: 'The sequence is deleted',
@@ -35,7 +37,7 @@ const M = messages({
     message: (n: number) => `Сообщение ${n}`, up: 'Поднять выше', down: 'Опустить ниже', copy: 'Сделать копию', remove: 'Удалить сообщение', actions: (n: number) => `Действия с сообщением ${n}`, add: 'Добавить сообщение', end: 'Здесь цепочка заканчивается',
     window: 'Instagram доставит это сообщение, только если за 24 часа до него человек написал вам или нажал на кнопку. Если нет, цепочка для него здесь остановится. Задайте вопрос раньше, чтобы у человека был повод ответить.',
     preview: 'Что увидит человек', later: (time: string) => `Через ${time}`, atOnce: 'Сразу',
-    howTitle: 'Как сюда попадают люди', fromFlow: 'Из сценария', usedIn: 'Людей добавляют эти сценарии:', howFlow: 'Откройте сценарий и добавьте действие, которое отправит человека в эту цепочку.', openFlows: 'Открыть сценарии',
+    howTitle: 'Как сюда попадают люди', fromFlow: 'Из сценария', usedIn: 'Людей добавляют эти сценарии:', howFlow: 'Откройте сценарий и добавьте действие, которое отправит человека в эту цепочку.', openFlows: 'Открыть сценарии', noFlow: 'Пока ни один сценарий не ведёт сюда людей.',
     fromContact: 'Вручную', howContact: 'Выберите человека, посмотрите, когда ему придёт каждое сообщение, и добавьте его.', pick: 'Выбрать человека', afterCreate: 'Это можно будет выбрать, когда вы создадите цепочку.',
     locked: 'Сейчас эту цепочку кто-то проходит, поэтому её сообщения нельзя менять.', lockedText: 'Сохраните свой вариант как новую цепочку и выберите её в сценарии вместо этой.', saveCopy: 'Сохранить как новую', copyName: (name: string) => `${name} (новая)`, copied: 'Сохранено как новая цепочка',
     erase: 'Удалить цепочку', eraseTitle: 'Удалить эту цепочку?', eraseText: 'Её сообщения пропадут. То, что люди уже получили, останется у них.', erased: 'Цепочка удалена',
@@ -68,6 +70,7 @@ export function Editor({ sequence, flows, onSaved, onToggle }: {
   const [person, setPerson] = useState(false)
   const [users, setUsers] = useState<ReturnType<typeof blockers>>([])
   const account = useAccountName()
+  const { window_hours } = useChannel()
   const fields = useResource('fields', (signal) => call<Field[]>('/fields', { signal })).data
 
   const setSteps = (steps: StepDraft[]) => setDraft({ ...draft, steps })
@@ -160,7 +163,7 @@ export function Editor({ sequence, flows, onSaved, onToggle }: {
                       ]} />
                     </header>
                     <MessageEditor value={step.message} fields={fields} rows={3} showProblems={problems} onChange={(message) => patch(index, { message })} />
-                    {elapsed >= DAY && <Notice tone="warn">{t.window}</Notice>}
+                    {window_hours && elapsed >= window_hours * HOUR && <Notice tone="warn">{t.window}</Notice>}
                   </section>
                 </li>
               </Fragment>
@@ -184,6 +187,39 @@ export function Editor({ sequence, flows, onSaved, onToggle }: {
         </aside>
       </div>
       {sequence && <PersonDialog open={person} onClose={() => setPerson(false)} sequence={sequence} dirty={dirty} />}
+    </div>
+  )
+}
+
+/** What people get and when, for a key that may not change the sequence. */
+export function Reader({ sequence, flows }: { sequence: Sequence; flows?: Flow[] }) {
+  const t = useMessages(M)
+  const { duration } = useDuration()
+  const { canAnswer } = useRole()
+  const [person, setPerson] = useState(false)
+  const account = useAccountName()
+  const fields = useResource('fields', (signal) => call<Field[]>('/fields', { signal })).data
+  const sources = flows && feeders(flows, sequence.key)
+  const active = sequence.active !== false
+  return (
+    <div className="page">
+      <BackLink />
+      <header className="compose-head"><h1 className="compose-head__title">{sequence.name}</h1><Badge tone={active ? 'ok' : undefined}>{active ? t.works : t.off}</Badge></header>
+      <div className="compose">
+        <section className="sources sources--first">
+          <h2>{t.howTitle}</h2>
+          <h3><Workflow size={16} aria-hidden />{t.fromFlow}</h3>
+          {sources && (sources.length ? <><p>{t.usedIn}</p><ul>{sources.map((flow) => <li key={flow.id}><a href={href('flows', flow.id)}>{flow.name}</a></li>)}</ul></> : <p>{t.noFlow}</p>)}
+          {canAnswer && <><h3><UserRoundCheck size={16} aria-hidden />{t.fromContact}</h3><p>{t.howContact}</p><Button size="s" onClick={() => setPerson(true)}>{t.pick}</Button></>}
+        </section>
+        <aside className="compose__side">
+          <h2>{t.preview}</h2>
+          <ChatPreview label={t.preview} account={account} fields={fields} items={toForm(sequence).steps.map((step) => ({
+            id: step.id, message: step.message, before: step.delay < 30 ? t.atOnce : t.later(duration(step.delay)),
+          }))} />
+        </aside>
+      </div>
+      {canAnswer && <PersonDialog open={person} onClose={() => setPerson(false)} sequence={sequence} dirty={false} />}
     </div>
   )
 }

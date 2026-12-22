@@ -24,9 +24,9 @@ import json
 import math
 from typing import Any
 
-from . import delivery, segments
+from . import delivery, mailings, segments
 from .contact_attributes import _canonical, _check_key, _check_page, _validate_name
-from .contacts import ContactError
+from .contacts import ContactError, has_stopped_bot
 from .delivery import EnqueueConflict, EnqueueError
 from .sequences import SequenceError, _check_fields, _validate_message
 from .store import Store
@@ -42,7 +42,7 @@ _BROADCAST_COLUMNS = (
     "'pending', COUNT(CASE WHEN status IN ('pending', 'sending') THEN 1 END)) FROM jobs "
     "WHERE dedupe_key >= ('broadcast:' || broadcasts.id || ':send:') "
     "AND dedupe_key < ('broadcast:' || broadcasts.id || ':send;') "
-    "AND kind='send_dm') AS stats"
+    "AND kind='send_dm') AS stats, reason"
 )
 
 
@@ -178,6 +178,7 @@ def _broadcast_shape(row: Any) -> dict[str, Any]:
         "started_at": row[5],
         "finished_at": row[6],
         "stats": json.loads(row[7]),
+        "reason": row[8],
     }
 
 
@@ -315,6 +316,11 @@ def _check_mutable_status(row: Any, action: str, allowed: tuple[str, ...]) -> No
         )
 
 
+def _check_mailings(c: Any) -> None:
+    if not mailings.allowed(c):
+        raise BroadcastError(mailings.CODE, mailings.MESSAGE)
+
+
 def _frozen(c: Any, spec: dict[str, Any]) -> str:
     """The stored form of a scheduled broadcast: later changes of its segment do not reach it."""
     return _canonical({**spec, "_audience": _audience_groups(c, spec)})
@@ -338,6 +344,7 @@ def schedule_broadcast(
 
     with db.tx() as c:
         row = _stored_row(c, broadcast_id)
+        _check_mailings(c)
         spec = _decode_spec(row[2])
         status = row[3]
         if status == "scheduled" or (status == "paused" and row[5] is None):
@@ -423,6 +430,7 @@ def resume_broadcast(
 
     with db.tx() as c:
         row = _stored_row(c, broadcast_id)
+        _check_mailings(c)
         status = row[3]
         if status in ("scheduled", "running"):
             return _broadcast_shape(row)
@@ -526,10 +534,12 @@ def delete_broadcast(db: Store, broadcast_id: int, *, now: float) -> bool:
 def _dry_run_eligible(c: Any, contact_id: str, now: float) -> bool:
     from . import sequence_delivery
 
+    if not mailings.allowed(c):
+        return False
     consent = c.execute(
         "SELECT optin FROM contact_optins WHERE contact_id = ?", (contact_id,)
     ).fetchone()
-    if consent is None or consent[0] != "in":
+    if consent is None or consent[0] != "in" or has_stopped_bot(c, contact_id):
         return False
     if sequence_delivery._thread_paused(c, contact_id, now):
         return False

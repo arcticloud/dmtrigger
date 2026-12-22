@@ -1,0 +1,23 @@
+.ai { display: grid; gap: 24px; min-width: 0; }
+.ai p { max-width: 66ch; }
+.ai__model { display: grid; gap: 4px; }
+.ai__on { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 4px; }
+.ai__on b { min-width: 0; font-weight: 550; overflow-wrap: anywhere; }
+.ai__how { display: grid; gap: 10px; min-width: 0; }
+.ai__how pre { margin: 0; padding: 12px 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--surface-2); font-family: var(--mono); font-size: 13px; line-height: 1.6; }
+.ai__part { display: grid; gap: 14px; min-width: 0; padding-top: 24px; border-top: 1px solid var(--line); }
+.ai__part h3 { font-size: 15px; font-weight: 600; }
+.ai__texts { border-top: 1px solid var(--line); }
+.ai__texts li { display: flex; align-items: center; gap: 4px; padding: 11px 0; border-bottom: 1px solid var(--line); }
+.ai__texts li > div { flex: 1; display: grid; min-width: 0; margin-right: 10px; }
+.ai__texts b { font-weight: 550; }
+.ai__texts p { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
+.ai__form { display: grid; gap: 16px; }
+.ai__ask { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.ai__ask > .btn { margin-top: 25px; }
+.ai__result { display: grid; gap: 12px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-m); }
+.ai__answer { overflow-wrap: anywhere; white-space: pre-line; }
+.ai__pieces { display: grid; gap: 10px; }
+.ai__pieces b { font-size: 13px; font-weight: 550; }
+.ai__pieces p { font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; white-space: pre-line; }
+.ai__switch p { margin: 4px 0 0 46px; font-size: 12.5px; color: var(--text-3); }

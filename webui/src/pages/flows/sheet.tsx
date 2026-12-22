@@ -4,8 +4,10 @@ import { CircleAlert, Copy, Trash2, X } from 'lucide-react'
 import { useMessages } from '../../i18n'
 import type { FlowSpec } from '../../types'
 import { Button, IconButton } from '../../ui'
+import { AiForm } from './ai'
 import type { Problem } from './checks'
 import { colorOf, iconOf, KindIcon } from './kinds'
+import { BookingForm } from './booking'
 import { ActionsForm, ConditionForm, DelayForm, GotoForm, RandomForm } from './logic'
 import { MessageForm, QuestionForm } from './message'
 import { useRegistry } from './registry'
@@ -19,6 +21,8 @@ export interface FormProps {
   first: boolean
   /** Just created: put the cursor into the text. */
   fresh: boolean
+  /** People go through a published version, so there are numbers to look at. */
+  live: boolean
   set: (change: (step: Step) => Step, key?: string) => void
   edit: (change: (spec: FlowSpec) => FlowSpec, key?: string) => void
   /** Lead a connector to a step; `+` creates a new message there. */
@@ -48,7 +52,7 @@ export function StepSheet({ form, step, problems, onClose, onDuplicate, onRemove
   return (
     <Sheet title={describe.kind(step)} icon={<KindIcon icon={iconOf(step)} color={colorOf(step.type)} size={30} />} onClose={onClose} problems={problems} onFix={onFix}
       tools={<>{!isUnknown(step) && step.type !== 'end' && <IconButton label={t.duplicate} icon={Copy} size="s" onClick={onDuplicate} />}<IconButton label={t.remove} icon={Trash2} size="s" onClick={onRemove} /></>}>
-      {step.type === 'message' ? <MessageForm {...form} step={step} /> : step.type === 'question' ? <QuestionForm {...form} step={step} /> : step.type === 'condition' ? <ConditionForm {...form} step={step} />
+      {step.type === 'message' ? <MessageForm {...form} step={step} /> : step.type === 'question' ? <QuestionForm {...form} step={step} /> : step.type === 'ai_answer' ? <AiForm {...form} step={step} /> : step.type === 'booking' ? <BookingForm {...form} step={step} /> : step.type === 'condition' ? <ConditionForm {...form} step={step} />
         : step.type === 'randomizer' ? <RandomForm {...form} step={step} /> : step.type === 'delay' ? <DelayForm {...form} step={step} /> : step.type === 'action' ? <ActionsForm {...form} step={step} /> : step.type === 'goto' ? <GotoForm {...form} step={step} /> : isUnknown(step) ? <p className="muted">{t.unknownHint}</p> : null}
     </Sheet>
   )

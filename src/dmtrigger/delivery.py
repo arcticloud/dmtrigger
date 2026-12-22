@@ -25,10 +25,11 @@ KIND_PRIORITY: dict[str, int] = {
     "broadcast_fanout": 5,
     "owner_alert": 5,
     "meta_request": 5,
+    "hide_comment": 6,           # nobody waits for it: after every answer to a person
 }
 
-# Live reads a run waits for: no effect at Meta, so a crash puts them back in the queue.
-READ_PRIORITY: dict[str, int] = {"read_follower": 0}
+# What a run waits for without any effect on people, so a crash puts it back in the queue.
+READ_PRIORITY: dict[str, int] = {"read_follower": 0, "ai_answer": 5}
 
 # A broadcast or sequence DM waits for everything that answers somebody, including the steps that prepare an answer.
 CAMPAIGN_PRIORITY = 6

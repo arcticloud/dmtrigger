@@ -24,6 +24,7 @@ PUBLIC_KEYS = {
     "started_at",
     "finished_at",
     "stats",
+    "reason",
 }
 
 
@@ -171,6 +172,7 @@ def test_save_creates_draft_with_canonical_storage_and_public_shape(store):
         "started_at": None,
         "finished_at": None,
         "stats": NO_STATS,
+        "reason": None,
     }
     assert validate_broadcast(raw) == created["spec"]
 

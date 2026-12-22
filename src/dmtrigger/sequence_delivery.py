@@ -24,10 +24,11 @@ import re
 import sqlite3
 from typing import Any
 
-from . import contacts, delivery
+from . import contacts, delivery, mailings
 from .delivery import EnqueueConflict
-from .flow import DM_WINDOW
+from .booking import context as booking_context, mentioned
 from .runtime import render_for_contact
+from .window import dm_window
 from .sequences import SequenceError
 
 _JOB_KEY = re.compile(r"sequence:(\d{1,19}):(step|send):(\d{1,19})")
@@ -39,8 +40,9 @@ REASONS = (
     "rejected",              # Meta refused the message
     "unconfirmed",           # Meta did not say whether the message arrived
     "not_connected",         # Meta no longer accepted the access token
-    "opted_out",             # the person wrote STOP or was deleted
+    "opted_out",             # the person wrote STOP, was deleted or never agreed where that is needed
     "sequence_off",          # the sequence was turned off or deleted
+    mailings.CODE,           # the messenger does not allow mailings, or no longer
     "not_sent",              # anything else, for example the retries ran out
 )
 _STATUS_REASONS = {"unconfirmed": "unconfirmed", "expired": "window_closed"}
@@ -174,13 +176,19 @@ def _check_contact(c: sqlite3.Connection, contact_id: str) -> None:
         raise SequenceError("not_found", "contact not found")
     if contacts.opted_out(c, contact_id):
         raise SequenceError("conflict", "contact has opted out")
+    if mailings.consent_missing(c, contact_id):
+        raise SequenceError("conflict", "contact has not agreed to mailings")
 
 
-def render_text(c: sqlite3.Connection, contact_id: str, template: str, *, now: float) -> str:
-    """Fill in the variables of a message for one live contact."""
+def render_text(c: sqlite3.Connection, contact_id: str, template: str, *, now: float,
+                booking: dict | None = None) -> str:
+    """Fill in the variables of a message for one live contact. ``booking``: the message is about this one."""
     if "{{" not in template:
         return template
-    return render_for_contact(template, contacts._load_from_conn(c, contact_id) or {}, contact_id, now=now)
+    if mentioned(template):
+        booking = {**booking_context(c, contact_id, now=now, text=template), **(booking or {})}
+    return render_for_contact(template, contacts._load_from_conn(c, contact_id) or {}, contact_id, now=now,
+                              booking=booking)
 
 
 def _thread_paused(c: sqlite3.Connection, contact_id: str, now: float) -> bool:
@@ -221,10 +229,10 @@ def _window_deadline(c: sqlite3.Connection, contact_id: str, now: float) -> floa
     if (
         not math.isfinite(last_value)
         or last_value == 0.0
-        or now - last_value >= DM_WINDOW
+        or now - last_value >= dm_window(c)
     ):
         raise SequenceError("conflict", "messaging window is closed")
-    return last_value + DM_WINDOW
+    return last_value + dm_window(c)
 
 
 def _ensure_thread(c: sqlite3.Connection, contact_id: str, *, now: float) -> int:
@@ -251,7 +259,7 @@ def _linked_message(
     text: str,
     now: float,
 ) -> int:
-    """Return the outbound inbox message linked to ``job_id``, creating it once."""
+    """Return the outbound inbox message linked to ``job_id``, creating it once. Its author is the one of the job."""
     existing = c.execute(
         "SELECT id FROM messages WHERE job_id = ?", (job_id,)
     ).fetchone()
@@ -261,8 +269,9 @@ def _linked_message(
     cur = c.execute(
         "INSERT INTO messages (thread_id, direction, author_type, payload, "
         "external_id, job_id, text, status, created_at) "
-        "VALUES (?, 'out', 'automation', '{}', NULL, ?, ?, 'queued', ?)",
-        (thread_id, job_id, text, now),
+        "VALUES (?, 'out', COALESCE((SELECT json_extract(params, '$.author_type') FROM jobs WHERE id = ?), "
+        "'automation'), '{}', NULL, ?, ?, 'queued', ?)",
+        (thread_id, job_id, job_id, text, now),
     )
     message_id = int(cur.lastrowid)
     c.execute(
@@ -477,6 +486,8 @@ def _failure_reason(c: sqlite3.Connection, subscription: sqlite3.Row, job: Any, 
     if job is not None:
         if job["status"] in _STATUS_REASONS:
             return _STATUS_REASONS[job["status"]]
+        if job["result"] == mailings.CODE:
+            return mailings.CODE
         try:
             outcome = json.loads(job["result"])["outcome"]
         except (KeyError, TypeError, ValueError):

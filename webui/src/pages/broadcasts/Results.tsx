@@ -2,9 +2,11 @@ import { useState } from 'react'
 import { Ban, Copy, Pause, Pencil, Play, Trash2 } from 'lucide-react'
 import { messages, plural, useCommon, useFormat, useMessages } from '../../i18n'
 import { useErrorText } from '../../lib/data'
+import { useRole } from '../../lib/role'
 import { go } from '../../lib/router'
 import type { Broadcast } from '../../types'
 import { Badge, Button, IconButton, Notice, useFeedback } from '../../ui'
+import { useChannel } from '../../lib/channel'
 import { useAccountName } from '../../ui/hooks'
 import { ChatPreview } from '../../ui/Message'
 import { BackLink, Meter } from './parts'
@@ -22,7 +24,9 @@ const M = messages({
     remove: 'Delete the broadcast', removeTitle: 'Delete this broadcast?', removeText: 'It disappears from the list together with its results. The messages people have received stay with them.', removed: 'The broadcast is deleted',
     got: (n: number): string => n === 1 ? 'person got the message' : 'people got the message', ofAll: (total: string) => `out of ${total}`,
     nobody: 'Nobody could be reached', nobodyText: 'At the moment of sending none of the chosen people had written to you in the last 24 hours. Send it again when there are fresh conversations.',
+    pausedFree: 'Nobody gets the message until you continue.', nobodyFree: 'At the moment of sending nobody matched the conditions.', failedFree: 'Instagram refused the message. It does that when a person blocked the bot.',
     before: 'It was cancelled before anyone got it.',
+    notAllowed: 'The server cancelled this broadcast, because Instagram allows broadcasts only under a contract.',
     waiting: 'Still waiting', waitingText: 'They get the message in turn, so Instagram does not limit your account.',
     failed: 'Not delivered', failedText: 'Their 24 hours ran out before their turn came, or Instagram refused the message. It does that when a person closed their messages or blocked the account.',
     unconfirmed: 'Not confirmed', unconfirmedText: 'The connection broke while sending. The message may have arrived, so it is not sent again.',
@@ -41,7 +45,9 @@ const M = messages({
     remove: 'Удалить рассылку', removeTitle: 'Удалить эту рассылку?', removeText: 'Она исчезнет из списка вместе с результатами. Сообщения, которые люди уже получили, останутся у них.', removed: 'Рассылка удалена',
     got: (n: number) => plural(n, 'человек получил сообщение', 'человека получили сообщение', 'человек получили сообщение'), ofAll: (total: string) => `из ${total}`,
     nobody: 'Написать было некому', nobodyText: 'В момент отправки никто из выбранных людей не писал вам последние 24 часа. Отправьте рассылку снова, когда появятся свежие диалоги.',
+    pausedFree: 'Пока вы не продолжите, сообщение никому не придёт.', nobodyFree: 'В момент отправки под условия никто не подошёл.', failedFree: 'Instagram не принял сообщение. Так бывает, когда человек заблокировал бота.',
     before: 'Рассылку отменили раньше, чем её кто-то получил.',
+    notAllowed: 'Сервер отменил эту рассылку, потому что Instagram разрешает рассылки только по договору.',
     waiting: 'Ещё ждут', waitingText: 'Сообщения уходят по очереди, чтобы Instagram не ограничил ваш аккаунт.',
     failed: 'Не доставлено', failedText: 'Их 24 часа закончились раньше, чем подошла очередь, или Instagram не принял сообщение. Так бывает, когда человек закрыл личные сообщения или заблокировал аккаунт.',
     unconfirmed: 'Без подтверждения', unconfirmedText: 'Во время отправки пропала связь. Сообщение могло дойти, поэтому повторно бот его не отправляет.',
@@ -59,6 +65,8 @@ export function Results({ broadcast, known, late, onChange }: { broadcast: Broad
   const errorText = useErrorText()
   const audienceText = useAudienceText()
   const account = useAccountName()
+  const { window_hours } = useChannel()
+  const { canEdit } = useRole()
   const { toast, confirm } = useFeedback()
   const [busy, setBusy] = useState<string | null>(null)
   const form = toForm(broadcast)
@@ -96,25 +104,28 @@ export function Results({ broadcast, known, late, onChange }: { broadcast: Broad
         <h1 className="compose-head__title">{broadcast.name}</h1>
         <Badge tone={TONE[state]}>{status[state]}</Badge>
         <span className="compose-head__space" />
-        {isPlanned(broadcast) && <Button icon={Pencil} onClick={() => go('broadcasts', broadcast.id, 'edit')}>{t.change}</Button>}
-        {state === 'paused' ? <Button variant="primary" icon={Play} busy={busy === 'resume'} onClick={() => void run('resume', t.resumeDone)}>{t.resume}</Button>
-          : live && <Button icon={Pause} busy={busy === 'pause'} onClick={() => void run('pause', t.pauseDone)}>{t.pause}</Button>}
-        {live ? <Button variant="danger" icon={Ban} busy={busy === 'cancel'} onClick={() => void cancel()}>{t.cancel}</Button>
-          : <><Button icon={Copy} busy={busy === 'copy'} onClick={() => void copy()}>{t.copy}</Button><IconButton label={t.remove} icon={Trash2} onClick={() => void erase()} /></>}
+        {canEdit && <>
+          {isPlanned(broadcast) && <Button icon={Pencil} onClick={() => go('broadcasts', broadcast.id, 'edit')}>{t.change}</Button>}
+          {state === 'paused' ? <Button variant="primary" icon={Play} busy={busy === 'resume'} onClick={() => void run('resume', t.resumeDone)}>{t.resume}</Button>
+            : live && <Button icon={Pause} busy={busy === 'pause'} onClick={() => void run('pause', t.pauseDone)}>{t.pause}</Button>}
+          {live ? <Button variant="danger" icon={Ban} busy={busy === 'cancel'} onClick={() => void cancel()}>{t.cancel}</Button>
+            : <><Button icon={Copy} busy={busy === 'copy'} onClick={() => void copy()}>{t.copy}</Button><IconButton label={t.remove} icon={Trash2} onClick={() => void erase()} /></>}
+        </>}
       </header>
       <div className="compose">
         <div className="results">
           {late && <Notice tone="warn">{t.late}</Notice>}
           {state === 'failed' && <Notice tone="danger">{t.broken}</Notice>}
-          {state === 'paused' && <Notice tone="warn">{started ? t.pausedNow : t.pausedSoon}</Notice>}
+          {broadcast.reason === 'mailings_not_allowed' && <Notice tone="warn">{t.notAllowed}</Notice>}
+          {state === 'paused' && <Notice tone="warn">{started ? window_hours ? t.pausedNow : t.pausedFree : t.pausedSoon}</Notice>}
           {state === 'scheduled' && at && <Notice>{at > Date.now() / 1000 ? t.soon(format.dateTime(at), format.ago(at)) : t.starting}</Notice>}
           {total > 0 ? (
             <section className="results__main">
               <p><strong>{format.number(delivered)}</strong> {t.got(delivered)} <span className="faint">{t.ofAll(format.number(total))}</span></p>
               <Meter share={delivered / total} />
-              {groups.length > 0 && <dl>{groups.map((key) => <div key={key}><dt>{t[key]}<strong className="num">{format.number(rest[key])}</strong></dt><dd>{t[`${key}Text`]}</dd></div>)}</dl>}
+              {groups.length > 0 && <dl>{groups.map((key) => <div key={key}><dt>{t[key]}<strong className="num">{format.number(rest[key])}</strong></dt><dd>{key === 'failed' && !window_hours ? t.failedFree : t[`${key}Text`]}</dd></div>)}</dl>}
             </section>
-          ) : state === 'done' ? <section className="results__main"><h2>{t.nobody}</h2><p className="muted">{t.nobodyText}</p></section>
+          ) : state === 'done' ? <section className="results__main"><h2>{t.nobody}</h2><p className="muted">{window_hours ? t.nobodyText : t.nobodyFree}</p></section>
             : state === 'cancelled' && <section className="results__main"><p className="muted">{t.before}</p></section>}
           <dl className="summary">
             <dt>{t.who}</dt><dd>{audienceText(form.audience, known)}</dd>

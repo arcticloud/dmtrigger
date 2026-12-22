@@ -229,8 +229,9 @@ def test_start_creates_running_run_at_entry_with_one_linked_pending_job(store):
 
     # start must not synthesize a Meta window, thread, claim, event or analytics row.
     assert store.q1("SELECT last_user_action_at FROM contacts WHERE igsid = ?", (CONTACT,))[0] == 55.0
-    for table in ("threads", "events", "comment_claims", "account_state"):
+    for table in ("threads", "comment_claims", "account_state"):
         assert store.q1(f"SELECT COUNT(*) AS n FROM {table}")["n"] == 0
+    assert store.q("SELECT 1 FROM events WHERE type<>'contact_created'") == []
 
     with store.tx() as c:
         assert c.execute("PRAGMA foreign_key_check").fetchall() == []

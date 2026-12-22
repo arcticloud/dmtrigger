@@ -108,4 +108,5 @@ def media_routes(feed: MediaFeed) -> tuple[Route, ...]:
             raise APIError(422, "invalid_query", "after must be the value of next from the previous page")
         return json_ok(feed.page(limit=limit, after=after))
 
-    return (Route("GET", MEDIA_PATH, "read", handler),)
+    # only an editor chooses posts, and every page may cost the account one of its requests to Meta
+    return (Route("GET", MEDIA_PATH, "write", handler),)

@@ -5,10 +5,14 @@ strangers: whatever does not fit Meta's documented alphabet and length is droppe
 """
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 
-REF = re.compile(r"[A-Za-z0-9_=-]{1,2083}")
+REF_MAX = 2083
+REF = re.compile(r"[A-Za-z0-9_=-]{1,%d}" % REF_MAX)
+REF_MAX_KEY = "ref_max"             # the limit of the messenger, written by the engine at start like the window
+REF_TOO_LONG = "this messenger drops a ref of a link that is longer than {} characters"
 AD_ID = re.compile(r"[0-9]{1,40}")
 MATCH_LIST_MAX = 100
 
@@ -68,6 +72,12 @@ def matches_referral(match: dict, event: dict) -> bool:
 
 def specificity(match: dict) -> int:
     return sum(bool(match.get(name)) for name in ("ref", "ad_ids"))
+
+
+def ref_max(c) -> int:
+    """How long the ref of a link to the chat may be in this messenger. Refs of ads do not pass through such a link."""
+    row = c.execute("SELECT value FROM account_state WHERE key=?", (REF_MAX_KEY,)).fetchone()
+    return json.loads(row[0]) if row else REF_MAX
 
 
 def referral_match_errors(kind: str, match: dict) -> list[tuple[str, str]]:

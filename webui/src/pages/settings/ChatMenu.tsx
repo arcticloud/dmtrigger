@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowLeft, ArrowUp, Link2, Menu as MenuIcon, Plus, Trash2 } from 'lucide-react'
 import { messages, useCommon, useMessages } from '../../i18n'
 import { useErrorText, useResource } from '../../lib/data'
+import { useRole } from '../../lib/role'
 import { href } from '../../lib/router'
 import type { MessagingProfile, ProfileFlowStatus } from '../../types'
 import { Avatar, Button, Field, IconButton, Input, Notice, Segmented, Select, Skeleton, useFeedback } from '../../ui'
@@ -61,8 +62,9 @@ export function ChatMenu() {
   const common = useCommon()
   const errorText = useErrorText()
   const t = useMessages(M)
+  const { canEdit } = useRole()
   const profile = useResource('messaging-profile', loadProfile)
-  if (profile.data) return <Editor profile={profile.data} onChange={profile.setData} />
+  if (profile.data) return canEdit ? <Editor profile={profile.data} onChange={profile.setData} /> : <Reader profile={profile.data} reload={profile.reload} />
   return (
     <div className="page">
       <Back />
@@ -218,6 +220,51 @@ function Editor({ profile, onChange }: { profile: MessagingProfile; onChange: (n
       </div>
       <div className="compose">
         <fieldset className="chat-lines" disabled={busy}>{PARTS.map((part) => <div key={part}>{lines(part)}</div>)}</fieldset>
+        <aside className="compose__side">
+          <h2>{t.preview}</h2>
+          <Segmented label={t.preview} value={shown} onChange={setShown} options={[{ value: 'starters', label: t.newChat }, { value: 'menu', label: t.openMenu }]} />
+          <Phone draft={draft} shown={shown} account={account} />
+        </aside>
+      </div>
+    </div>
+  )
+}
+
+/** The same lines as text, for a key that may not change them. */
+function Reader({ profile, reload }: { profile: MessagingProfile; reload: () => void }) {
+  const t = useMessages(M)
+  const common = useCommon()
+  const flows = useResource('all-flows', loadFlows)
+  const link = useResource('link', loadLink)
+  const account = useAccountName()
+  const [shown, setShown] = useState<Part>('starters')
+  usePolling(reload, 4000, profile.sync.status === 'pending')
+  const draft = toForm(profile)
+  const { sync } = profile
+  // What the other states say is advice for whoever saves this page.
+  const told = sync.status === 'applied' ? !sync.dry_run : sync.status !== 'not_set' && link.data?.connection.dry_run === false
+  const flowOf = (id: string) => {
+    if (!flows.data) return flows.error === undefined ? common.loading : id
+    const flow = flows.data.find((item) => item.id === id)
+    return flow ? <a href={href('flows', id)}>{flow.active_version === null ? t.off(flow.name) : flow.name}</a> : t.deleted
+  }
+  return (
+    <div className="page">
+      <Back />
+      <header className="compose-head"><h1 className="compose-head__title">{t.title}</h1></header>
+      {told && <div className="chat-notices">
+        <ProfileSync sync={sync} dry={false} empty={!profile.starters.length && !profile.menu.length} busy={false} /></div>}
+      <div className="compose">
+        <div className="chat-lines">{PARTS.map((part) => (
+          <section key={part} className="lines">
+            <header className="lines__head"><h2>{part === 'starters' ? t.starters : t.menu}</h2></header>
+            {!draft[part].length && <p className="lines__empty">{part === 'starters' ? t.previewNoStarters : t.previewNoMenu}</p>}
+            <ul className="lines__list">{draft[part].map((line) => (
+              <li key={line.key} className="line line--text"><strong>{line.text}</strong>
+                <span>{line.type === 'url' ? t.opensLink : t.startsFlow}: {line.type === 'url' ? <a href={line.url} target="_blank" rel="noreferrer">{line.url}</a> : flowOf(line.flow)}</span></li>
+            ))}</ul>
+          </section>
+        ))}</div>
         <aside className="compose__side">
           <h2>{t.preview}</h2>
           <Segmented label={t.preview} value={shown} onChange={setShown} options={[{ value: 'starters', label: t.newChat }, { value: 'menu', label: t.openMenu }]} />

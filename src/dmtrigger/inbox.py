@@ -8,6 +8,7 @@ contents do so inside one Store transaction. Returned dicts use the OpenAPI
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import unicodedata
@@ -15,10 +16,11 @@ from collections.abc import Mapping
 from typing import Any
 
 from .contact_attributes import _check_page
-from .contacts import ContactError, _check_id, opted_out
+from .contacts import ContactError, _check_id, has_stopped_bot, opted_out
 from .delivery import EnqueueConflict, enqueue
 from .segments import validate_filters
 from .store import Store
+from .window import STATE_KEY as WINDOW_KEY, dm_window
 
 _STATUSES = frozenset(("open", "closed", "snoozed"))
 _PATCH_KEYS = frozenset(("status", "assignee"))
@@ -49,15 +51,15 @@ _NOTE_COLUMNS = "id, thread_id, body, created_at"
 _WINDOW_S = 86400
 
 # The payload of an inbound row says what it is and who took it:
-#   {} is a typed DM that nobody took;
+#   {} is a typed DM that nobody took, or one that an AI answer has handed back to a person;
 #   {"run_id": N}: a flow run started from it or a waiting question consumed it;
 #   {"flow_id": N}: a legacy code word did; {"stop": 1}: it was an opt-out;
 #   {"type": "comment", "media_id": ...} or {"type": "press"}: not a DM.
 # A person needs a reply while such an untaken DM is newer (by id) than the last manual reply that was
-# not lost, and the person can still be answered (not deleted, no STOP). Other automatic messages,
+# not lost, and the person can still be answered (not deleted, no STOP, the bot not switched off). Other automatic messages,
 # such as broadcasts and sequences, answer nobody. Expects threads t and contacts c.
 _NEEDS_REPLY_SQL = (
-    "(c.deleted_at IS NULL AND EXISTS (SELECT 1 FROM messages n "
+    "(c.deleted_at IS NULL AND c.bot_stopped_at IS NULL AND EXISTS (SELECT 1 FROM messages n "
     "WHERE n.thread_id = t.id AND n.direction = 'in' AND n.payload = '{}' AND n.id > COALESCE(("
     "SELECT a.id FROM messages a WHERE a.thread_id = t.id AND a.author_type = 'agent' "
     "AND a.status NOT IN ('failed', 'expired', 'cancelled') ORDER BY a.id DESC LIMIT 1), 0)) "
@@ -69,8 +71,9 @@ _THREAD_LIST_SQL = (
     "CASE WHEN c.deleted_at IS NULL THEN (SELECT json_group_array(tag_key) FROM "
     "(SELECT tag_key FROM contact_tags WHERE contact_id = c.igsid ORDER BY tag_key)) ELSE '[]' END, "
     "m.direction, m.author_type, m.text, m.created_at, m.status, "
-    + _NEEDS_REPLY_SQL + ", m.payload, j.kind, j.params"
-    + " FROM threads t JOIN contacts c ON c.igsid = t.contact_id "
+    + _NEEDS_REPLY_SQL + ", m.payload, j.kind, j.params, "
+    f"(SELECT value FROM account_state WHERE key = '{WINDOW_KEY}')"
+    " FROM threads t JOIN contacts c ON c.igsid = t.contact_id "
     "LEFT JOIN messages m ON m.id = (SELECT MAX(id) FROM messages WHERE thread_id = t.id) "
     "LEFT JOIN jobs j ON j.id = m.job_id"
 )
@@ -170,14 +173,17 @@ def _thread_item_shape(row: Any) -> dict[str, Any]:
             "created_at": row[15],
             "status": row[16],
         },
-        "window_closes_at": last_action + _WINDOW_S if last_action else None,
+        "window_closes_at": last_action + float(row[21] or _WINDOW_S) if last_action else None,
         "needs_reply": bool(row[17]),
     }
 
 
-def _buttons(raw: list[dict[str, Any]]) -> list[dict[str, str]]:
-    """Titles and links only: the payload of a button is a secret of its run."""
-    return [{"title": b["title"], **({"url": b["url"]} if "url" in b else {})} for b in raw]
+def _buttons(raw: list[dict[str, Any]], links: dict[str, str]) -> list[dict[str, str]]:
+    """Titles and links only: the payload of a button is a secret of its run.
+
+    ``links``: the original of an address that counts clicks, or the owner would be counted as well.
+    """
+    return [{"title": b["title"], **({"url": links.get(b["url"], b["url"])} if "url" in b else {})} for b in raw]
 
 
 def _content(payload: str, kind: str | None, raw_params: str | None) -> dict[str, Any]:
@@ -189,17 +195,18 @@ def _content(payload: str, kind: str | None, raw_params: str | None) -> dict[str
         params = json.loads(raw_params or "{}")
     except ValueError:                           # the send of such a job fails, its text is still shown
         params = {}
+    links = params.get("links", {})
     if kind == "send_comment":
         return {"type": "comment"}
     if params.get("image"):
         return {"type": "image", "image_url": params["image"]}
     if params.get("cards"):
         return {"type": "cards", "cards": [
-            {**card, **({"buttons": _buttons(card["buttons"])} if "buttons" in card else {})}
+            {**card, **({"buttons": _buttons(card["buttons"], links)} if "buttons" in card else {})}
             for card in params["cards"]]}
     content: dict[str, Any] = {"type": "text"}
     if params.get("buttons"):
-        content["buttons"] = _buttons(params["buttons"])
+        content["buttons"] = _buttons(params["buttons"], links)
     if params.get("quick_replies"):
         content["quick_replies"] = [reply["title"] for reply in params["quick_replies"]]
     return content
@@ -520,6 +527,16 @@ def ensure_thread(c: Any, igsid: str, *, now: float) -> int:
     return int(cur.lastrowid)
 
 
+def clean_inbound(text: str) -> str:
+    """What a person wrote without the characters the transcript refuses, and not longer than it keeps.
+
+    Nobody types them: a number copied from a phone book or another messenger brings invisible direction marks along.
+    """
+    text = "".join(ch for ch in text if ch in _FREEFORM_ALLOWED_CONTROLS or not (
+        ch in _BIDI_CONTROLS or unicodedata.category(ch) in ("Cc", "Cs")))
+    return text if len(text) <= _MESSAGE_TEXT_CAP else text.strip()[:_MESSAGE_TEXT_CAP]
+
+
 def record_inbound(c: Any, igsid: str, *, external_id: str, text: str, now: float,
                    kind: str | None = None, media_id: str | None = None) -> bool:
     """Record an inbound contact message once per external id.
@@ -549,6 +566,11 @@ def record_inbound(c: Any, igsid: str, *, external_id: str, text: str, now: floa
     if kind is None:
         record(c, "message_received", at=now, contact_id=igsid)
     return True
+
+
+def message_mark(external_id: str) -> str:
+    """Tells a message from a later one that got the same number after a deletion."""
+    return hashlib.sha256(external_id.encode("utf-8")).hexdigest()[:32]
 
 
 def mark_taken(c: Any, external_id: str, **by: int) -> None:
@@ -606,10 +628,10 @@ def manual_reply(
             return _message_shape(row)
 
         _require_live_contact(c, igsid)
+        if has_stopped_bot(c, igsid):
+            raise ContactError("conflict", "this person has stopped the bot")
         if opted_out(c, igsid):
             raise ContactError("conflict", "contact is opted out")
-
-        from .flow import DM_WINDOW
 
         contact = c.execute(
             "SELECT last_user_action_at FROM contacts WHERE igsid = ?", (igsid,)
@@ -624,10 +646,10 @@ def manual_reply(
         if (
             not math.isfinite(last_action)
             or last_action == 0.0
-            or now_value - last_action >= DM_WINDOW
+            or now_value - last_action >= dm_window(c)
         ):
             raise ContactError("conflict", "messaging window is closed")
-        deadline_at = last_action + DM_WINDOW
+        deadline_at = last_action + dm_window(c)
 
         try:
             job_id = enqueue(

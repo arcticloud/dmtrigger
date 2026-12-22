@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { ApiError, call, NetworkError, request } from '../../client'
 import { useMessages } from '../../i18n'
+import { ownName } from '../../lib/base'
 import type { ErrorDetail, Flow, FlowSpec, Version } from '../../types'
 import { localProblems, serverProblems, type Problem } from './checks'
 import { open, sameFlow, seal, sealDraft } from './spec'
@@ -44,7 +45,7 @@ function history(state: History, step: Step): History {
 
 /** `base` is the revision the work started from; backups of an older panel have `updated_at` there. */
 interface Backup { base: string | number; spec: FlowSpec }
-const backupKey = (id: string) => `dmtrigger-draft:${id}`
+const backupKey = (id: string) => ownName(`dmtrigger-draft:${id}`)
 function readBackup(id: string): Backup | null {
   try {
     const saved = JSON.parse(localStorage.getItem(backupKey(id)) ?? 'null') as Backup | null

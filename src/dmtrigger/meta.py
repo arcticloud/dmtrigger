@@ -4,65 +4,22 @@ Meta error texts are never stored or logged: they can echo parts of the request.
 """
 from __future__ import annotations
 
-import hashlib
+import http.client
 import json
 import socket
 import ssl
 import urllib.error
 import urllib.parse
-import urllib.request
-from dataclasses import dataclass
-from typing import Callable
+from dataclasses import replace
+from email.utils import parsedate_to_datetime
 
+from . import events
+from .channels.base import (Channel, NotSent, Result, Transport, _NoRedirect, check_token, fingerprint,  # noqa: F401
+                            urllib_transport)
 from .config import Account, Secrets
 
 RATE_CODES = {4, 17, 32, 613, 80001, 80002}
 PERMANENT_SUBCODES = {2534025, 2534029, 2018001, 2018028, 2534014}
-TIMEOUT = 20
-
-# transport(method, url, headers, body) -> (status, headers, body). Raises NotSent if the request surely never left.
-Transport = Callable[[str, str, dict, bytes | None], tuple[int, dict, bytes]]
-
-
-class NotSent(Exception):
-    """Connection could not be opened: safe to retry, Meta never saw the request."""
-
-
-@dataclass(frozen=True)
-class Result:
-    outcome: str            # ok | rate_limit | thread_refused | permanent | token | unconfirmed | retry
-    status: int = 0
-    code: int | None = None
-    subcode: int | None = None
-    data: dict | None = None
-    pause_s: int = 0        # from quota headers
-
-    @property
-    def ok(self) -> bool:
-        return self.outcome == "ok"
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    # urllib would forward the Authorization header to the redirect target
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-_OPENER = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=ssl.create_default_context()))
-
-
-def urllib_transport(method: str, url: str, headers: dict, body: bytes | None) -> tuple[int, dict, bytes]:
-    req = urllib.request.Request(url, data=body, method=method, headers=headers)
-    try:
-        with _OPENER.open(req, timeout=TIMEOUT) as r:
-            return r.status, dict(r.headers), r.read(1 << 20)
-    except urllib.error.HTTPError as e:
-        return e.code, dict(e.headers or {}), e.read(1 << 20)
-    except urllib.error.URLError as e:
-        reason = e.reason
-        if isinstance(reason, (ConnectionRefusedError, socket.gaierror)):
-            raise NotSent(type(reason).__name__) from None
-        raise
 
 
 def quota_pause_s(headers: dict) -> int:
@@ -89,6 +46,14 @@ def quota_pause_s(headers: dict) -> int:
     return pause or (30 if hot else 0)
 
 
+def _date(headers: dict) -> float:
+    value = next((v for k, v in headers.items() if k.lower() == "date"), "")
+    try:
+        return parsedate_to_datetime(value).timestamp()
+    except (TypeError, ValueError):
+        return 0
+
+
 def classify(status: int, payload: dict, *, post: bool = False) -> Result:
     err = payload.get("error") if isinstance(payload, dict) else None
     if 200 <= status < 300 and not err:
@@ -110,24 +75,32 @@ def classify(status: int, payload: dict, *, post: bool = False) -> Result:
     return Result("permanent", status, code, sub)         # 3, 10, 100, 200-299, 551, known subcodes
 
 
-def check_token(token: str) -> str:
-    if not token.isascii() or not token.isprintable() or " " in token:
-        raise ValueError("access token has unexpected characters")
-    return token
+class Graph(Channel):
+    """Instagram."""
 
+    name = "instagram"
+    has_comments = True
+    can_hide_comments = True
+    meta_codes = True
+    has_profile = True
+    knows_followers = True
+    title = "Instagram"
+    entry_triggers = ("comment_keyword", "live_comment", "story_reply", "story_mention", "ref_link", "ad_click")
+    profile_link = "https://www.instagram.com/"
+    post_link = None
 
-def fingerprint(token: str) -> str:
-    return hashlib.sha256(token.encode()).hexdigest()[:16] if token else ""
-
-
-class Graph:
     def __init__(self, account: Account, secrets: Secrets, transport: Transport | None = None):
         self.base = f"{account.graph_host}/{account.graph_version}"
         # the two hosts document a different key for a single image (docs/meta-protocol.md)
         self._image_key = "attachments" if "graph.instagram.com" in account.graph_host else "attachment"
         self.login = account.login
-        self.use(secrets.access_token, account.ig_user_id)
-        self.transport = transport or urllib_transport
+        super().__init__(account, secrets, transport or urllib_transport)
+
+    def parse(self, envelope: object, account_id: str) -> list[events.Event]:
+        return events.parse(envelope, account_id)
+
+    def parse_product(self, envelope: object, account_id: str) -> list[dict]:
+        return events.parse_product(envelope, account_id)
 
     def use(self, token: str, ig_user_id: str) -> None:
         """Switch to another token and account while running. An empty token stops every call."""
@@ -149,7 +122,7 @@ class Graph:
         url = f"{self.base}/{path}"
         if params:
             url += "?" + urllib.parse.urlencode(params)
-        auth = self._auth
+        token_fp, auth = self.token_fp, self._auth       # in this order: use() sets them the other way round
         if auth is None:
             return Result("retry")               # not connected: nothing was sent
         headers = dict(auth)
@@ -157,19 +130,21 @@ class Graph:
         if body is not None:
             data = json.dumps(body, ensure_ascii=False).encode("utf-8")
             headers["Content-Type"] = "application/json"
+        self.called = True                       # see channels/base.py
         try:
             status, rh, raw = self.transport(method, url, headers, data)
         except NotSent:
             return Result("retry")
-        except (TimeoutError, socket.timeout, urllib.error.URLError, ConnectionError, ssl.SSLError, OSError):
+        except (TimeoutError, socket.timeout, urllib.error.URLError, ConnectionError, ssl.SSLError, OSError,
+                http.client.HTTPException):
             return Result("unconfirmed" if method == "POST" else "retry")
         try:
             payload = json.loads(raw.decode("utf-8")) if raw else {}
         except (ValueError, UnicodeDecodeError):
             payload = {}
         res = classify(status, payload if isinstance(payload, dict) else {}, post=method == "POST")
-        pause = quota_pause_s(rh)
-        return Result(res.outcome, res.status, res.code, res.subcode, res.data, pause) if pause else res
+        pause, date = quota_pause_s(rh), _date(rh)
+        return replace(res, pause_s=pause, date=date, token_fp=token_fp)
 
     # ---- sends ----
     def dm_text(self, igsid: str, text: str) -> Result:
@@ -202,6 +177,9 @@ class Graph:
     def comment_reply(self, comment_id: str, text: str) -> Result:
         return self._call("POST", f"{comment_id}/replies", body={"message": text})
 
+    def hide_comment(self, comment_id: str, hidden: bool) -> Result:
+        return self._call("POST", comment_id, params={"hide": "true" if hidden else "false"})
+
     # ---- starters and menu ----
     def set_messenger_profile(self, part: str, value: list[dict]) -> Result:
         return self._messenger_profile("POST", {"platform": "instagram", part: value})
@@ -218,14 +196,21 @@ class Graph:
     def get(self, path: str, params: dict) -> Result:
         return self._call("GET", path, params=params)
 
+    def caption(self, media_id: str) -> Result:
+        return self.get(media_id, {"fields": "caption"})
+
     def token_health(self) -> Result:
         """Check whether the configured token can read its Instagram account."""
         if self.login == "instagram":
             return self.get("me", {"fields": "user_id"})
         return self.get(self.ig, {"fields": "id"})
 
-    def recent_media(self, limit: int) -> Result:
-        return self.get(f"{self.ig}/media", {"fields": "id,timestamp", "limit": str(limit)})
+    def recent_media(self, limit: int, after: str | None = None) -> Result:
+        params = {"fields": "id,timestamp", "limit": str(limit), **({"after": after} if after else {})}
+        return self.get(f"{self.ig}/media", params)
+
+    def post_time(self, media_id: str) -> Result:
+        return self.get(media_id, {"fields": "timestamp"})
 
     def media(self, limit: int, after: str | None = None) -> Result:
         """Posts and reels for a person to choose from, newest first."""

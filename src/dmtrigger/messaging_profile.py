@@ -189,7 +189,7 @@ def _failure(result: Result) -> tuple[str, bool]:
 def _next(engine: Any, state: dict, connected_at: float | None, now: float) -> tuple[dict, bool]:
     """The state as of now and whether an attempt is due."""
     graph, db = engine.graph, engine.db
-    if not graph.ready:
+    if not getattr(graph, "has_profile", True) or not graph.ready:
         if state["error"] == "not_connected":
             return state, False
         return {**state, **_fresh(state["sent"]), "error": "not_connected"}, False

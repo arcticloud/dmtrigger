@@ -247,15 +247,15 @@ def test_inbox_routes_export_only_the_documented_routes():
     routes = inbox_routes()
     assert [(r.method, r.path, r.scope) for r in routes] == [
         ("GET", "/api/v1/inbox/threads", "read"),
-        ("POST", "/api/v1/inbox/threads", "write"),
+        ("POST", "/api/v1/inbox/threads", "operator"),
         ("GET", "/api/v1/inbox/threads/{thread_id}", "read"),
-        ("PATCH", "/api/v1/inbox/threads/{thread_id}", "write"),
+        ("PATCH", "/api/v1/inbox/threads/{thread_id}", "operator"),
         ("GET", "/api/v1/inbox/threads/{thread_id}/messages", "read"),
-        ("POST", "/api/v1/inbox/threads/{thread_id}/messages", "write"),
-        ("POST", "/api/v1/inbox/threads/{thread_id}/pause", "write"),
-        ("POST", "/api/v1/inbox/threads/{thread_id}/resume", "write"),
+        ("POST", "/api/v1/inbox/threads/{thread_id}/messages", "operator"),
+        ("POST", "/api/v1/inbox/threads/{thread_id}/pause", "operator"),
+        ("POST", "/api/v1/inbox/threads/{thread_id}/resume", "operator"),
         ("GET", "/api/v1/inbox/threads/{thread_id}/notes", "read"),
-        ("POST", "/api/v1/inbox/threads/{thread_id}/notes", "write"),
+        ("POST", "/api/v1/inbox/threads/{thread_id}/notes", "operator"),
     ]
 
 

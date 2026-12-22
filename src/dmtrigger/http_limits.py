@@ -47,7 +47,7 @@ def headers_done(handler, timeout: float) -> None:
 class BoundedHTTPServer(ThreadingHTTPServer):
     """One thread per connection, up to a cap; connections over the cap are closed at once."""
 
-    max_connections = 32
+    max_connections = 64
 
     def __init__(self, *args, **kwargs):
         self._slots = threading.BoundedSemaphore(self.max_connections)

@@ -18,6 +18,9 @@
 .lines__full { margin-top: 4px; font-size: 13px; color: var(--text-3); }
 .line { position: relative; display: grid; gap: 12px; padding: 20px 0; }
 .line + .line { border-top: 1px solid var(--line); }
+.line--text { gap: 2px; padding: 14px 0; overflow-wrap: anywhere; }
+.line--text strong { font-weight: 550; }
+.line--text span { font-size: 13px; color: var(--text-2); }
 .line__tools { position: absolute; top: 13px; right: 0; display: flex; gap: 2px; }
 .line > .field:first-child { row-gap: 10px; }
 .line > .field:first-child .field__label { margin-right: 110px; color: var(--text); }

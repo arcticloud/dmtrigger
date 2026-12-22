@@ -4,11 +4,12 @@ import { call } from '../../client'
 import { messages, plural, useCommon, useFormat, useMessages } from '../../i18n'
 import { useErrorText, useResource } from '../../lib/data'
 import { href, useRoute } from '../../lib/router'
-import type { Event, Flow } from '../../types'
+import type { Connection, Event, Flow } from '../../types'
 import { Button, Empty, Input, Notice, PageHead, Segmented, Skeleton } from '../../ui'
 import { useLast } from '../../ui/hooks'
 import { Activity, useActivity } from './Activity'
-import { buttonsOf, DAY, flowNumbers, lastDays, loadFlowStats, textOf, type FlowNumbers, type Range } from './model'
+import { buttonsOf, DAY, flowNumbers, lastDays, linksOf, loadFlowStats, snippet, textOf, type FlowNumbers, type Range } from './model'
+import { Variants } from './Variants'
 import './analytics.css'
 
 const M = messages({
@@ -18,10 +19,12 @@ const M = messages({
     flows: 'Flows', flow: 'Flow', started: 'Started', reached: 'Got the message', tapped: 'Tapped the button', problems: 'Problems', deleted: 'Deleted flow',
     noFlows: 'No numbers for these days', noFlowsText: 'As soon as someone starts one of your flows, you will see here how far people get.', toFlows: 'Open flows',
     open: 'Open in the builder', people: (n: number): string => n === 1 ? 'person' : 'people',
-    didStart: 'started', didGet: 'got the message', didTap: 'tapped the button', ofAll: (share: string) => `${share} of those who started`,
-    each: 'Every message', sent: (n: string) => `Delivered: ${n}`, taps: (n: string) => `tapped: ${n}`, noFlow: 'Nobody started this flow in these days.',
+    didStart: 'started', didGet: 'got the message', didTap: 'tapped the button', didOpen: 'opened the link', ofAll: (share: string) => `${share} of those who started`,
+    ai: 'AI answer', each: 'Every message', sent: (n: string) => `Delivered: ${n}`, taps: (n: string) => `tapped: ${n}`, opens: (n: string) => `opened the link: ${n}`, noFlow: 'Nobody started this flow in these days.',
     links: 'This message has no button that answers in the chat. Instagram does not tell anyone how many people opened a link.',
+    noButton: 'This message has no button that answers in the chat.',
     count: 'How this is counted', countText: 'Someone who starts a flow twice is counted twice. “Tapped the button” counts buttons that continue the conversation. Instagram does not report taps on links.',
+    countLinks: 'Someone who starts a flow twice is counted twice. “Tapped the button” counts buttons that continue the conversation. “Opened the link” counts people who opened at least one link from a button of the flow, and opening it again adds nothing. The percentage next to it is only about people who started the flow in the days you chose, because a link from an older message can be opened later. Links that were sent before the counting was switched on are not included.',
     trouble: 'What did not work',
     expired: (n: number) => n === 1 ? '1 message was too late' : `${n} messages were too late`,
     expiredText: 'More than 24 hours passed since the person last wrote or tapped a button, and Instagram does not allow writing after that. Make the pauses in the flow shorter, or let people answer with a button before a long pause.',
@@ -40,10 +43,12 @@ const M = messages({
     flows: 'Сценарии', flow: 'Сценарий', started: 'Начали', reached: 'Получили сообщение', tapped: 'Нажали на кнопку', problems: 'Сбои', deleted: 'Удалённый сценарий',
     noFlows: 'За эти дни цифр нет', noFlowsText: 'Как только кто-нибудь запустит ваш сценарий, здесь будет видно, докуда доходят люди.', toFlows: 'Открыть сценарии',
     open: 'Открыть в редакторе', people: (n: number) => plural(n, 'человек', 'человека', 'человек'),
-    didStart: 'начали', didGet: 'получили сообщение', didTap: 'нажали на кнопку', ofAll: (share: string) => `${share} от тех, кто начал`,
-    each: 'Каждое сообщение', sent: (n: string) => `Доставлено: ${n}`, taps: (n: string) => `нажали: ${n}`, noFlow: 'За эти дни сценарий никто не запускал.',
+    didStart: 'начали', didGet: 'получили сообщение', didTap: 'нажали на кнопку', didOpen: 'открыли ссылку', ofAll: (share: string) => `${share} от тех, кто начал`,
+    ai: 'Ответ ИИ', each: 'Каждое сообщение', sent: (n: string) => `Доставлено: ${n}`, taps: (n: string) => `нажали: ${n}`, opens: (n: string) => `открыли ссылку: ${n}`, noFlow: 'За эти дни сценарий никто не запускал.',
     links: 'В этом сообщении нет кнопки, которая отвечает в чате. Сколько людей открыло ссылку, Instagram никому не сообщает.',
+    noButton: 'В этом сообщении нет кнопки, которая отвечает в чате.',
     count: 'Как это считается', countText: 'Если человек запустил сценарий дважды, он посчитан два раза. «Нажали на кнопку» учитывает кнопки, которые продолжают разговор. О переходах по ссылкам Instagram не сообщает.',
+    countLinks: 'Если человек запустил сценарий дважды, он посчитан два раза. «Нажали на кнопку» учитывает кнопки, которые продолжают разговор. «Открыли ссылку» показывает, сколько людей открыло хотя бы одну ссылку с кнопки сценария, и повторные открытия это число не увеличивают. Процент рядом считается только по тем, кто начал сценарий в выбранные дни, потому что ссылку из старого сообщения могут открыть и позже. Ссылки, которые бот отправил до включения подсчёта, сюда не входят.',
     trouble: 'Что не получилось',
     expired: (n: number) => `${n} ${plural(n, 'сообщение опоздало', 'сообщения опоздали', 'сообщений опоздали')}`,
     expiredText: 'Человек писал или нажимал на кнопку больше 24 часов назад, а после этого Instagram не разрешает ему писать. Сделайте паузы в сценарии короче или перед долгой паузой дайте человеку нажать на кнопку.',
@@ -103,6 +108,7 @@ function Report({ range, id }: { range: Range; id: string }) {
   const errorText = useErrorText()
   const activity = useActivity(range, id)
   const flows = useResource('flows', (signal) => call<Flow[]>('/flows', { query: { limit: 200 }, signal }))
+  const counted = useResource('counted-links', (signal) => call<Connection>('/connection', { signal }).then((link) => link.track_links === true)).data ?? false
   const overview = useLast(activity.overview)
   const failure = activity.error ?? flows.error
   const retry = () => { activity.reload(); flows.reload() }
@@ -114,20 +120,20 @@ function Report({ range, id }: { range: Range; id: string }) {
     <Activity {...activity} range={range} />
     <section className="report">
       <h2>{t.flows}</h2>
-      {!rows ? <Skeleton height={260} /> : rows.some((row) => row.started > 0) ? <Flows rows={rows} range={range} id={id} />
+      {!rows ? <Skeleton height={260} /> : rows.some((row) => row.started > 0 || row.opened > 0) ? <Flows rows={rows} range={range} id={id} counted={counted} />
         : <div className="panel"><Empty icon={ChartNoAxesColumn} title={t.noFlows} text={t.noFlowsText}><a className="btn btn--secondary" href={href('flows')}>{t.toFlows}</a></Empty></div>}
     </section>
     {!!activity.overview?.errors && <Failures key={id} range={range} total={activity.overview.errors} flows={flows.data ?? []} />}
-    <details className="counting"><summary><CircleHelp size={15} aria-hidden />{t.count}</summary><p>{t.countText}</p></details>
+    <details className="counting"><summary><CircleHelp size={15} aria-hidden />{t.count}</summary><p>{counted ? t.countLinks : t.countText}</p></details>
   </>
 }
 
-function Flows({ rows, range, id }: { rows: FlowNumbers[]; range: Range; id: string }) {
+function Flows({ rows, range, id, counted }: { rows: FlowNumbers[]; range: Range; id: string; counted: boolean }) {
   const t = useMessages(M)
   const format = useFormat()
-  const [chosen, setChosen] = useState(rows[0].id)
+  const [chosen, setChosen] = useState(useRoute().query.get('flow') ?? rows[0].id)
   const current = rows.find((row) => row.id === chosen) ?? rows[0]
-  return (
+  return <>
     <div className="flows-report">
       <div className="panel table-wrap">
         <table className="table">
@@ -145,39 +151,49 @@ function Flows({ rows, range, id }: { rows: FlowNumbers[]; range: Range; id: str
           </tbody>
         </table>
       </div>
-      <Funnel key={`${current.id}:${id}`} row={current} range={range} period={id} />
+      <Funnel key={`${current.id}:${id}`} row={current} range={range} period={id} counted={counted} />
     </div>
-  )
+    {current.flow && <Variants key={current.id} flow={current.flow} range={range} period={id} counted={counted} />}
+  </>
 }
 
-/** Template names inside a snippet read as a gap to fill in, not as code. */
-const snippet = (text: string) => text.replace(/\{\{.*?\}\}/g, '…')
-
-function Funnel({ row, range, period }: { row: FlowNumbers; range: Range; period: string }) {
+/** `counted`: opened links are counted from now on; numbers from before a switch-off are shown as well. */
+function Funnel({ row, range, period, counted }: { row: FlowNumbers; range: Range; period: string; counted: boolean }) {
   const t = useMessages(M)
   const format = useFormat()
-  const steps = row.steps.filter((step) => step.stats.visits > 0)
-  const choices = steps.some((step) => buttonsOf(step.node).length > 1)
-  const detail = useResource(choices ? `stats:${row.id}:${period}` : null, (signal) => loadFlowStats(row.id, range, signal))
-  const bars = [
-    { text: t.didStart, value: row.started, color: 'var(--trigger)' },
-    { text: t.didGet, value: row.reached, color: 'var(--message)' },
-    ...(row.tapped === null ? [] : [{ text: t.didTap, value: row.tapped, color: 'var(--question)' }]),
+  const visited = row.steps.filter((step) => step.stats.visits > 0)
+  const choices = visited.some((step) => buttonsOf(step.node).length > 1)
+  // Whatever was opened is shown, also when the link has left the draft or nobody started the flow in these days.
+  const showLinks = row.opened > 0 || (counted && visited.some((step) => linksOf(step.node).length > 0))
+  const detail = useResource(row.flow && (choices || showLinks) ? `stats:${row.id}:${period}` : null, (signal) => loadFlowStats(row.id, range, signal))
+  const opensAt = (id: string) => detail.data?.nodes[id]?.opened ?? 0
+  const steps = row.steps.filter((step) => step.stats.visits > 0 || opensAt(step.id) > 0)
+  const shareOf = (value: number) => Math.min(1, value / row.started)
+  const bars: { text: string; value: number; color: string; share: number | null }[] = [
+    ...(!row.started ? [] : [
+      { text: t.didStart, value: row.started, color: 'var(--trigger)', share: 1 },
+      { text: t.didGet, value: row.reached, color: 'var(--message)', share: shareOf(row.reached) },
+      ...(row.tapped === null ? [] : [{ text: t.didTap, value: row.tapped, color: 'var(--question)', share: shareOf(row.tapped) }]),
+    ]),
+    // Openings of older messages have nothing to do with the people who started in these days: then only the number.
+    ...(showLinks ? [{ text: t.didOpen, value: row.opened, color: 'var(--action)',
+      share: row.started && (row.openedOfStarted || !row.opened) ? shareOf(row.openedOfStarted) : null }] : []),
   ]
   return (
     <div className="panel funnel">
       <header><h3>{row.flow?.name ?? t.deleted}</h3>
         {row.flow && <a className="btn btn--ghost btn--s" href={href('flows', row.id)}><SquareArrowOutUpRight size={15} aria-hidden />{t.open}</a>}</header>
-      {!row.started ? <p className="muted">{t.noFlow}</p> : <>
+      {!row.started && <p className="muted">{t.noFlow}</p>}
+      {bars.length > 0 && <>
         <ol className="funnel__bars">
-          {bars.map(({ text, value, color }, index) => (
+          {bars.map(({ text, value, color, share }, index) => (
             <li key={text}>
-              <p><strong>{format.number(value)}</strong> {t.people(value)} {text}{index > 0 && <span>{t.ofAll(format.percent(value / row.started))}</span>}</p>
-              <div className="funnel__track"><div style={{ width: `${Math.min(100, value / row.started * 100)}%`, background: color }} /></div>
+              <p><strong>{format.number(value)}</strong> {t.people(value)} {text}{index > 0 && share !== null && <span>{t.ofAll(format.percent(share))}</span>}</p>
+              {share !== null && <div className="funnel__track"><div style={{ width: `${share * 100}%`, background: color }} /></div>}
             </li>
           ))}
         </ol>
-        {row.tapped === null && row.flow && <p className="field__hint">{t.links}</p>}
+        {row.tapped === null && row.flow && !showLinks && <p className="field__hint">{counted ? t.noButton : t.links}</p>}
         {steps.length > 1 && (
           <details className="funnel__steps">
             <summary>{t.each}</summary>
@@ -185,11 +201,14 @@ function Funnel({ row, range, period }: { row: FlowNumbers; range: Range; period
               {steps.map(({ id, node, stats }) => {
                 const buttons = buttonsOf(node)
                 const presses = detail.data?.nodes[id]?.buttons
+                const pages = showLinks && detail.data ? linksOf(node) : []
+                const opens = detail.data?.nodes[id]?.links ?? {}
                 return (
                   <li key={id}>
-                    <p>{snippet(textOf(node))}</p>
-                    <span>{t.sent(format.number(stats.delivered))}{buttons.length > 0 && <>, {t.taps(format.number(stats.clicks))}</>}</span>
+                    <p>{node.type === 'ai_answer' ? t.ai : snippet(textOf(node))}</p>
+                    <span>{t.sent(format.number(stats.delivered))}{buttons.length > 0 && <>, {t.taps(format.number(stats.clicks))}</>}{(pages.length > 0 || opensAt(id) > 0) && <>, {t.opens(format.number(opensAt(id)))}</>}</span>
                     {buttons.length > 1 && presses && buttons.map((button) => <span key={button.id}>{button.title}: {format.number(presses[button.id] ?? 0)}</span>)}
+                    {pages.length > 1 && pages.map((link) => <span key={link.id}>{link.title}: {format.number(opens[link.id] ?? 0)}</span>)}
                   </li>
                 )
               })}

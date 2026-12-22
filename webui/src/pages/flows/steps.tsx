@@ -1,7 +1,7 @@
 /** Cards on the canvas. Each one looks like what the person on the other side will see. */
 import { memo, useContext, useEffect, useLayoutEffect, useRef, useState, createContext, type ReactNode } from 'react'
 import { Handle, Position, useUpdateNodeInternals, type NodeProps, type Node } from '@xyflow/react'
-import { CircleAlert, Clock3, Ellipsis, ExternalLink, Image as Picture, Plus, Shuffle, Trash2, Copy } from 'lucide-react'
+import { CircleAlert, Clock3, CreditCard, Ellipsis, ExternalLink, Image as Picture, Plus, Shuffle, Trash2, Copy } from 'lucide-react'
 import { useFormat, useMessages } from '../../i18n'
 import type { Button, FlowNodeStats, Trigger } from '../../types'
 import { Menu } from '../../ui'
@@ -38,7 +38,7 @@ export interface CanvasActions {
 }
 export const CanvasContext = createContext<CanvasActions>({ grow: () => {}, openTrigger: () => {}, duplicate: () => {}, remove: () => {} })
 
-const WIDTH: Record<Step['type'], number> = { start: 292, message: 292, question: 292, condition: 264, randomizer: 244, delay: 250, action: 264, goto: 228, end: 160 }
+const WIDTH: Record<Step['type'], number> = { start: 292, message: 292, question: 292, condition: 264, randomizer: 244, delay: 250, action: 264, goto: 228, end: 160, ai_answer: 292, booking: 292 }
 export const widthOf = (step: Step) => WIDTH[step.type] ?? 264
 
 /** Zoomed out, words are set in large type inside the same boxes, so the whole flow can be read at once and nothing moves. */
@@ -119,6 +119,25 @@ function Body({ data }: { data: StepData }) {
         <p className="step__note">{t.savesTo} <b>{step.save_to && step.save_to !== 'field.' ? describe.saveTo(step.save_to) : '…'}</b></p>
         <div className="way way--quiet"><Clock3 size={14} aria-hidden /><span>{t.noAnswer}</span>{port('else', t.noAnswer)}</div>
       </div></>
+    case 'ai_answer': return <>
+      <Head data={data} title={t.kAi} />
+      <div className="step__body">
+        <p className="step__note">{step.instructions?.trim() || t.aiCard}</p>
+        <div className="way"><span>{t.aiAnswered}</span>{port('answered', t.aiAnswered)}</div>
+        <div className="way way--quiet"><span>{t.aiUnsure}</span>{!step.unsure && <small className="way__you">{t.aiYou}</small>}{port('unsure', t.aiUnsure)}</div>
+        <div className="way way--quiet"><span>{t.aiFailed}</span>{!step.failed && <small className="way__you">{t.aiYou}</small>}{port('failed', t.aiFailed)}</div>
+      </div></>
+    case 'booking': { const text = step.manage ? step.manage_text : step.day_text; const said = text ? <Rich text={text} name={describe.variable} /> : <span className="faint">{t.emptyText2}</span>
+      const yes = step.manage ? t.bKept : t.bBooked, no = step.manage ? t.bCancelled : t.bNone
+      return <>
+        <Head data={data} title={describe.kind(step)} />
+        <div className="step__body">
+          <div className="bubble"><p className="bubble__text near">{said}</p><Big>{said}</Big></div>
+          {!step.manage && <p className="step__note">{t.bService} <b>{step.service ? describe.service(step.service) : '…'}</b></p>}
+          <div className="way"><span>{yes}</span>{port('booked', yes)}</div>
+          <div className="way way--quiet"><span>{no}</span>{port('none', no)}</div>
+          <div className="way way--quiet"><Clock3 size={14} aria-hidden /><span>{t.noAnswer}</span>{port('timeout', t.noAnswer)}</div>
+        </div></> }
     case 'condition': return <>
       <Head data={data} title={t.kCondition} />
       <div className="step__body">
@@ -197,7 +216,7 @@ function MessageCard({ data, step, port }: { data: StepData; step: MessageStep; 
   const waits = waitsForPress(step)
   const count = (id: string) => { const taps = data.stats?.buttons?.[id]; return taps ? <small>{number(taps)}</small> : null }
   const row = (button: Button) => (
-    <div className="tap" key={button.id}><span className="truncate">{button.title || <span className="faint">{t.title}</span>}</span>{button.type === 'url' && <ExternalLink size={13} aria-hidden />}{count(button.id)}{button.type === 'postback' && port(`press:${button.id}`, button.title)}</div>)
+    <div className="tap" key={button.id}><span className="truncate">{button.title || <span className="faint">{t.title}</span>}</span>{button.type === 'url' && (button.product === undefined ? <ExternalLink size={13} aria-hidden /> : <CreditCard size={13} aria-hidden />)}{count(button.id)}{button.type === 'postback' && port(`press:${button.id}`, button.title)}</div>)
   return <>
     <Head data={data} title={t.kMessage} port={waits ? undefined : port('next', t.afterwards)} />
     <div className="step__body">

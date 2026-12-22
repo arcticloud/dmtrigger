@@ -68,7 +68,7 @@ def test_event_constants_and_current_migrated_events_table(store):
     assert store.q1("SELECT value FROM meta WHERE key='schema'")[0] == TARGET_VERSION
     assert [r[1] for r in store.q("PRAGMA table_info(events)")] == [
         "id", "event_key", "at", "type", "contact_id", "flow_id",
-        "node_id", "button_id", "meta",
+        "node_id", "button_id", "meta", "run_group",
     ]
     row = store.q1(
         "SELECT name, sql FROM sqlite_master WHERE type='index' AND name='events_type_at'"
@@ -351,8 +351,8 @@ def test_event_key_dedupe_is_concurrency_safe_across_connections(tmp_path):
 def test_overview_empty_shape_and_exact_keys(store):
     out = overview(store, since=0.0, until=10.0)
     assert out == {"runs": 0, "delivered": 0, "errors": 0, "clicks": 0,
-                   "ctr": 0.0, "funnel": []}
-    assert list(out) == ["runs", "delivered", "errors", "clicks", "ctr", "funnel"]
+                   "ctr": 0.0, "funnel": [], "opened": {}}
+    assert list(out) == ["runs", "delivered", "errors", "clicks", "ctr", "funnel", "opened"]
     assert type(out["runs"]) is int
     assert type(out["delivered"]) is int
     assert type(out["errors"]) is int
@@ -386,7 +386,7 @@ def test_overview_equal_bounds_are_allowed_and_empty(store):
     assert add(store, RUN_STARTED, 5.0) is not None
     assert add(store, NODE_VISITED, 5.0, flow_id="f", node_id="n") is not None
     assert overview(store, since=5.0, until=5.0) == {
-        "runs": 0, "delivered": 0, "errors": 0, "clicks": 0, "ctr": 0.0, "funnel": []
+        "runs": 0, "delivered": 0, "errors": 0, "clicks": 0, "ctr": 0.0, "funnel": [], "opened": {}
     }
     assert overview(store, since=5.0, until=6.0)["runs"] == 1
 
@@ -417,6 +417,7 @@ def test_overview_half_open_range_boundaries_for_totals_and_funnel(store):
             "flow_id": "f", "node_id": "n", "visits": 1,
             "delivered": 1, "clicks": 1, "errors": 0,
         }],
+        "opened": {},
     }
 
     # Including the exact former `until` timestamp adds its two errors.
@@ -453,6 +454,7 @@ def test_overview_totals_errors_ctr_and_unknown_types(store):
         "clicks": 3,
         "ctr": 1.5,
         "funnel": [],
+        "opened": {},
     }
 
 
@@ -558,7 +560,7 @@ def test_overview_never_returns_metadata_or_other_event_payloads(store):
     add(store, RUN_FAILED, 12.0, meta={"secret": canary})
 
     out = overview(store, since=0.0, until=20.0)
-    assert set(out) == {"runs", "delivered", "errors", "clicks", "ctr", "funnel"}
+    assert set(out) == {"runs", "delivered", "errors", "clicks", "ctr", "funnel", "opened"}
     for row in out["funnel"]:
         assert set(row) == {"flow_id", "node_id", "visits", "delivered", "clicks", "errors"}
     encoded = json.dumps(out, ensure_ascii=False)
@@ -577,6 +579,7 @@ def test_overview_never_returns_metadata_or_other_event_payloads(store):
             "flow_id": "flow-visible", "node_id": "node-visible",
             "visits": 0, "delivered": 1, "clicks": 1, "errors": 0,
         }],
+        "opened": {},
     }
 
 

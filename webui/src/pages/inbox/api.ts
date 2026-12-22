@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ApiError, call, request } from '../../client'
 import { useLang, useMessages } from '../../i18n'
+import { ownName } from '../../lib/base'
 import { useErrorText, useResource } from '../../lib/data'
 import type { Contact, Event, FailureReason, Field, Message, Tag, Thread } from '../../types'
 import { T } from './texts'
@@ -44,6 +45,8 @@ export function useProblem(): (error: unknown) => string {
     if (error instanceof ApiError) {
       if (/window is closed/.test(error.message)) return t.errWindow
       if (/opted out/.test(error.message)) return t.errStop
+      if (/has not agreed/.test(error.message)) return t.errConsent
+      if (/has stopped the bot/.test(error.message)) return t.errBotStopped
       if (error.status === 404) return t.gone
       if (error.status === 409 && /already exists/.test(error.message)) return t.nameTaken
       if (error.status === 422) return t.errValue
@@ -146,8 +149,8 @@ export function useWhen() {
 /** A message that has not reached the server yet. `key` stays the same for every attempt, so it can never arrive twice. */
 export interface Outgoing { key: string; text: string; afterId: number; at: number; state: 'sending' | 'failed'; reason?: string; final?: boolean }
 
-const OUTBOX = 'dmtrigger-outbox'
-const DRAFTS = 'dmtrigger-drafts'
+const OUTBOX = ownName('dmtrigger-outbox')
+const DRAFTS = ownName('dmtrigger-drafts')
 const read = <V,>(name: string): Record<string, V> => { try { return JSON.parse(sessionStorage.getItem(name) ?? '{}') as Record<string, V> } catch { return {} } }
 const keep = (name: string, value: unknown) => { try { sessionStorage.setItem(name, JSON.stringify(value)) } catch { /* storage is full or off */ } }
 

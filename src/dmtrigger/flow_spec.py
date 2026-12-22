@@ -12,6 +12,7 @@ from copy import deepcopy
 from datetime import datetime
 from urllib.parse import urlsplit
 
+from .config import CHANNELS
 from .entrypoints import ITEM_PREFIX, REFERRAL_TRIGGERS, referral_match_errors
 from .matching import expand_aliases
 from .texts import NAME, WordSpec, press_delay_s
@@ -38,16 +39,22 @@ QUESTION_RETRIES_MAX = 5
 QUESTION_RETRIES_DEFAULT = 2
 QUESTION_TIMEOUT_S = (60, 86_400)
 QUESTION_TIMEOUT_DEFAULT_S = 82_800    # 23 h: the `else` message still fits the 24 h window
+AI_EXITS = ("answered", "unsure", "failed")
+AI_INSTRUCTIONS_MAX = 1_000
 INTERNAL_PAYLOAD_PREFIXES = ("dmtrigger2:", "dmtrigger:", ITEM_PREFIX)   # run buttons, legacy, starters and menu; never user words
 
 ID_PATTERN = r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}"
 _MAX_SAFE_JS_INT = 9_007_199_254_740_991              # 2**53 - 1: every integer in this range is an exact JS number
 _ID = re.compile(r"^" + ID_PATTERN + r"$")
+_PRODUCT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
 _FIELD_KEY = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$")
 _TEMPLATE = re.compile(r"\{\{\s*([^{}\s]+)\s*\}\}")
 _RFC3339_UTC = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]00:00)$")
 
-NODE_TYPES = ("start", "end", "message", "condition", "randomizer", "delay", "action", "goto", "question")
+BOOKING_TIMEOUT_DEFAULT_S = QUESTION_TIMEOUT_DEFAULT_S
+BOOKING_TEXT_BYTES = 700               # a text with times gets the day, the time zone or a notice next to it
+NODE_TYPES = ("start", "end", "message", "condition", "randomizer", "delay", "action", "goto", "question", "ai_answer",
+              "booking")
 _NODE_FIELDS = {          # required beyond "type", optional beyond "ui"
     "start": (("next",), ()),
     "end": ((), ()),
@@ -58,7 +65,14 @@ _NODE_FIELDS = {          # required beyond "type", optional beyond "ui"
     "action": (("actions", "next"), ()),
     "goto": (("target",), ()),
     "question": (("text", "save_to", "format", "next"), ("retry_text", "max_retries", "timeout_s", "else")),
+    "ai_answer": ((), ("instructions", "save_question_from", *AI_EXITS)),
+    "booking": (("none_text", "booked"), ("service", "manage", "day_text", "time_text", "confirmed_text",
+                                          "pending_text", "manage_text", "cancelled_text", "timeout_s", "none",
+                                          "timeout")),
 }
+_BOOKING_TEXTS = {                      # by `manage`: the texts such a node needs, and whether something is added
+    False: {"day_text": True, "time_text": True, "confirmed_text": False, "pending_text": False, "none_text": True},
+    True: {"manage_text": True, "cancelled_text": False, "none_text": True}}
 TRIGGER_TYPES = ("comment_keyword", "dm_keyword", "story_reply", "story_mention", "welcome",
                  "default_reply", "postback", "external_event", "tag_added", "field_changed", "live_comment",
                  *REFERRAL_TRIGGERS)
@@ -90,6 +104,11 @@ TEMPLATE_ROOTS = ("contact.username", "contact.first_name", "contact.email", "co
                   "contact.tags", "contact.optin",
                   "message.text", "trigger.media_id", "trigger.ref", "trigger.ad_id", "now")
 FOLLOWER_PATH = "contact.is_follower"      # predicates only: read live from Meta when a condition asks
+OPEN_PATH = "account.is_open"               # predicates only: the working hours, compared when a condition asks
+BOOKING_PREFIX = "booking."                # booking.<service>.starts_at_text, in predicates also .active
+_BOOKING_PATH = re.compile(r"booking\." + ID_PATTERN + r"\.(starts_at_text|active)")
+LINK_PREFIX = "link."                      # predicates only: link.<node id>.<button id>, read when a condition asks
+PAYMENT_PREFIX = "payment."                # predicates only: payment.<product id>, read when a condition asks
 DM_COOLDOWN_S = 600               # legacy dm_keyword cooldown kept by the compiled preset
 RECHECK_DELAY_S = 3               # legacy "check again" delay
 
@@ -162,7 +181,7 @@ def _exact_fields(errs: list, path: str, obj: dict, required: tuple | set, optio
     for k in sorted(keys - set(required) - set(optional)):
         errs.append((f"{path}/{_esc(k)}", f"unknown field {k!r}"))
     for k in sorted(set(required) - keys):
-        if k in ("next", "else", "target"):
+        if k in ("next", "else", "target", "booked"):
             _gap(errs, path, f"missing field {k!r}")
         else:
             errs.append((path, f"missing field {k!r}"))
@@ -171,6 +190,8 @@ def _exact_fields(errs: list, path: str, obj: dict, required: tuple | set, optio
 def _template_path_ok(path: str) -> bool:
     if path in TEMPLATE_ROOTS:
         return True
+    if path.startswith(BOOKING_PREFIX):
+        return bool(_BOOKING_PATH.fullmatch(path)) and path.endswith("_text")
     root, sep, key = path.partition(".")
     return sep == "." and root in ("field", "flow") and bool(_FIELD_KEY.match(key))
 
@@ -235,7 +256,7 @@ def _check_line(errs: list, path: str, target: object, nodes: dict) -> None:
         errs.append((path, f"unknown node {target!r}"))
 
 
-def _validate_predicate(errs: list, path: str, pred: object) -> None:
+def _validate_predicate(errs: list, path: str, pred: object, known_links: set[str]) -> None:
     if not isinstance(pred, dict):
         errs.append((path, "expected an object"))
         return
@@ -243,11 +264,22 @@ def _validate_predicate(errs: list, path: str, pred: object) -> None:
     field = pred.get("field")
     if not _ok_str(field):
         errs.append((f"{path}/field", "unsupported field path"))
-    elif not (field == FOLLOWER_PATH or _template_path_ok(field)):
+        field = ""
+    elif field.startswith(LINK_PREFIX):
+        if field[len(LINK_PREFIX):] not in known_links:
+            _gap(errs, f"{path}/field", "no such link button in this flow: link.<node id>.<button id> required")
+    elif field.startswith(PAYMENT_PREFIX):
+        if not _PRODUCT_ID.fullmatch(field[len(PAYMENT_PREFIX):]):
+            _gap(errs, f"{path}/field", "choose a product: payment.<product id> required")
+    elif not (field in (FOLLOWER_PATH, OPEN_PATH) or _BOOKING_PATH.fullmatch(field) or _template_path_ok(field)):
         _gap(errs, f"{path}/field", "unsupported field path")
     op = pred.get("op")
     if not _ok_str(op) or op not in OPS:
         errs.append((f"{path}/op", f"unknown operator {op!r}"))
+        return
+    active = field.startswith(BOOKING_PREFIX) and field.endswith(".active")
+    if (field == OPEN_PATH or active or field.startswith((LINK_PREFIX, PAYMENT_PREFIX))) and op not in ("is_true", "is_false"):
+        errs.append((f"{path}/op", f"{field} takes only 'is_true' or 'is_false'"))
         return
     if op in BINARY_OPS and "value" not in pred:
         _gap(errs, path, f"operator {op!r} needs a value")
@@ -284,6 +316,15 @@ def message_postbacks(node: dict) -> list[tuple[str, dict]]:
     return found
 
 
+def link_buttons(nodes: dict) -> set[str]:
+    """Every link button of a flow, cards included, as `<node id>.<button id>`: ids are unique within a node only.
+    Tolerates malformed input for the validator."""
+    holders = [(nid, holder) for nid, node in nodes.items() for block in _entries(node, "blocks")
+               for holder in (block, *_entries(block, "cards"))]
+    return {f"{nid}.{btn.get('id')}" for nid, holder in holders for btn in _entries(holder, "buttons")
+            if isinstance(btn, dict) and btn.get("type") == "url"}
+
+
 def _validate_entry(errs: list, path: str, entry: dict, seen: set[str]) -> None:
     """The id and title rules shared by buttons and quick replies."""
     bid = entry.get("id")
@@ -306,14 +347,22 @@ def _validate_buttons(errs: list, path: str, btns: list, seen: set[str]) -> None
             continue
         kind = btn.get("type")
         if kind == "url":
-            _exact_fields(errs, tp, btn, ("id", "type", "title", "url"))
+            _exact_fields(errs, tp, btn, ("id", "type", "title"), ("url", "product"))
         elif kind == "postback":
             _exact_fields(errs, tp, btn, ("id", "type", "title", "next"))
         else:
             errs.append((f"{tp}/type", "button type must be 'url' or 'postback'"))
             continue
         _validate_entry(errs, tp, btn, seen)
-        if kind == "url":
+        if kind == "url" and "product" in btn:
+            if "url" in btn:
+                errs.append((tp, "a link button has either url or product"))
+            elif (_check_text(errs, f"{tp}/product", btn["product"], "choose a product")
+                  and not _PRODUCT_ID.fullmatch(btn["product"])):
+                errs.append((f"{tp}/product", "product must be the id of a payment product"))
+        elif kind == "url":
+            if "url" not in btn:
+                _gap(errs, tp, "missing field 'url'")
             _check_url(errs, f"{tp}/url", btn.get("url"))
 
 
@@ -364,6 +413,32 @@ def _validate_cards(errs: list, path: str, block: dict) -> None:
 def asks_follower(node: dict) -> bool:
     """Whether a validated condition needs the live follower status."""
     return any(br["when"]["field"] == FOLLOWER_PATH for br in node["branches"])
+
+
+def asks_hours(node: dict) -> bool:
+    """Whether a validated node is a condition about the working hours."""
+    return any(br["when"]["field"] == OPEN_PATH for br in node.get("branches", ()))
+
+
+def asked_links(node: dict) -> set[str]:
+    """The link buttons a validated condition asks about, as in `link_buttons`."""
+    fields = (br["when"]["field"] for br in node.get("branches", ()))
+    return {field[len(LINK_PREFIX):] for field in fields if field.startswith(LINK_PREFIX)}
+
+
+def product_buttons(node: dict) -> list[tuple[str, dict]]:
+    """Every (pointer within the node, button) of a validated message that sells a product."""
+    holders = [(f"/blocks/{i}", block) for i, block in enumerate(_entries(node, "blocks"))]
+    holders += [(f"{path}/cards/{i}", card) for path, block in holders
+                for i, card in enumerate(_entries(block, "cards"))]
+    return [(f"{path}/buttons/{i}", btn) for path, holder in holders
+            for i, btn in enumerate(_entries(holder, "buttons")) if "product" in btn]
+
+
+def asked_products(node: dict) -> set[str]:
+    """The payment products a validated condition asks about."""
+    fields = (br["when"]["field"] for br in node.get("branches", ()))
+    return {field[len(PAYMENT_PREFIX):] for field in fields if field.startswith(PAYMENT_PREFIX)}
 
 
 def _validate_blocks(errs: list, path: str, node: dict) -> dict:
@@ -480,6 +555,42 @@ def _validate_question(errs: list, path: str, node: dict) -> None:
             errs.append((f"{path}/{key}", f"integer {low}-{high} required"))
 
 
+def _validate_ai_answer(errs: list, path: str, node: dict) -> None:
+    text = node.get("instructions", "")
+    if not _ok_str(text):
+        errs.append((f"{path}/instructions", "instructions must be a string"))
+    elif len(text) > AI_INSTRUCTIONS_MAX:
+        _gap(errs, f"{path}/instructions", f"instructions: at most {AI_INSTRUCTIONS_MAX} characters")
+    elif _TEMPLATE.search(text):
+        _gap(errs, f"{path}/instructions", "instructions take no templates: nothing about the person goes to the model")
+    if node.get("save_question_from", "last_message") != "last_message":
+        errs.append((f"{path}/save_question_from", "save_question_from must be 'last_message'"))
+
+
+def _validate_booking(errs: list, path: str, node: dict) -> None:
+    manage = node.get("manage", False)
+    if type(manage) is not bool:
+        errs.append((f"{path}/manage", "manage must be true or false"))
+        return
+    if not manage:                          # `manage` shows the bookings of all services
+        service, problem = node.get("service"), "choose the service people book"
+        if service in (None, ""):
+            _gap(errs, f"{path}/service", problem)
+        elif not _ok_str(service) or not _ID.fullmatch(service):
+            errs.append((f"{path}/service", problem))
+    for key, extended in _BOOKING_TEXTS[manage].items():
+        text, most = node.get(key), BOOKING_TEXT_BYTES if extended else TEXT_PLAIN_BYTES
+        if key not in node:
+            _gap(errs, f"{path}/{key}", "a nonblank text required")
+        elif _check_text(errs, f"{path}/{key}", text, "a nonblank text required"):
+            _check_templates(errs, f"{path}/{key}", text)
+            if len(text.encode("utf-8")) > most:
+                _gap(errs, f"{path}/{key}", f"text is over {most} UTF-8 bytes")
+    low, high = QUESTION_TIMEOUT_S
+    if "timeout_s" in node and (not _is_int(node["timeout_s"]) or not low <= node["timeout_s"] <= high):
+        errs.append((f"{path}/timeout_s", f"integer {low}-{high} required"))
+
+
 def _validate_action(errs: list, path: str, a: object) -> None:
     if not isinstance(a, dict):
         errs.append((path, "expected an object"))
@@ -590,6 +701,8 @@ def _validate_trigger(errs: list, path: str, t: object, seen: set[str]) -> None:
                 "cooldown_s"}
     if kind in _COMMENT_ONLY_TRIGGERS:
         optional |= {"media_ids", "first_comment_per_user_per_post"}
+    if kind == "comment_keyword":
+        optional.add("next_media")
     _exact_fields(errs, f"{path}/match", m, (), optional)
     for key in ("whole_word", "contains", "equals", "starts_with", "exclude", "not_contains"):
         if key in m:
@@ -600,6 +713,11 @@ def _validate_trigger(errs: list, path: str, t: object, seen: set[str]) -> None:
         v = m["media_ids"]
         if not isinstance(v, list) or not all(_ok_str(x) and x for x in v):
             errs.append((f"{path}/match/media_ids", "array of media id strings required"))
+    if kind == "comment_keyword" and "next_media" in m:
+        if not isinstance(m["next_media"], bool):
+            errs.append((f"{path}/match/next_media", "boolean required"))
+        elif m["next_media"] and "media_ids" in m:
+            errs.append((f"{path}/match/next_media", "next_media and media_ids exclude each other"))
     if kind in _COMMENT_ONLY_TRIGGERS and "first_comment_per_user_per_post" in m \
             and not isinstance(m["first_comment_per_user_per_post"], bool):
         errs.append((f"{path}/match/first_comment_per_user_per_post", "boolean required"))
@@ -625,6 +743,10 @@ def _immediate_targets(node: dict) -> list[str]:
         out = [v.get("next") for v in node.get("variants") or []]
     elif t == "goto":
         out = [node.get("target")]
+    elif t == "ai_answer":
+        out = [node.get(key) for key in AI_EXITS]
+    elif t == "booking":
+        out = [node.get("none")]        # at once when nothing is free; the other exits follow a press or a long silence
     else:
         out = []                        # delay and question defer; end has no targets
     return [x for x in out if isinstance(x, str)]
@@ -653,6 +775,12 @@ def _validate_first_reply(errs: list, spec: dict) -> None:
         if node["type"] == "question":
             _gap(errs, f"/nodes/{_esc(nid)}", "first_reply: a question cannot be the first answer to a comment")
             continue
+        if node["type"] == "ai_answer":
+            _gap(errs, f"/nodes/{_esc(nid)}", "first_reply: an AI answer cannot be the first answer to a comment")
+            continue
+        if node["type"] == "booking":
+            _gap(errs, f"/nodes/{_esc(nid)}", "first_reply: a list of times cannot be the first answer to a comment")
+            continue
         todo += [node.get("next")] if node["type"] == "delay" else _immediate_targets(node)
 
 
@@ -660,7 +788,7 @@ def _validate_edges_and_cycles(errs: list, spec: dict) -> None:
     """Every reference must exist; a cycle of only immediate edges is rejected.
 
     Immediate edges: start.next, message.next, condition branch/else, randomizer variants,
-    action.next, goto.target. Edges crossed via delay (delay.next or a postback button's next)
+    action.next, goto.target, the exits of ai_answer. Edges crossed via delay (delay.next or a postback button's next)
     break the immediate chain, so loops through them are legal.
     """
     nodes = spec["nodes"]
@@ -744,7 +872,7 @@ def _validate_doc(raw: dict, *, draft: bool = False) -> tuple[dict, list[tuple[s
     for i, t in enumerate(triggers):
         _validate_trigger(errs, f"/triggers/{i}", t, seen)
 
-    sources = frozenset(("comment", "dm"))
+    sources, known_links = frozenset(("comment", "dm")), link_buttons(nodes)
     for nid, node in nodes.items():
         path = f"/nodes/{_esc(nid)}"
         if not isinstance(node, dict):
@@ -768,8 +896,8 @@ def _validate_doc(raw: dict, *, draft: bool = False) -> tuple[dict, list[tuple[s
         if t == "message":
             info = _validate_blocks(errs, path, node)
             _validate_message_limits(errs, path, node, info)
-            if "channel" in node and node["channel"] != "instagram":
-                errs.append((f"{path}/channel", "channel must be 'instagram'"))
+            if "channel" in node and node["channel"] not in CHANNELS:
+                errs.append((f"{path}/channel", f"channel must be one of {', '.join(CHANNELS)}"))
             if "delivery" in node and node["delivery"] not in ("auto", "comment_reply"):
                 errs.append((f"{path}/delivery", "delivery must be 'auto' or 'comment_reply'"))
             if "when" in node:
@@ -792,7 +920,7 @@ def _validate_doc(raw: dict, *, draft: bool = False) -> tuple[dict, list[tuple[s
                     errs.append((bp, "expected an object"))
                     continue
                 _exact_fields(errs, bp, br, ("when", "next"))
-                _validate_predicate(errs, f"{bp}/when", br.get("when"))
+                _validate_predicate(errs, f"{bp}/when", br.get("when"), known_links)
             if not _ok_str(node.get("else")):
                 if node.get("else") is None:
                     _gap(errs, f"{path}/else", "else must be a node id")
@@ -845,6 +973,10 @@ def _validate_doc(raw: dict, *, draft: bool = False) -> tuple[dict, list[tuple[s
                     _validate_action(errs, f"{path}/actions/{i}", a)
         elif t == "question":
             _validate_question(errs, path, node)
+        elif t == "ai_answer":
+            _validate_ai_answer(errs, path, node)
+        elif t == "booking":
+            _validate_booking(errs, path, node)
 
     # dangling references
     for nid, node in nodes.items():
@@ -862,8 +994,13 @@ def _validate_doc(raw: dict, *, draft: bool = False) -> tuple[dict, list[tuple[s
                 # next may be absent, but a present null is not a reference
                 lines.append((f"{path}/next", node["next"]))
             lines.extend((f"{path}{ptr}/next", entry.get("next")) for ptr, entry in message_postbacks(node))
+        elif t == "booking":
+            lines.extend((f"{path}/{key}", node.get(key)) for key in ("booked", "none", "timeout")
+                         if key == "booked" or key in node)
         elif t == "goto":
             lines.append((f"{path}/target", node.get("target")))
+        elif t == "ai_answer":
+            lines.extend((f"{path}/{key}", node[key]) for key in AI_EXITS if key in node)
         elif t == "condition":
             lines.append((f"{path}/else", node.get("else")))
             lines.extend((f"{path}/branches/{i}/next", br.get("next"))

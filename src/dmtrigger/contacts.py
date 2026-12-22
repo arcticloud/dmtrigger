@@ -24,6 +24,8 @@ _PROFILE_KEYS = frozenset(("username", "first_name", "email", "optin"))
 _OPTS = frozenset(("in", "out"))
 _STOP_WORDS = frozenset(("stop", "стоп"))
 _LIVE_RUN_STATES = ("running", "waiting", "delayed", "paused")
+# a failed run with one of these errors goes on when the person presses the button again
+REPEATABLE_ERRORS = ("message_failed", "message_expired")
 # new/greeted/greet_unconfirmed/refused/pressed/checking/not_subscribed/stale
 # can still produce a send or accept a press/catch-up. failed, expired,
 # delivered and unconfirmed are terminal history.
@@ -99,6 +101,14 @@ def contact_hash(igsid: str) -> str:
     return hashlib.sha256(b"dmtrigger-erased:" + _check_id(igsid).encode("ascii")).hexdigest()
 
 
+def derived_id(stable_id: str) -> str:
+    """The contact id for an id of a channel: itself when it is numeric, otherwise 25 digits made from it."""
+    if _valid_id(stable_id):
+        return stable_id
+    number = int.from_bytes(hashlib.sha256(b"dmtrigger-contact:" + stable_id.encode("utf-8")).digest(), "big")
+    return f"9{number % 10**24:024d}"               # longer than any id a channel issues itself
+
+
 def erased_since(c, igsid: str, at: float) -> bool:
     """Whether the person was erased at or after ``at``: a late or re-polled event must be ignored."""
     if not _valid_id(igsid):
@@ -121,6 +131,9 @@ def _register_arrival(c, igsid: str, at: float) -> None:
     )
     if added.rowcount != 1:
         return
+    from . import analytics
+
+    analytics.record(c, analytics.CONTACT_CREATED, at=at, contact_id=igsid)
     stopped = c.execute(
         "UPDATE erased_contacts SET opted_out = 0 WHERE id_hash = ? AND opted_out = 1",
         (contact_hash(igsid),),
@@ -153,11 +166,11 @@ def ensure_contact(c, igsid: str, *, username: str | None = None,
 
 
 def opted_out(c, igsid: str) -> bool:
-    """Fail-closed consent check: missing, tombstoned and explicit-out rows are opted out."""
+    """Whether nothing may be sent: missing, tombstoned and explicit-out rows, and people who stopped the bot."""
     if not _valid_id(igsid):
         return True
     row = c.execute(
-        "SELECT c.deleted_at, o.optin FROM contacts c "
+        "SELECT c.deleted_at, o.optin, c.bot_stopped_at FROM contacts c "
         "LEFT JOIN contact_optins o ON o.contact_id = c.igsid WHERE c.igsid = ?",
         (igsid,),
     ).fetchone()
@@ -165,7 +178,28 @@ def opted_out(c, igsid: str) -> bool:
         return True
     if row[0] is not None:
         return True
-    return row[1] == "out"
+    return row[1] == "out" or row[2] is not None
+
+
+def has_stopped_bot(c, igsid: str) -> bool:
+    return c.execute("SELECT 1 FROM contacts WHERE igsid = ? AND bot_stopped_at IS NOT NULL",
+                     (igsid,)).fetchone() is not None
+
+
+def stop_bot(c, igsid: str, *, at: float, now: float) -> None:
+    """The person switched the bot off. Their consent stays as it is: only starting the bot again changes this.
+
+    An event that was overtaken by a later action of the person changes nothing any more, nor does an older stop.
+    """
+    if c.execute("UPDATE contacts SET bot_stopped_at = ? WHERE igsid = ? AND deleted_at IS NULL "
+                 "AND COALESCE(last_user_action_at, 0) <= ? AND COALESCE(bot_stopped_at, 0) <= ?",
+                 (at, igsid, at, at)).rowcount:
+        _cancel_contact_work(c, igsid, now)
+
+
+def restart_bot(c, igsid: str, *, at: float) -> None:
+    """The person started the bot or wrote to it. What was cancelled stays cancelled."""
+    c.execute("UPDATE contacts SET bot_stopped_at = NULL WHERE igsid = ? AND bot_stopped_at <= ?", (igsid, at))
 
 
 def _cancel_contact_work(c, igsid: str, now: float) -> None:
@@ -183,7 +217,7 @@ def _cancel_contact_work(c, igsid: str, now: float) -> None:
         (igsid,),
     )
     job_rows = c.execute(
-        "SELECT id FROM jobs WHERE status = 'pending' AND ("
+        "SELECT id FROM jobs WHERE status = 'pending' AND kind <> 'hide_comment' AND ("     # not a message to them
         " contact_id = ? OR (contact_id IS NULL AND flow_id IS NOT NULL"
         " AND flow_id IN (SELECT id FROM flows WHERE igsid = ?)))",
         (igsid, igsid),
@@ -202,8 +236,9 @@ def _cancel_contact_work(c, igsid: str, now: float) -> None:
             )
     c.execute(
         f"UPDATE flow_runs SET state = 'cancelled', next_due_at = NULL, updated_at = ? "
-        f"WHERE contact_id = ? AND state IN ({','.join('?' * len(_LIVE_RUN_STATES))})",
-        (now, igsid, *_LIVE_RUN_STATES),
+        f"WHERE contact_id = ? AND (state IN ({','.join('?' * len(_LIVE_RUN_STATES))}) "
+        f"OR state = 'failed' AND error IN ({','.join('?' * len(REPEATABLE_ERRORS))}))",
+        (now, igsid, *_LIVE_RUN_STATES, *REPEATABLE_ERRORS),
     )
     c.execute(
         "UPDATE sequence_subscriptions SET state = 'cancelled', next_due_at = NULL "

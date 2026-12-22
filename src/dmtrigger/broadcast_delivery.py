@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import json
 
-from .broadcasts import BroadcastError, _audience_groups
+from . import mailings
+from .broadcasts import BroadcastError, _audience_groups, _cancel_pending_broadcast_jobs
 from .contacts import ContactError
 from .delivery import enqueue
 from .inbox import is_paused
@@ -26,7 +27,7 @@ def _deadline(c, contact_id: str, now: float) -> float:
 
     row = c.execute(
         "SELECT 1 FROM contact_optins o JOIN contacts c ON c.igsid=o.contact_id "
-        "WHERE o.contact_id=? AND o.optin='in' AND c.deleted_at IS NULL", (contact_id,),
+        "WHERE o.contact_id=? AND o.optin='in' AND c.deleted_at IS NULL AND c.bot_stopped_at IS NULL", (contact_id,),
     ).fetchone()
     if row is None:
         raise BroadcastError("conflict", "Contact has not opted in")
@@ -43,6 +44,16 @@ def is_cancelled(c, job) -> bool:
     except (BroadcastError, KeyError, TypeError, ValueError):
         return True
     return campaign["status"] in ("cancelled", "failed", "done")
+
+
+def refuse(c, job, *, now: float) -> None:
+    """End the broadcast of a job that was queued while mailings were still allowed. Sequence jobs are left alone."""
+    kind, campaign_id, *_ = job["dedupe_key"].split(":")
+    if kind != "broadcast" or not campaign_id.isdigit():
+        return
+    c.execute("UPDATE broadcasts SET status='cancelled', reason=?, finished_at=? "
+              "WHERE id=? AND status IN ('scheduled', 'running', 'paused')", (mailings.CODE, now, int(campaign_id)))
+    _cancel_pending_broadcast_jobs(c, int(campaign_id), now)
 
 
 def preflight(c, job, *, now: float) -> tuple[str | None, str | None]:

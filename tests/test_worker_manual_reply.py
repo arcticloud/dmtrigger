@@ -256,6 +256,25 @@ def test_manual_reply_inflight_ambiguous_send_keeps_result_and_audit_after_stop(
     assert fired["n"] == 1
 
 
+@pytest.mark.parametrize("where,status", [("transport", "unconfirmed"), ("commit", "unconfirmed"), ("before", "failed")])
+def test_a_failure_after_the_request_has_left_is_unconfirmed(env, monkeypatch, where, status):
+    _, message, job = queue_reply(env)
+
+    def fail(*args, **kwargs):
+        raise RuntimeError
+    with monkeypatch.context() as m:
+        if where == "transport":
+            m.setattr(env.engine.graph, "transport", fail)
+        elif where == "commit":
+            m.setattr(env.engine, "_commit", fail)
+        else:
+            m.setattr(env.engine.graph, "dm_text", fail)
+        assert env.worker.tick() is True
+    env.drain()
+    assert job_row(env, job["id"])["status"] == status == message_row(env, message["id"])["status"]
+    assert len(env.meta.posts()) == (where == "commit")
+
+
 def test_manual_reply_crash_recovery_marks_unconfirmed_without_resend(env):
     _, message, job = queue_reply(env)
     with env.store.tx() as c:

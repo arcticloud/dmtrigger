@@ -140,17 +140,17 @@ def test_flow_stats_route(db):
 
         week = api_ok(*get("/gaid/stats"))
         assert week == {
-            "runs": 1, "delivered": 1, "clicks": 2, "errors": 2,
+            "runs": 1, "delivered": 1, "clicks": 2, "opened": 0, "errors": 2,
             "nodes": {
-                "end": {"visits": 0, "delivered": 0, "clicks": 0, "errors": 1, "buttons": {}},
-                "greet": {"visits": 1, "delivered": 1, "clicks": 2, "errors": 0,
+                "end": {"visits": 0, "delivered": 0, "clicks": 0, "opened": 0, "errors": 1, "buttons": {}, "links": {}},
+                "greet": {"visits": 1, "delivered": 1, "clicks": 2, "opened": 0, "errors": 0, "links": {},
                           "buttons": {"no": 1, "yes": 1}},
             },
         }
         everything = api_ok(*get(f"/gaid/stats?from=0&to={now}"))
         assert everything["runs"] == 2
         assert everything["nodes"]["greet"]["buttons"] == {"no": 1, "yes": 2}
-        assert api_ok(*get("/other/stats")) == {**ZERO, "nodes": {}}
+        assert api_ok(*get("/other/stats")) == {**ZERO, "opened": 0, "nodes": {}}
 
         for query in ("?from=x", "?to=", "?from=2&to=1", "?since=1", "?limit=1"):
             assert_error(*get("/gaid/stats" + query), 422, "invalid_flow")

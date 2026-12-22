@@ -216,6 +216,14 @@ def test_erasure_during_a_send_does_not_bring_the_person_back(env, legacy):
     assert env.store.q("SELECT 1 FROM jobs WHERE status IN ('pending','sending')") == []
 
 
+def test_an_id_inside_the_text_of_somebody_else_is_only_text():
+    from dmtrigger.erasure import _without_person
+
+    body = json.dumps({"object": "instagram", "entry": [{"id": "1", "messaging": [
+        {"sender": {"id": "456"}, "message": {"mid": "m", "text": '{"id":"123"}'}}]}]}).encode()
+    assert _without_person(body, "123") is None
+
+
 def test_shared_webhook_body_keeps_other_people(env):
     body = dm_env("SECRET", mid="a", ts=now_ms(env))
     body["entry"][0]["messaging"] += dm_env("hello", mid="b", user=OTHER, ts=now_ms(env))["entry"][0]["messaging"]

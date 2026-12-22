@@ -27,6 +27,9 @@ Private reply with postback button (the only message allowed after a comment):
 DM to IGSID with link button(s) (max 3): same shape with `"recipient": {"id": "<IGSID>"}` and
 `{"type": "web_url", "url": "https://…", "title": "<=20"}`. Text only: `{"recipient":{…},"message":{"text":"…"}}`.
 Public reply: `POST /{comment_id}/replies` with `message` (text only, up to 2200 chars, callable many times).
+Hide a comment or show it again: `POST /{comment_id}?hide=true|false` -> `{"success": true}` (Meta docs read 2026-12-22,
+[ig-comment], **not yet tried live**). Same permission as the public reply. Comments of the owner of the post stay
+visible in any case, comments under live video are not supported, and collaborators of a post can only read its comments.
 Sources: openreply `lib/meta/client.ts:192-303,376-509`; chatbotx `integrations/instagram-facebook/src/apis/comment.ts:14-32`.
 
 Image, quick replies and cards (DM only; read in the Meta docs on 2026-12-21, **not yet tried live**):
@@ -102,16 +105,17 @@ Meta documents these messaging limits per Instagram professional account (read 2
 Limiting, and <https://developers.facebook.com/docs/graph-api/overview/rate-limiting>): Send API 100 calls per second for
 text, links, reactions and stickers and 10 per second for audio and video; private replies 750 per hour to comments on
 posts and reels and 100 per second to live comments; Conversations API 2 calls per second. There is **no documented
-hourly limit for DMs**, so our two caps are our own cautious choice. They are set in `[limits]` of `account.toml`, and 0
+hourly limit for DMs**, so our caps are our own cautious choice. They are set in `[limits]` of `account.toml`, and 0
 means no cap:
 
 | Setting | Default | What it counts |
 |---|---|---|
 | `dms_per_hour` | 600 | Answers of flows and keywords, manual replies and API sends |
 | `campaign_dms_per_hour` | 200 | Broadcasts and sequences |
+| `hide_comments_per_hour` | 60 | Spam comments hidden or shown again (`moderation.py`); Meta documents no limit of its own for this |
 
-The two are counted apart, and campaign messages have the lowest priority in the queue. A campaign therefore never
-delays an answer, and the account sends at most the sum of both. A message that waits for a cap until the 24-hour window
+All are counted apart, and campaign messages have the lowest priority in the queue. A campaign therefore never
+delays an answer, and the account sends at most the sum of both DM caps. A message that waits for a cap until the 24-hour window
 closes expires and is not sent late. With the default, a broadcast to 1000 people takes about five hours.
 
 ## 5. Quota headers
@@ -162,6 +166,7 @@ health check reads `/me?fields=user_id` instead of `/{ig_user_id}?fields=id`.
 | `POST /{ig}/messages` with `recipient.comment_id` | `basic` + `manage_comments` | [private-replies] |
 | `POST /{ig}/messages` with `recipient.id`, text or button template | `basic` + `manage_messages` | [messaging], [button-template] |
 | `GET /{IGSID}?fields=username,is_user_follow_business` | `basic` + `manage_messages` | [user-profile] |
+| `POST /{comment}?hide=true\|false` | `basic` + `manage_comments` | [ig-comment] |
 | `POST /{comment}/replies`, `GET /{media}/comments` (at most 50, newest first, top level only) | `basic` + `manage_comments` | [comment-replies], [media-comments] |
 | `GET /{ig}/media` (also with captions and previews for the post picker), `GET /{media}?fields=caption` | `basic` | [media] |
 
@@ -272,6 +277,7 @@ a bare `referral` with `source:"ADS"`. It keeps 24 hours after an ad as well.
 [button-template]: https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/messaging-api/button-template
 [user-profile]: https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/messaging-api/user-profile
 [comment-replies]: https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-comment/replies
+[ig-comment]: https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-comment
 [media-comments]: https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-media/comments
 [media]: https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-user/media
 [data-deletion]: https://developers.facebook.com/documentation/development/create-an-app/app-dashboard/data-deletion-callback

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Columns3, Download, EllipsisVertical, FileUp, MessageSquareText, Pencil, Search, SearchX, Tags as TagsIcon, Trash2, Users, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Columns3, Download, EllipsisVertical, FileUp, MessageSquareText, Pencil, Search, SearchX, Tags as TagsIcon, Trash2, Trophy, Users, X } from 'lucide-react'
 import { ApiError, call, callPage, getRaw, request } from '../../client'
 import { useCommon, useFormat, useMessages } from '../../i18n'
 import { useDebounced, useResource } from '../../lib/data'
 import { announce } from '../../lib/live'
+import { useRole } from '../../lib/role'
 import { go, href, useRoute } from '../../lib/router'
 import type { Broadcast, Contact, Field, Filters, Optin, Segment, Tag } from '../../types'
 import { Avatar, Button, Dialog, Empty, Field as FormField, IconButton, Input, Menu, Notice, PageHead, Popover, Select, Skeleton, useFeedback } from '../../ui'
@@ -12,6 +13,7 @@ import { Person } from '../inbox/Person'
 import { TagChip, TagPicker } from '../inbox/Tags'
 import { keyFor, loadAll, pool, threadOf, usePersonName, useProblem, useRegistry, type Registry } from '../inbox/api'
 import { T } from '../inbox/texts'
+import { DrawDialog, drawTitle } from './Draw'
 import { ImportDialog } from './Import'
 import { FieldDialog, ManageDialog } from './Registry'
 import { download } from './csv'
@@ -49,6 +51,7 @@ export default function ContactsPage() {
   const problem = useProblem()
   const show = useShowValue()
   const { toast, confirm } = useFeedback()
+  const { canEdit } = useRole()
   const { path } = useRoute()
   const openId = /^\d{1,25}$/.test(path[1] ?? '') ? path[1] : null
   const registry = useRegistry()
@@ -88,7 +91,8 @@ export default function ContactsPage() {
 
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [bulk, setBulk] = useState<{ done: number; all: number } | null>(null)
-  const [dialog, setDialog] = useState<'import' | 'manage' | null>(null)
+  const [dialog, setDialog] = useState<'import' | 'manage' | 'draw' | null>(null)
+  const pickWinner = useMessages(drawTitle).pick
   const [naming, setNaming] = useState<{ segment?: Segment } | null>(null)
   const [exporting, setExporting] = useState(false)
 
@@ -115,9 +119,10 @@ export default function ContactsPage() {
   const tagMany = async (tag: Tag, present: boolean) => {
     const ids = [...selected]
     let done = 0
+    let refused = 0
     setBulk({ done, all: ids.length })
     const failed = (await pool(ids, async (id) => {
-      const ok = await request(present ? 'POST' : 'DELETE', present ? `/contacts/${id}/tags` : `/contacts/${id}/tags/${tag.key}`, present ? { body: { tag: tag.key } } : {}).then(() => true, () => false)
+      const ok = await request<Contact>(present ? 'POST' : 'DELETE', present ? `/contacts/${id}/tags` : `/contacts/${id}/tags/${tag.key}`, present ? { body: { tag: tag.key } } : {}).then((person) => { if (person.flow_refused) refused++; return true }, () => false)
       setBulk({ done: ++done, all: ids.length })
       return ok ? null : id
     }, BULK_WIDTH)).filter((id) => id !== null)
@@ -125,6 +130,7 @@ export default function ContactsPage() {
     setSelected(new Set(failed))
     if (failed.length) toast(t.bulkFailed(failed.length), 'danger')
     if (failed.length < ids.length) toast((present ? t.bulkAdded : t.bulkRemoved)(ids.length - failed.length, tag.name))
+    if (refused) toast(t.bulkRefused(refused), 'danger')
     page.reload()
   }
   const exportFile = async () => {
@@ -160,8 +166,11 @@ export default function ContactsPage() {
       <div className="contacts__main">
         <div className="page contacts__page">
           <PageHead title={t.title} hint={t.hint}>
-            <Button icon={TagsIcon} onClick={() => setDialog('manage')}>{t.manage}</Button>
-            <Button icon={FileUp} onClick={() => setDialog('import')}>{t.import}</Button>
+            {canEdit && <>
+              <Button icon={Trophy} onClick={() => setDialog('draw')}>{pickWinner}</Button>
+              <Button icon={TagsIcon} onClick={() => setDialog('manage')}>{t.manage}</Button>
+              <Button icon={FileUp} onClick={() => setDialog('import')}>{t.import}</Button>
+            </>}
             <Button icon={Download} busy={exporting} disabled={!rows?.length} onClick={() => void exportFile()}>{t.export}</Button>
           </PageHead>
 
@@ -172,7 +181,7 @@ export default function ContactsPage() {
                 {segments.data.map((item) => (
                   <span key={item.key} className="tabs__item" data-active={tab === item.key || undefined}>
                     <button type="button" aria-pressed={tab === item.key} onClick={() => openTab(item)}>{item.name}</button>
-                    {tab === item.key && <Menu items={[
+                    {canEdit && tab === item.key && <Menu items={[
                       { label: t.rename, icon: Pencil, onSelect: () => setNaming({ segment: item }) },
                       { label: common.delete, icon: Trash2, danger: true, onSelect: () => void deleteSegment(item) },
                     ]} trigger={(props) => <button type="button" className="tabs__menu" aria-label={t.segmentMenu(item.name)} title={common.more} {...props}><EllipsisVertical size={15} aria-hidden /></button>} />}
@@ -206,8 +215,8 @@ export default function ContactsPage() {
                     onDrop={() => setFilters({ ...filters, fields: Object.fromEntries(Object.entries(filters.fields ?? {}).filter(([item]) => item !== key)) })} />
                 })}
                 {changed && <>
-                  {segment && <Button size="s" onClick={() => void updateSegment()} disabled={clean}>{t.updateSegment}</Button>}
-                  {!clean && <Button size="s" onClick={() => setNaming({})}>{t.saveSegment}</Button>}
+                  {canEdit && segment && <Button size="s" onClick={() => void updateSegment()} disabled={clean}>{t.updateSegment}</Button>}
+                  {canEdit && !clean && <Button size="s" onClick={() => setNaming({})}>{t.saveSegment}</Button>}
                   {segment ? <Button size="s" variant="ghost" onClick={() => openTab(segment)}>{t.reset}</Button> : <Button size="s" variant="ghost" onClick={() => setFilters({})}>{t.clear}</Button>}
                 </>}
               </div>
@@ -216,28 +225,28 @@ export default function ContactsPage() {
 
           {!firstEver && !page.error && <p className="contacts__total num" aria-live="polite">{total === undefined ? <Skeleton height={14} width={90} /> : total > 0 && t.total(total)}</p>}
           {!!page.error && <Notice tone="danger" action={<Button size="s" onClick={page.reload}>{common.retry}</Button>}>{problem(page.error)}</Notice>}
-          {firstEver ? <Empty icon={Users} title={t.emptyTitle} text={t.emptyText}><Button variant="primary" icon={FileUp} onClick={() => setDialog('import')}>{t.import}</Button></Empty>
+          {firstEver ? <Empty icon={Users} title={t.emptyTitle} text={canEdit ? t.emptyText : undefined}>{canEdit && <Button variant="primary" icon={FileUp} onClick={() => setDialog('import')}>{t.import}</Button>}</Empty>
             : rows?.length === 0 ? <Empty icon={SearchX} title={t.noneTitle} text={t.noneText}><Button onClick={() => openTab(null)}>{t.clear}</Button></Empty>
               : !page.error && (
                 <div className="table-wrap people" data-busy={page.loading && !!rows || undefined}>
                   <table className="table">
                     <thead><tr>
-                      <th className="people__check"><input type="checkbox" className="check" aria-label={t.selectPage} title={t.selectPage} disabled={!rows} checked={allOnPage}
-                        ref={(node) => { if (node) node.indeterminate = someOnPage && !allOnPage }} onChange={(event) => toggle(rows?.map((person) => person.id) ?? [], event.target.checked)} /></th>
+                      {canEdit && <th className="people__check"><input type="checkbox" className="check" aria-label={t.selectPage} title={t.selectPage} disabled={!rows} checked={allOnPage}
+                        ref={(node) => { if (node) node.indeterminate = someOnPage && !allOnPage }} onChange={(event) => toggle(rows?.map((person) => person.id) ?? [], event.target.checked)} /></th>}
                       <th {...sortable('name', t.person, 'asc')} /><th className="people__tags">{t.tags}</th><th className="people__wide">{t.consent}</th>
                       {columns.map((field) => <th key={field.key} className={`people__wide${field.type === 'number' ? ' right' : ''}`}>{field.name}</th>)}
                       <th className="people__seen" {...sortable('last_activity', t.lastSeen, 'desc')} />
                     </tr></thead>
                     <tbody>
                       {!rows ? Array.from({ length: 9 }, (_, at) => (
-                        <tr key={at}><td className="people__check"><Skeleton height={17} width={17} /></td><td><div className="person"><span className="thread__ghost" style={{ width: 34, height: 34 }} /><Skeleton height={14} width={90 + at * 23 % 60} /></div></td>
+                        <tr key={at}>{canEdit && <td className="people__check"><Skeleton height={17} width={17} /></td>}<td><div className="person"><span className="thread__ghost" style={{ width: 34, height: 34 }} /><Skeleton height={14} width={90 + at * 23 % 60} /></div></td>
                           <td className="people__tags"><Skeleton height={24} width={110} /></td><td className="people__wide"><Skeleton width={80} /></td>{columns.map((field) => <td key={field.key} className="people__wide"><Skeleton width={60} /></td>)}<td className="people__seen"><Skeleton width={60} /></td></tr>
                       )) : rows.map((person) => {
                         const name = nameOf(person)
                         const tags = person.tags.length > 0 && <div className="tags">{person.tags.slice(0, 3).map((key) => <TagChip key={key} name={registry.tagName(key)} />)}{person.tags.length > 3 && <span className="tag">+{person.tags.length - 3}</span>}</div>
                         return (
                           <tr key={person.id} data-clickable data-on={person.id === openId || undefined} data-selected={selected.has(person.id) || undefined} onClick={() => go('contacts', person.id)}>
-                            <td className="people__check" onClick={(event) => event.stopPropagation()}><input type="checkbox" className="check" aria-label={t.select(name)} checked={selected.has(person.id)} onChange={(event) => toggle([person.id], event.target.checked)} /></td>
+                            {canEdit && <td className="people__check" onClick={(event) => event.stopPropagation()}><input type="checkbox" className="check" aria-label={t.select(name)} checked={selected.has(person.id)} onChange={(event) => toggle([person.id], event.target.checked)} /></td>}
                             <td className="people__who"><div className="person"><Avatar name={name} /><div className="truncate">
                               <a className="person__name truncate" href={href('contacts', person.id)} onClick={(event) => event.stopPropagation()}>{name}</a>
                               {person.first_name && person.username && <span className="people__nick truncate">@{person.username}</span>}
@@ -282,6 +291,7 @@ export default function ContactsPage() {
           if (isNew) openTab(saved)
           toast(t.segmentSaved)
         }} />
+      {dialog === 'draw' && <DrawDialog registry={registry} onClose={() => setDialog(null)} />}
       <ManageDialog open={dialog === 'manage'} registry={registry} onClose={() => setDialog(null)} onChanged={() => { page.reload(); segments.reload() }} />
       <ImportDialog open={dialog === 'import'} registry={registry} onClose={() => setDialog(null)} onDone={() => { page.reload(); registry.reload(); announce() }} />
     </div>
@@ -345,6 +355,7 @@ function Side({ id, registry, onChange, onGone }: { id: string; registry: Regist
   const common = useCommon()
   const problem = useProblem()
   const { toast } = useFeedback()
+  const { canAnswer } = useRole()
   const person = useResource(`contact:${id}`, (signal) => call<Contact>(`/contacts/${id}`, { signal }))
   const [busy, setBusy] = useState(false)
   const [newField, setNewField] = useState(false)
@@ -362,11 +373,11 @@ function Side({ id, registry, onChange, onGone }: { id: string; registry: Regist
   return (
     <aside className="side" aria-label={words.person}>
       <div className="side__bar">
-        <Button size="s" variant="primary" icon={MessageSquareText} busy={busy} disabled={!person.data} onClick={() => void write()}>{words.write}</Button>
+        {canAnswer && <Button size="s" variant="primary" icon={MessageSquareText} busy={busy} disabled={!person.data} onClick={() => void write()}>{words.write}</Button>}
         <IconButton size="s" icon={X} label={common.close} onClick={() => go('contacts')} />
       </div>
       {gone ? <Empty icon={Users} title={t.gone} text={t.goneText}><Button size="s" onClick={() => go('contacts')}>{t.back}</Button></Empty>
-        : person.error || registry.error ? <div className="chat__state"><Notice tone="danger" action={<Button size="s" onClick={() => { person.reload(); registry.reload() }}>{common.retry}</Button>}>{problem(person.error ?? registry.error)}</Notice></div>
+        : person.error || registry.error ? <div className="talk__state"><Notice tone="danger" action={<Button size="s" onClick={() => { person.reload(); registry.reload() }}>{common.retry}</Button>}>{problem(person.error ?? registry.error)}</Notice></div>
           : person.data && registry.ready
             ? <Person contact={person.data} registry={registry} onChange={(next) => { person.setData(next); onChange(next); announce() }} onErased={onGone} onNewField={() => setNewField(true)} />
             : <div className="person-panel"><div className="person-panel__head"><span className="thread__ghost" style={{ width: 56, height: 56 }} /><div style={{ flex: 1, display: 'grid', gap: 8 }}><Skeleton height={16} width="60%" /><Skeleton height={12} width="40%" /></div></div>{[70, 90, 80, 60].map((width) => <Skeleton key={width} height={14} width={`${width}%`} />)}</div>}

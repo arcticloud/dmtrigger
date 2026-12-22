@@ -53,7 +53,7 @@ def test_every_person_gets_their_own_values(env):
     person(env, ANNA, username="anna", first_name="Анна", fields={"city": "Riga"})
     person(env, BO, username="maya.bakes")
     stats = broadcast(env, TEXT)["stats"]
-    assert received(env) == {ANNA: "Hi anna, Анна! Riga [] .", BO: "Hi maya.bakes, !  [] ."}
+    assert received(env) == {ANNA: "Hi anna, Анна! Riga [] .", BO: "Hi maya.bakes!  [] ."}
     assert stats["delivered"] == 2
     assert {r["text"] for r in env.store.q("SELECT text FROM messages")} == set(received(env).values())
 
@@ -67,7 +67,7 @@ def test_sequence_and_flow_send_the_same_text(env, buttons):
     say(env, "go", "m1", user=ANNA)
     texts = [body["message"].get("text") or body["message"]["attachment"]["payload"]["text"]
              for _, body in env.meta.posts()]
-    assert texts == ["Hi maya.bakes, !  [] .", "Hi maya.bakes, !  [] ."]
+    assert texts == ["Hi maya.bakes!  [] .", "Hi maya.bakes!  [] ."]
     assert env.store.q1("SELECT state FROM sequence_subscriptions")["state"] == "done"
 
 

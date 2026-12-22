@@ -13,7 +13,7 @@ the delivery eligibility rules and never enqueues work or touches contacts.
 """
 from __future__ import annotations
 
-from . import contacts, sequence_delivery
+from . import contacts, mailings, sequence_delivery
 from .api import APIError, Request, Response, Route, json_ok
 from .api_contacts import (
     DEFAULT_LIMIT,
@@ -54,6 +54,7 @@ _STATUS_BY_CODE = {
     "conflict": 409,
     "used_by_flow": 409,
     "has_people": 409,
+    mailings.CODE: 409,
 }
 
 
@@ -262,7 +263,9 @@ def _dry_run_sequence(req: Request) -> Response:
                 window_open = False
             eligible = (
                 bool(sequence["active"])
+                and mailings.allowed(c)
                 and not opted_out
+                and not mailings.consent_missing(c, contact_id)
                 and not paused
                 and window_open
             )
@@ -285,6 +288,6 @@ def sequence_routes() -> tuple[Route, ...]:
         Route("DELETE", SEQUENCE_PATH, "write", _delete_sequence),
         Route("POST", DRY_RUN_PATH, "read", _dry_run_sequence),
         Route("GET", CONTACT_SEQUENCES_PATH, "read", _list_contact_sequences),
-        Route("POST", CONTACT_SEQUENCE_PATH, "write", _subscribe_sequence),
-        Route("DELETE", CONTACT_SEQUENCE_PATH, "write", _unsubscribe_sequence),
+        Route("POST", CONTACT_SEQUENCE_PATH, "operator", _subscribe_sequence),
+        Route("DELETE", CONTACT_SEQUENCE_PATH, "operator", _unsubscribe_sequence),
     )

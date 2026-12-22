@@ -28,6 +28,7 @@ class Comment:
     text: str
     at: float
     live: bool = False              # written under a live broadcast (webhook field live_comments)
+    first_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -37,6 +38,9 @@ class DirectText:
     text: str                       # empty only when a referral came with a message that has no text
     at: float
     referral: Referral | None = None
+    username: str | None = None     # only from channels that send names with every message
+    first_name: str | None = None
+    opened: str = ""                # "start" (the Start button) or "link": the text is ours, the person typed nothing
 
 
 @dataclass(frozen=True)
@@ -47,6 +51,9 @@ class Postback:
     at: float
     title: str = ""                 # what the person saw on the button
     referral: Referral | None = None
+    username: str | None = None
+    first_name: str | None = None
+    private: bool = True            # False: the chat is unknown, so only a button we sent to this person counts
 
 
 @dataclass(frozen=True)
@@ -57,7 +64,23 @@ class ReferralOpen:
     at: float
 
 
-Event = Comment | DirectText | Postback | ReferralOpen
+@dataclass(frozen=True)
+class Permission:
+    """The person forbade messages in the messenger itself or allowed them again. Neither is a STOP nor undoes one."""
+    igsid: str
+    allowed: bool
+    at: float
+    event_id: str = ""              # what makes a repeated delivery recognisable, when the messenger sends it
+
+
+@dataclass(frozen=True)
+class BotStopped:
+    """The person switched the bot off in the messenger. That is not the word STOP: starting it again is enough."""
+    igsid: str
+    at: float
+
+
+Event = Comment | DirectText | Postback | ReferralOpen | Permission | BotStopped
 
 _COMMENT_FIELDS = ("comments", "live_comments")
 _PRODUCT_ID = re.compile(r"^[0-9]{1,25}$")
@@ -161,7 +184,7 @@ def _postback_digest(contact_id: str, at: float, payload: str) -> str:
     return hashlib.sha256(canonical).hexdigest()
 
 
-def parse(envelope: object, ig_user_id: str) -> list[Event]:
+def parse(envelope: object, ig_user_id: str, *, payload_max: int = 200) -> list[Event]:
     """Only events for our own account; own comments and echoes are dropped."""
     out: list[Event] = []
     for entry in _entries(envelope, ig_user_id):
@@ -200,7 +223,7 @@ def parse(envelope: object, ig_user_id: str) -> list[Event]:
             if isinstance(pb, dict):
                 payload = pb.get("payload")
                 if isinstance(payload, str) and payload:
-                    out.append(Postback(_s(pb.get("mid")), sender, payload[:200], at, _s(pb.get("title")) or "",
+                    out.append(Postback(_s(pb.get("mid")), sender, payload[:payload_max], at, _s(pb.get("title")) or "",
                                         parse_referral(pb.get("referral"))))
                 continue
             msg = m.get("message")
@@ -214,7 +237,7 @@ def parse(envelope: object, ig_user_id: str) -> list[Event]:
                 mid = _s(msg.get("mid"))
                 payload = _quick_reply(msg)
                 if payload is not None:
-                    out.append(Postback(mid, sender, payload[:200], at, _s(msg.get("text")) or ""))
+                    out.append(Postback(mid, sender, payload[:payload_max], at, _s(msg.get("text")) or ""))
                     continue
                 text, referral = msg.get("text"), parse_referral(msg.get("referral"))
                 text = text if isinstance(text, str) and text.strip() else ""

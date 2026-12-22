@@ -6,15 +6,16 @@
  * and `sealDraft` does the same but leaves a button or a jump that leads nowhere as it is, so that the server sees the gap too.
  */
 import type {
-  Button, Card, FlowNodeSpec, FlowSpec, MessageBlock, QuickReply, Trigger, TriggerType,
+  AiExit, Button, Card, FlowNodeSpec, FlowSpec, MessageBlock, QuickReply, Trigger, TriggerType,
 } from '../../types'
+import type { T } from './text'
 
 export type Step = FlowNodeSpec
 export type StepType = Step['type']
 export type StepOf<T extends StepType> = Extract<Step, { type: T }>
 export type MessageStep = StepOf<'message'>
 export type Point = { x: number; y: number }
-/** `next`, `else`, `target`, `press:<button id>`, `branch:<n>` or `variant:<n>`. */
+/** `next`, `else`, `target`, `press:<button id>`, `branch:<n>`, `variant:<n>` or a way out of an AI answer or a booking (`booked`, `none`, `timeout`). */
 export type Slot = string
 export interface Link { slot: Slot; target: string }
 
@@ -64,9 +65,44 @@ export function pressesOf(step: MessageStep): { id: string; title: string; next:
 }
 export const waitsForPress = (step: Step | undefined) => step?.type === 'message' && pressesOf(step).length > 0
 
+/* ---------- questions about a link ---------- */
+
+/** `link.<step id>.<button id>` asks whether the person has opened the link of that button. */
+export const LINK = 'link.'
+/** Every button with a link; `from` is the text it is shown with. */
+export const linkButtons = (spec: FlowSpec): { key: string; title: string; from: string }[] => Object.entries(spec.nodes).flatMap(([id, step]) => {
+  if (step.type !== 'message') return []
+  const rows = [{ from: textOf(step), buttons: buttonsOf(step) }, ...cardsOf(step).map((card) => ({ from: card.title, buttons: card.buttons ?? [] }))]
+  return rows.flatMap(({ from, buttons }) => buttons.flatMap((button) => button.type === 'url' ? [{ key: `${id}.${button.id}`, title: button.title.trim(), from }] : []))
+})
+/** The buttons the conditions ask about, without those that are gone. */
+export function askedLinks(spec: FlowSpec): string[] {
+  const asked = new Set(Object.values(spec.nodes).flatMap((step) => step.type === 'condition' ? step.branches.map(({ when }) => when.field) : []))
+  return linkButtons(spec).map(({ key }) => key).filter((key) => asked.has(LINK + key))
+}
+
+/** `payment.<product id>` asks whether the person has paid for the product. */
+export const PAYMENT = 'payment.'
+export const askedProducts = (spec: FlowSpec): string[] => [...new Set(Object.values(spec.nodes).flatMap((step) => step.type === 'condition'
+  ? step.branches.flatMap(({ when }) => when.field.startsWith(PAYMENT) && when.field !== PAYMENT ? [when.field.slice(PAYMENT.length)] : []) : []))]
+
+/* ---------- bookings ---------- */
+
+/** `booking.<service>.active` asks whether the person has a booking ahead, `booking.<service>.starts_at_text` is its time. */
+export const BOOKING = 'booking.'
+export const bookedAt = (service: string) => `${BOOKING}${service}.starts_at_text`
+export const isBooked = (service: string) => `${BOOKING}${service}.active`
+export const asksBooking = (field: string) => field.startsWith(BOOKING) && field.endsWith('.active')
+export const serviceIn = (path: string) => path.split('.')[1] ?? ''
+/** The texts of the step speak about the booking it makes, so they follow the chosen service. */
+export function withService(step: StepOf<'booking'>, service: string): StepOf<'booking'> {
+  const follow = (text?: string) => text?.replace(/\{\{\s*booking\.[^.{}\s]+\.starts_at_text\s*\}\}/g, `{{${bookedAt(service)}}}`)
+  return { ...step, service, day_text: follow(step.day_text), time_text: follow(step.time_text), confirmed_text: follow(step.confirmed_text), pending_text: follow(step.pending_text), none_text: follow(step.none_text)! }
+}
+
 /* ---------- steps of a newer server ---------- */
 
-const KNOWN: Record<StepType, true> = { start: true, message: true, question: true, condition: true, randomizer: true, delay: true, action: true, goto: true, end: true }
+const KNOWN: Record<StepType, true> = { start: true, message: true, question: true, condition: true, randomizer: true, delay: true, action: true, goto: true, end: true, ai_answer: true, booking: true }
 /** A step this panel has no form for: it is drawn, moved and saved exactly as it came. */
 export const isUnknown = (step: Step) => !Object.hasOwn(KNOWN, step.type)
 /** Ways out of an unknown step, wherever they are inside it. The slot is the path to the value. */
@@ -82,16 +118,20 @@ function setHidden<T>(value: T, [key, ...rest]: string[], target: string): T {
 
 /* ---------- connections ---------- */
 
+export const AI_EXITS: AiExit[] = ['answered', 'unsure', 'failed']
+
 export function linksOf(step: Step): Link[] {
   switch (step.type) {
     case 'start': case 'delay': case 'action': return [{ slot: 'next', target: step.next }]
     case 'goto': return [{ slot: 'target', target: step.target }]
     case 'question': return [{ slot: 'next', target: step.next }, { slot: 'else', target: step.else ?? '' }]
+    case 'ai_answer': return AI_EXITS.map((exit) => ({ slot: exit, target: step[exit] ?? '' }))
     case 'condition': return [
       ...step.branches.map((branch, index) => ({ slot: `branch:${index}`, target: branch.next })), { slot: 'else', target: step.else }]
     case 'randomizer': return step.variants.map((variant, index) => ({ slot: `variant:${index}`, target: variant.next }))
     case 'message': return [
       ...pressesOf(step).map((press) => ({ slot: `press:${press.id}`, target: press.next })), { slot: 'next', target: step.next ?? '' }]
+    case 'booking': return [{ slot: 'booked', target: step.booked }, { slot: 'none', target: step.none ?? '' }, { slot: 'timeout', target: step.timeout ?? '' }]
     case 'end': return []
     default: return hiddenLinks(step)
   }
@@ -103,6 +143,7 @@ export function relink(step: Step, slot: Slot, target: string): Step {
     case 'start': case 'delay': case 'action': return { ...step, next: target }
     case 'goto': return { ...step, target }
     case 'question': return kind === 'else' ? { ...step, else: target } : { ...step, next: target }
+    case 'ai_answer': return { ...step, [kind]: target }
     case 'condition': return kind === 'else' ? { ...step, else: target }
       : { ...step, branches: step.branches.map((branch, index) => index === Number(key) ? { ...branch, next: target } : branch) }
     case 'randomizer': return { ...step, variants: step.variants.map((variant, index) => index === Number(key) ? { ...variant, next: target } : variant) }
@@ -115,6 +156,7 @@ export function relink(step: Step, slot: Slot, target: string): Step {
             : block.type === 'cards' ? { ...block, cards: block.cards.map((card) => card.buttons ? { ...card, buttons: card.buttons.map(one) } : card) }
               : block) }
     }
+    case 'booking': return { ...step, [slot]: target }
     case 'end': return step
     default: return setHidden(step as Step, slot.split('/'), target)
   }
@@ -153,12 +195,18 @@ export function seal(spec: FlowSpec, draft = false): FlowSpec {
     let out = relinkAll(step, (target, slot) => {
       if (taken(target)) return target
       if (draft && (isUnknown(step) || step.type === 'goto' || slot.startsWith('press:'))) return ''
-      if ((step.type === 'message' && slot === 'next') || (step.type === 'question' && slot === 'else')) return ''
+      // Without a next step the server hands the conversation over to a person.
+      if (step.type === 'ai_answer' || (step.type === 'message' && slot === 'next') || (step.type === 'question' && slot === 'else') || (step.type === 'booking' && slot !== 'booked')) return ''
       used = true
       return endId
     })
     if (out.type === 'message' && !out.next) { const { next: _, ...rest } = out; out = rest }
     if (out.type === 'question' && !out.else) { const { else: _, ...rest } = out; out = rest }
+    if (out.type === 'ai_answer') {
+      const { instructions, answered, unsure, failed, ...rest } = out
+      out = { ...rest, ...(instructions?.trim() && { instructions }), ...(answered && { answered }), ...(unsure && { unsure }), ...(failed && { failed }) }
+    }
+    if (out.type === 'booking') { const { none, timeout, ...rest } = out; out = { ...rest, ...(none && { none }), ...(timeout && { timeout }) } }
     if (out.ui) out = { ...out, ui: { x: Math.round(out.ui.x), y: Math.round(out.ui.y) } }
     nodes[id] = out
   }
@@ -226,6 +274,18 @@ export function paste(spec: FlowSpec, copied: Record<string, Step>, shift: Point
     next = added.spec
   }
   for (const id of names.values()) next = setStep(next, id, relinkAll(next.nodes[id], (target) => names.get(target) ?? ''))
+  // A question about a link goes on with the copied button, or stays with the original one if this flow has it.
+  const known = new Set(linkButtons(next).map(({ key }) => key))
+  const follow = (field: string) => {
+    if (!field.startsWith(LINK)) return field
+    const [id, button] = field.slice(LINK.length).split('.')
+    const key = `${names.get(id) ?? id}.${button}`
+    return known.has(key) ? LINK + key : LINK
+  }
+  for (const id of names.values()) {
+    const step = next.nodes[id]
+    if (step.type === 'condition') next = setStep(next, id, { ...step, branches: step.branches.map((branch) => ({ ...branch, when: { ...branch.when, field: follow(branch.when.field) } })) })
+  }
   return { spec: next, ids: [...names.values()] }
 }
 
@@ -235,6 +295,8 @@ export function circles(spec: FlowSpec, from: string): boolean {
   const instant = (id: string): string[] => {
     const step = spec.nodes[id]
     if (!step || step.type === 'delay' || step.type === 'question' || isUnknown(step)) return []
+    // Only this exit is taken at once, when nothing is free. The others follow a tap or a long silence.
+    if (step.type === 'booking') return step.none ? [step.none] : []
     return linksOf(step).filter((link) => link.target && !link.slot.startsWith('press:')).map((link) => link.target)
   }
   const stack = instant(from)
@@ -259,7 +321,7 @@ export function firstAnswers(spec: FlowSpec): Set<string> {
     const step = spec.nodes[id]
     if (!step || seen.has(id) || isUnknown(step)) continue
     seen.add(id)
-    const direct = step.type === 'question' || (step.type === 'message' && step.delivery !== 'comment_reply' && step.when?.source !== 'dm')
+    const direct = step.type === 'question' || step.type === 'ai_answer' || step.type === 'booking' || (step.type === 'message' && step.delivery !== 'comment_reply' && step.when?.source !== 'dm')
     if (direct) found.add(id)
     else stack.push(...linksOf(step).map((link) => link.target))
   }
@@ -301,13 +363,20 @@ export function setPresses(step: MessageStep, change: Partial<MessageParts>, nod
 
 /* ---------- new things ---------- */
 
-export type NewStep = 'message' | 'question' | 'public' | 'delay' | 'condition' | 'randomizer' | 'tag' | 'notify' | 'action' | 'goto'
+export type NewStep = 'message' | 'question' | 'ai' | 'booking' | 'manage' | 'public' | 'delay' | 'condition' | 'randomizer' | 'tag' | 'notify' | 'action' | 'goto'
 
-export function blankStep(kind: NewStep): Step {
+/** A booking needs five texts, so it comes with ready ones. `service` is the only service of the account. */
+export function blankStep(kind: NewStep, t: T, service = ''): Step {
   switch (kind) {
+    case 'booking': {
+      const step: StepOf<'booking'> = { type: 'booking', service: '', day_text: t.bDayText, time_text: t.bTimeText, confirmed_text: t.bConfirmedText(`{{${bookedAt('service')}}}`), pending_text: t.bPendingText(`{{${bookedAt('service')}}}`), none_text: t.bNoneText, booked: '', none: '', timeout: '' }
+      return service ? withService(step, service) : step
+    }
+    case 'manage': return { type: 'booking', manage: true, manage_text: t.bManageText, cancelled_text: t.bCancelledText, none_text: t.bNoBookingsText, booked: '', none: '', timeout: '' }
     case 'message': return { type: 'message', blocks: [{ type: 'text', text: '' }], next: '' }
     case 'public': return { type: 'message', delivery: 'comment_reply', when: { source: 'comment' }, blocks: [{ type: 'text', text: '' }], next: '' }
     case 'question': return { type: 'question', text: '', save_to: 'contact.email', format: 'email', next: '', else: '' }
+    case 'ai': return { type: 'ai_answer', save_question_from: 'last_message' }
     case 'delay': return { type: 'delay', seconds: 5, next: '' }
     case 'condition': return { type: 'condition', branches: [{ when: { field: 'contact.tags', op: 'contains', value: '' }, next: '' }], else: '' }
     case 'randomizer': return { type: 'randomizer', variants: [{ weight: 50, next: '' }, { weight: 50, next: '' }] }

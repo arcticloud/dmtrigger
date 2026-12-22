@@ -93,6 +93,7 @@ def test_create_get_round_trip_shape_and_detached_draft(db):
         "active_version",
         "created_at",
         "updated_at",
+        "next_media",
     ]
     assert created == {
         "id": "gaid",
@@ -104,6 +105,7 @@ def test_create_get_round_trip_shape_and_detached_draft(db):
         "active_version": None,
         "created_at": 100.0,
         "updated_at": 100.0,
+        "next_media": [],
     }
     assert get_flow(db, "gaid") == created
     assert list_flows(db, limit=50, offset=0) == [created]

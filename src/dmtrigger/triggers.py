@@ -57,7 +57,9 @@ def _whole_word(pattern: str, text: str) -> bool:
     return re.search(regex, text) is not None
 
 
-def _media_matches(match: dict, event: dict) -> bool:
+def _media_matches(match: dict, event: dict, next_media: str | None) -> bool:
+    if match.get("next_media"):
+        return next_media is not None and event.get("media_id") == next_media
     raw_media = _raw_list(match, "media_ids")
     if not raw_media:
         return True
@@ -124,8 +126,11 @@ def _application_matches(match: dict, event: dict, key: str) -> bool:
     return configured == actual
 
 
-def matches_trigger(trigger: dict, event: dict, *, first_dm: bool = False) -> bool:
-    """Return whether a validated FlowSpec trigger matches one normalized event."""
+def matches_trigger(trigger: dict, event: dict, *, first_dm: bool = False, next_media: str | None = None) -> bool:
+    """Return whether a validated FlowSpec trigger matches one normalized event.
+
+    ``next_media`` is the post a trigger with ``match.next_media`` is bound to; until there is one it matches nothing.
+    """
     if not isinstance(trigger, dict) or not isinstance(event, dict):
         return False
     trigger_type = trigger.get("type")
@@ -139,7 +144,7 @@ def matches_trigger(trigger: dict, event: dict, *, first_dm: bool = False) -> bo
     if trigger_type in _COMMENT_TRIGGER_EVENTS:
         if event_type != _COMMENT_TRIGGER_EVENTS[trigger_type]:
             return False
-        return _media_matches(match, event) and _text_matches(match, event)
+        return _media_matches(match, event, next_media) and _text_matches(match, event)
 
     if trigger_type == "welcome":
         if event_type != "dm" or not first_dm:

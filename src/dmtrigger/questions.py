@@ -13,7 +13,8 @@ from typing import Any
 from . import analytics
 from .contacts import ContactError, _update_contact_conn, _validate_profile, opted_out
 from .delivery import enqueue
-from .inbox import _TAKEOVER_KEY, _dump_run_data, _load_run_data, is_paused, mark_taken
+from .inbox import _TAKEOVER_KEY, _dump_run_data, _load_run_data, is_paused, mark_taken, message_mark
+from .window import dm_window
 
 SUPERSEDED = "question_superseded"
 
@@ -55,6 +56,9 @@ def _leave(c: Any, row: Any, data: dict, target: str | None, *, now: float,
         analytics.record(c, analytics.RUN_FAILED, at=now, contact_id=row["contact_id"], flow_id=row["flow_id"],
                          node_id=target, meta={"run_id": run_id, "error": error},
                          event_key=f"run:{run_id}:step:{row['steps']}:run_failed")
+    elif state == "done":
+        analytics.record(c, analytics.FLOW_COMPLETED, at=now, contact_id=row["contact_id"], flow_id=row["flow_id"],
+                         node_id=row["current_node"], meta={"run_id": run_id}, event_key=f"run:{run_id}:completed")
 
 
 def supersede(c: Any, contact_id: str, run_id: int, *, now: float) -> None:
@@ -117,6 +121,12 @@ def answer(c: Any, contact_id: str, text: str, *, external_id: str, at: float, n
         _leave(c, row, data, row["current_node"], now=now, state="failed", error=exc.code)
         return True
     if fits:
+        message = c.execute("SELECT id FROM messages WHERE external_id=?", (external_id,)).fetchone()
+        analytics.record(c, analytics.ANSWER_RECEIVED, at=now, contact_id=contact_id, flow_id=row["flow_id"],
+                         node_id=row["current_node"], event_key=f"run:{run_id}:answer:{row['steps']}",
+                         meta={"run_id": run_id, "format": node["format"], "save_to": node["save_to"],
+                               "message_id": message["id"] if message else None,
+                               "message_mark": message_mark(external_id)})
         _leave(c, row, data, node["next"], now=now)
         return True
     retry = c.execute("SELECT status FROM jobs WHERE id=?", (wait["job_id"],)).fetchone()
@@ -125,7 +135,6 @@ def answer(c: Any, contact_id: str, text: str, *, external_id: str, at: float, n
     if question["retries_left"] <= 0:
         _leave(c, row, data, node.get("else"), now=now)
         return True
-    from .flow import DM_WINDOW
     from .flow_messages import queue_send
 
     question["retries_left"] -= 1
@@ -133,7 +142,7 @@ def answer(c: Any, contact_id: str, text: str, *, external_id: str, at: float, n
     wait.pop("expires_at", None)
     params = {"text": question["retry_text"], "buttons": [], "author_type": "automation",
               "node_id": row["current_node"]}
-    wait["job_id"] = queue_send(c, "send_dm", contact_id, run_id, params, at + DM_WINDOW,
+    wait["job_id"] = queue_send(c, "send_dm", contact_id, run_id, params, at + dm_window(c),
                                  f"run:{run_id}:retry:{row['steps']}:{question['retries_left']}", now=now)
     c.execute("UPDATE flow_runs SET data=?, updated_at=? WHERE id=?", (_dump_run_data(data), now, run_id))
     return True

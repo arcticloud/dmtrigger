@@ -2,6 +2,7 @@
 import { useState } from 'react'
 import { ChevronDown, Plus, Trash2 } from 'lucide-react'
 import { useMessages } from '../../i18n'
+import { useChannel } from '../../lib/channel'
 import type { Trigger, TriggerMatch } from '../../types'
 import { Button, Field, Input, Segmented, Select, Switch } from '../../ui'
 import { triggerProblem } from './checks'
@@ -9,19 +10,22 @@ import { Chips, Combo, Duration, FieldKind } from './controls'
 import { TRIGGER_TYPES, WORD_GROUPS } from './describe'
 import { AdForm, LinkForm } from './entries'
 import { KindIcon, triggerIcon } from './kinds'
+import { NextPost, type NextPosts } from './nextpost'
 import { PostsField } from './posts'
 import { useRegistry } from './registry'
+import { freshId } from './spec'
 import { M } from './text'
 
 type Group = typeof WORD_GROUPS[number]
 const clean = (match: TriggerMatch): TriggerMatch => Object.fromEntries(Object.entries(match).filter(([, value]) => value !== undefined))
 
-export function TriggersForm({ triggers, opened, onOpen, onChange, onAdd }: {
-  triggers: Trigger[]; opened: string | null; onOpen: (id: string | null) => void
+export function TriggersForm({ nextPosts, triggers, opened, onOpen, onChange, onAdd }: {
+  nextPosts: NextPosts; triggers: Trigger[]; opened: string | null; onOpen: (id: string | null) => void
   onChange: (next: Trigger[], key?: string) => void; onAdd: (type: Trigger['type']) => void
 }) {
   const t = useMessages(M)
   const { describe } = useRegistry()
+  const { missing_triggers } = useChannel()
   const picking = !triggers.length || opened === ''
   return (
     <>
@@ -38,7 +42,7 @@ export function TriggersForm({ triggers, opened, onOpen, onChange, onAdd }: {
                 <span className="fold__text"><b>{about.name}</b>{!active && words.length > 0 && !words.includes('…') && <small className="truncate">{words.join(', ')}</small>}</span><ChevronDown size={16} aria-hidden />
               </button>
               {active && <div className="fold__body">
-                <TriggerForm trigger={trigger} onChange={(next, key) => onChange(triggers.map((item) => item.id === trigger.id ? next : item), key && `${trigger.id}:${key}`)} />
+                <TriggerForm nextPosts={nextPosts} trigger={trigger} onChange={(next, key) => { onChange(triggers.map((item) => item.id === trigger.id ? next : item), key && `${trigger.id}:${key}`); if (next.id !== trigger.id) onOpen(next.id) }} />
                 <Button size="s" variant="ghost" icon={Trash2} onClick={() => { onChange(triggers.filter((item) => item.id !== trigger.id)); onOpen(null) }}>{t.removeTrigger}</Button>
               </div>}
             </section>)
@@ -47,7 +51,7 @@ export function TriggersForm({ triggers, opened, onOpen, onChange, onAdd }: {
       {picking ? (
         <div className="choices">
           <h3>{t.triggerPick}</h3>
-          {TRIGGER_TYPES.map((type) => { const about = describe.trigger({ id: '', type }); return (
+          {TRIGGER_TYPES.filter((type) => !missing_triggers.includes(type)).map((type) => { const about = describe.trigger({ id: '', type }); return (
             <button key={type} type="button" data-trigger={type} className="choice" onClick={() => onAdd(type)}><KindIcon icon={triggerIcon(type)} color="--trigger" size={34} /><span><b>{about.name}</b><small>{about.hint}</small></span></button>) })}
         </div>
       ) : <Button icon={Plus} onClick={() => onOpen('')}>{t.addTrigger}</Button>}
@@ -55,10 +59,12 @@ export function TriggersForm({ triggers, opened, onOpen, onChange, onAdd }: {
   )
 }
 
-function TriggerForm({ trigger, onChange }: { trigger: Trigger; onChange: (next: Trigger, key?: string) => void }) {
+function TriggerForm({ nextPosts, trigger, onChange }: { nextPosts: NextPosts; trigger: Trigger; onChange: (next: Trigger, key?: string) => void }) {
   const t = useMessages(M)
   const { names, createTag, createField, describe } = useRegistry()
   const [kind, setKind] = useState<'text' | 'number' | 'bool' | 'date' | 'enum'>('text')
+  const { channel, has_comments } = useChannel()
+  const nextPost = has_comments && channel !== 'vk'          // VK does not tell a bot which posts there are
   const match = trigger.match ?? {}
   const set = (change: TriggerMatch, key?: string) => onChange({ ...trigger, match: clean({ ...match, ...change }) }, key)
   const comment = trigger.type === 'comment_keyword' || trigger.type === 'live_comment'
@@ -90,7 +96,9 @@ function TriggerForm({ trigger, onChange }: { trigger: Trigger; onChange: (next:
       </>}
       {comment && <div className="stack stack--tight">
         <span className="field__label">{live ? t.lives : t.posts}</span>
-        <Segmented label={live ? t.lives : t.posts} value={match.media_ids ? 'some' : 'any'} options={[{ value: 'any', label: live ? t.anyLive : t.anyPost }, { value: 'some', label: live ? t.someLives : t.somePosts }]} onChange={(next) => set({ media_ids: next === 'some' ? [] : undefined })} />
+        <Segmented label={live ? t.lives : t.posts} value={match.media_ids ? 'some' : match.next_media ? 'next' : 'any'} options={[{ value: 'any', label: live ? t.anyLive : t.anyPost }, { value: 'some', label: live ? t.someLives : t.somePosts }, ...live || !nextPost ? [] : [{ value: 'next' as const, label: t.nextPost }]]}
+          onChange={(next) => set({ media_ids: next === 'some' ? [] : undefined, next_media: next === 'next' || undefined })} />
+        {match.next_media && !live && nextPost && <NextPost posts={nextPosts} triggerId={trigger.id} onAnew={() => onChange({ ...trigger, id: freshId('t') })} />}
         {match.media_ids && !live && <PostsField value={match.media_ids} onChange={(next) => set({ media_ids: next }, 'posts')} />}
         {match.media_ids && live && <Chips label={t.liveIds} hint={t.liveIdsHint} error={match.media_ids.length ? null : t.pLives} value={match.media_ids} onChange={(next) => set({ media_ids: next })} placeholder="17918…" />}
       </div>}

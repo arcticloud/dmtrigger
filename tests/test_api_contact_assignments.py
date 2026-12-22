@@ -155,12 +155,12 @@ def test_route_table_exposes_exact_assignment_routes():
         ("GET", "/api/v1/contacts/export", "read"),
         ("POST", "/api/v1/contacts/import", "write"),
         ("GET", "/api/v1/contacts/{contact_id}", "read"),
-        ("PATCH", "/api/v1/contacts/{contact_id}", "write"),
+        ("PATCH", "/api/v1/contacts/{contact_id}", "operator"),
         ("DELETE", "/api/v1/contacts/{contact_id}", "write"),
-        ("POST", "/api/v1/contacts/{contact_id}/tags", "write"),
-        ("DELETE", "/api/v1/contacts/{contact_id}/tags/{tag_key}", "write"),
-        ("PUT", "/api/v1/contacts/{contact_id}/fields/{field_key}", "write"),
-        ("DELETE", "/api/v1/contacts/{contact_id}/fields/{field_key}", "write"),
+        ("POST", "/api/v1/contacts/{contact_id}/tags", "operator"),
+        ("DELETE", "/api/v1/contacts/{contact_id}/tags/{tag_key}", "operator"),
+        ("PUT", "/api/v1/contacts/{contact_id}/fields/{field_key}", "operator"),
+        ("DELETE", "/api/v1/contacts/{contact_id}/fields/{field_key}", "operator"),
     ]
     assert [(r.method, r.path, r.scope) for r in contact_routes()] == expected
 

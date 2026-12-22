@@ -2,7 +2,8 @@
 
 Only the SHA-256 hex digest of a token is stored. The clear token is returned once by
 ``create_token`` and is never logged or persisted. Scopes are explicit and hierarchical:
-``admin`` implies ``write`` and ``read``; ``write`` implies ``read``.
+``admin`` implies ``write``, ``write`` implies ``operator`` and ``operator`` implies ``read``.
+``operator`` is for a person who only answers people: conversations and one contact at a time.
 """
 from __future__ import annotations
 
@@ -11,16 +12,23 @@ import json
 import re
 import secrets
 import sqlite3
+import time
 from typing import Any
 
 from .store import Store
 
-SCOPES = ("read", "write", "admin")
+SCOPES = ("read", "operator", "write", "admin")
 _SCOPE_IMPLIES = {
-    "read": frozenset(("read", "write", "admin")),
+    "read": frozenset(("read", "operator", "write", "admin")),
+    "operator": frozenset(("operator", "write", "admin")),
     "write": frozenset(("write", "admin")),
     "admin": frozenset(("admin",)),
 }
+# What the strongest scope of a key makes of the person who holds it.
+ROLES = {"read": "viewer", "operator": "operator", "write": "editor", "admin": "owner"}
+
+SESSION_S = 12 * 3600       # how long a key lives that came from the panel of another account
+KEEP_EXPIRED_S = 3600       # an id is free again when its row is gone, and a started Meta login remembers the id
 
 NAME_MAX = 100
 MAX_AUTHORIZATION_LEN = 1024
@@ -30,6 +38,10 @@ _TOKEN_RE = re.compile(r"^[A-Za-z0-9._~+/=-]+$")
 
 class TokenError(ValueError):
     """Invalid token creation input."""
+
+
+class KeyKept(Exception):
+    """close_key() did not close this key; the text is the error code of the API."""
 
 
 def _token_hash(token: str) -> str:
@@ -85,28 +97,81 @@ def _record(row: sqlite3.Row) -> dict[str, Any]:
         "created_at": row["created_at"],
         "last_used_at": row["last_used_at"],
         "revoked_at": row["revoked_at"],
+        "shared": bool(row["shared"]),
+        "expires_at": row["expires_at"],
+        "signed_in_from": row["issuer"],
     }
 
 
-def create_token(db: Store, name: str, scopes: list[str], *, now: float) -> dict:
-    clean_name = _validate_name(name)
-    clean_scopes = _validate_scopes(scopes)
+def _insert(c: sqlite3.Connection, name: str, scopes: list[str], *, now: float, shared: bool = False,
+            expires_at: float | None = None, issuer: str | None = None, issuer_url: str | None = None,
+            issuer_key: int | None = None) -> dict:
     token = secrets.token_urlsafe(32)
-    digest = _token_hash(token)
-    with db.tx() as c:
-        cur = c.execute(
-            "INSERT INTO api_tokens (name, token_hash, scopes, created_at, last_used_at, revoked_at) "
-            "VALUES (?, ?, ?, ?, NULL, NULL)",
-            (clean_name, digest, json.dumps(clean_scopes, separators=(",", ":")), now),
-        )
-        row = c.execute("SELECT * FROM api_tokens WHERE id=?", (cur.lastrowid,)).fetchone()
+    cur = c.execute(
+        "INSERT INTO api_tokens (name, token_hash, scopes, created_at, last_used_at, revoked_at, shared, expires_at, "
+        "issuer, issuer_url, issuer_key) VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?)",
+        (name, _token_hash(token), json.dumps(scopes, separators=(",", ":")), now, int(shared), expires_at, issuer,
+         issuer_url, issuer_key),
+    )
+    row = c.execute("SELECT * FROM api_tokens WHERE id=?", (cur.lastrowid,)).fetchone()
     return {"token": token, "record": _record(row)}
 
 
-def list_tokens(db: Store) -> list[dict]:
+def create_token(db: Store, name: str, scopes: list[str], *, now: float, shared: bool = False) -> dict:
+    """``shared``: the key also opens the other accounts that account.toml lists."""
+    clean_name = _validate_name(name)
+    clean_scopes = _validate_scopes(scopes)
+    if type(shared) is not bool:
+        raise TokenError("shared: must be true or false")
+    with db.tx() as c:
+        return _insert(c, clean_name, clean_scopes, now=now, shared=shared)
+
+
+def create_session(db: Store, *, name: str, role: str, issuer: str, issuer_url: str, issuer_key: int, nonce: str,
+                   ticket_expires_at: float, now: float, instead_of: str | None = None) -> dict | None:
+    """The key for a person who comes from the panel of another account, or None when this ticket was used before or
+    the key it was made with is closed.
+
+    ``instead_of``: the Authorization header of the browser tab. If it has such a key from an earlier visit, that one ends.
+    """
+    scopes = [scope for scope, its_role in ROLES.items() if its_role == role]
+    if not scopes:
+        return None
+    with db.tx() as c:
+        c.execute("DELETE FROM used_tickets WHERE expires_at < ?", (now - KEEP_EXPIRED_S,))
+        c.execute("DELETE FROM api_tokens WHERE expires_at < ?", (now - KEEP_EXPIRED_S,))
+        if c.execute("INSERT OR IGNORE INTO used_tickets (nonce, expires_at) VALUES (?, ?)",
+                     (nonce, ticket_expires_at)).rowcount != 1:
+            return None
+        if c.execute("SELECT 1 FROM closed_elsewhere WHERE issuer_url=? AND issuer_key=?",
+                     (issuer_url, issuer_key)).fetchone():
+            return None
+        c.execute("UPDATE api_tokens SET expires_at=? WHERE token_hash=? AND issuer IS NOT NULL AND expires_at>?",
+                  (now, _token_hash(_parse_bearer(instead_of) or ""), now))
+        return _insert(c, _validate_name(name), scopes, now=now, expires_at=now + SESSION_S, issuer=issuer,
+                       issuer_url=issuer_url, issuer_key=issuer_key)
+
+
+def end_sessions(db: Store, issuer_url: str, issuer_key: int, *, now: float) -> int:
+    """A key was closed in the account it belongs to: nobody stays here with it, and nobody comes in with it any more."""
+    with db.tx() as c:
+        c.execute("DELETE FROM closed_elsewhere WHERE at < ?", (now - KEEP_EXPIRED_S,))
+        c.execute("INSERT OR REPLACE INTO closed_elsewhere (issuer_url, issuer_key, at) VALUES (?, ?, ?)",
+                  (issuer_url, issuer_key, now))
+        return c.execute("UPDATE api_tokens SET expires_at=? WHERE issuer_url=? AND issuer_key=? AND expires_at>?",
+                         (now, issuer_url, issuer_key, now)).rowcount
+
+
+def is_live(row: sqlite3.Row | None, now: float) -> bool:
+    """Neither closed nor expired; the row needs revoked_at and expires_at."""
+    return row is not None and row["revoked_at"] is None and (row["expires_at"] is None or row["expires_at"] > now)
+
+
+def list_tokens(db: Store, *, now: float | None = None) -> list[dict]:
     rows = db.q(
-        "SELECT id, name, scopes, created_at, last_used_at, revoked_at "
-        "FROM api_tokens ORDER BY id"
+        "SELECT id, name, scopes, created_at, last_used_at, revoked_at, shared, expires_at, issuer "
+        "FROM api_tokens WHERE expires_at IS NULL OR expires_at > ? ORDER BY id",
+        (time.time() if now is None else now,),
     )
     return [_record(row) for row in rows]
 
@@ -118,6 +183,26 @@ def revoke_token(db: Store, token_id: int, *, now: float) -> bool:
             (now, token_id),
         )
         return cur.rowcount == 1
+
+
+def close_key(db: Store, token_id: int, *, now: float, visitor: bool) -> bool:
+    """revoke_token() for the panel, which cannot make a first key: somebody has to stay who can sign in as the owner.
+
+    ``visitor``: the caller came from another account and closes only such sign-ins.
+    """
+    with db.tx() as c:
+        row = c.execute("SELECT scopes, revoked_at, expires_at FROM api_tokens WHERE id=?", (token_id,)).fetchone()
+        if not is_live(row, now):
+            return False
+        if row["expires_at"] is None:
+            if visitor:
+                raise KeyKept("session_key")
+            others = c.execute("SELECT scopes FROM api_tokens WHERE id<>? AND revoked_at IS NULL AND expires_at IS NULL",
+                               (token_id,)).fetchall()
+            if "admin" in _load_scopes(row["scopes"]) and not any("admin" in _load_scopes(r["scopes"]) for r in others):
+                raise KeyKept("last_owner_key")
+        c.execute("UPDATE api_tokens SET revoked_at=? WHERE id=?", (now, token_id))
+        return True
 
 
 def _parse_bearer(authorization: object) -> str | None:
@@ -137,25 +222,33 @@ def _parse_bearer(authorization: object) -> str | None:
 
 
 def authenticate(db: Store, authorization: str | None, required: str, *, now: float) -> bool:
+    return identify(db, authorization, required, now=now) is not None
+
+
+def identify(db: Store, authorization: str | None, required: str, *, now: float) -> dict[str, Any] | None:
+    """Id, name and role of the calling key and what it may do in other accounts, or None when it may not do this."""
     if not isinstance(required, str) or required not in _SCOPE_IMPLIES:
-        return False
+        return None
     token = _parse_bearer(authorization)
     if token is None:
-        return False
+        return None
     digest = _token_hash(token)
     row = db.q1(
-        "SELECT id, scopes, revoked_at FROM api_tokens WHERE token_hash=?",
+        "SELECT id, name, scopes, revoked_at, shared, expires_at, issuer FROM api_tokens WHERE token_hash=?",
         (digest,),
     )
-    if row is None or row["revoked_at"] is not None:
-        return False
+    if not is_live(row, now):
+        return None
     granted = _load_scopes(row["scopes"])
     if not any(scope in _SCOPE_IMPLIES[required] for scope in granted):
-        return False
+        return None
     # Record usage only after the token, revocation and scope checks all pass.
     with db.tx() as c:
         cur = c.execute(
-            "UPDATE api_tokens SET last_used_at=? WHERE id=? AND revoked_at IS NULL",
-            (now, row["id"]),
+            "UPDATE api_tokens SET last_used_at=? WHERE id=? AND revoked_at IS NULL "
+            "AND (expires_at IS NULL OR expires_at>?)",
+            (now, row["id"], now),
         )
-        return cur.rowcount == 1
+        if cur.rowcount != 1:
+            return None
+    return {"id": row["id"], "name": row["name"], "role": ROLES[granted[-1]], "shared": bool(row["shared"]), "issuer": row["issuer"]}

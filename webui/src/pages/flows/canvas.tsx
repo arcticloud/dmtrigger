@@ -7,6 +7,7 @@ import {
 import '@xyflow/react/dist/style.css'
 import { ChartNoAxesColumn, Maximize, Minus, Plus, Redo2, Undo2, Workflow } from 'lucide-react'
 import { useFormat, useMessages } from '../../i18n'
+import { ownName } from '../../lib/base'
 import type { FlowNodeStats, FlowSpec, FlowStatsDetail } from '../../types'
 import type { Problem } from './checks'
 import { colorOf } from './kinds'
@@ -130,7 +131,7 @@ const edgeTypes = { line: LineEdge }
 /** Below this zoom ordinary text is too small to read. */
 const FAR = .74
 /** Flows whose cards were placed by hand are never rearranged on their own. */
-const placedKey = (id: string) => `dmtrigger-placed:${id}`
+const placedKey = (id: string) => ownName(`dmtrigger-placed:${id}`)
 
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 

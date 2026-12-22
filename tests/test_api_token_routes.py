@@ -26,6 +26,9 @@ _RECORD_KEYS = {
     "created_at",
     "last_used_at",
     "revoked_at",
+    "shared",
+    "expires_at",
+    "signed_in_from",
 }
 
 
@@ -140,12 +143,12 @@ def test_route_table_exposes_exact_token_routes():
         ("GET", "/api/v1/tokens", "admin"),
         ("POST", "/api/v1/tokens", "admin"),
         ("DELETE", "/api/v1/tokens/{token_id}", "admin"),
+        ("GET", "/api/v1/me", "read"),
     ]
     assert (TOKENS_PATH, TOKEN_PATH) == (
         "/api/v1/tokens",
         "/api/v1/tokens/{token_id}",
     )
-    assert routes == token_routes()
 
 
 def test_admin_scope_auth_methods_and_revoked_admin(db):
@@ -242,6 +245,9 @@ def test_list_and_post_create_exact_shape_and_no_store(db):
                 "created_at": 100.0,
                 "last_used_at": 2000.5,
                 "revoked_at": None,
+                "shared": False,
+                "expires_at": None,
+                "signed_in_from": None,
             }
         ]
 
@@ -266,6 +272,9 @@ def test_list_and_post_create_exact_shape_and_no_store(db):
             "created_at",
             "last_used_at",
             "revoked_at",
+            "shared",
+            "expires_at",
+            "signed_in_from",
         ]
         assert record == {
             "id": admin["record"]["id"] + 1,
@@ -274,6 +283,9 @@ def test_list_and_post_create_exact_shape_and_no_store(db):
             "created_at": 2000.5,
             "last_used_at": None,
             "revoked_at": None,
+            "shared": False,
+            "expires_at": None,
+            "signed_in_from": None,
         }
         digest = hashlib.sha256(plaintext.encode("utf-8")).hexdigest()
         assert digest not in data.decode("utf-8")

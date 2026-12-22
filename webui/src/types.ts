@@ -27,6 +27,8 @@ export interface Contact {
   optin: Optin
   tags: string[]
   fields: Record<string, unknown>
+  /** Only in the answer to a new tag or field value: a flow waits for it and was not started. */
+  flow_refused?: 'mailings_not_allowed'
 }
 
 export interface ContactInput {
@@ -86,6 +88,8 @@ export interface TriggerMatch {
   exclude?: string[]
   not_contains?: string[]
   media_ids?: string[]
+  /** Only the first post published after the flow. Excludes `media_ids`; comment_keyword only. */
+  next_media?: boolean
   /** Labels of links and ads, case-sensitive. An absent or empty list means any link or any ad. */
   ref?: string[]
   /** Only for ad_click. */
@@ -136,6 +140,16 @@ export interface UrlButton {
   type: 'url'
   title: string
   url: string
+  product?: undefined
+}
+
+/** A link button that leads to the payment page of a product, by its id. */
+export interface ProductButton {
+  id: string
+  type: 'url'
+  title: string
+  product: string
+  url?: undefined
 }
 
 export interface PostbackButton {
@@ -145,7 +159,7 @@ export interface PostbackButton {
   next: string
 }
 
-export type Button = UrlButton | PostbackButton
+export type Button = UrlButton | ProductButton | PostbackButton
 
 export interface ButtonsBlock {
   type: 'buttons'
@@ -254,6 +268,37 @@ export type FlowNodeSpec =
       next: string
       else?: string
     }
+  | {
+      type: 'ai_answer'
+      ui?: NodeUi
+      /** Wishes about the tone. */
+      instructions?: string
+      save_question_from?: 'last_message'
+      answered?: string
+      unsure?: string
+      failed?: string
+    }
+  | BookingNodeSpec
+export type AiExit = 'answered' | 'unsure' | 'failed'
+
+/** Offers free times of a service, or with `manage` shows the person their bookings. */
+export interface BookingNodeSpec {
+  type: 'booking'
+  ui?: NodeUi
+  service?: string
+  day_text?: string
+  time_text?: string
+  confirmed_text?: string
+  pending_text?: string
+  none_text: string
+  manage?: boolean
+  manage_text?: string
+  cancelled_text?: string
+  timeout_s?: number
+  booked: string
+  none?: string
+  timeout?: string
+}
 
 export interface FlowSpec {
   schema: 1
@@ -278,11 +323,37 @@ export interface FlowNodeStats {
   clicks: number
   errors: number
   buttons: Record<string, number>
+  /** People who opened a link of this message, all together and per button. */
+  opened?: number
+  links?: Record<string, number>
 }
 
 /** `GET /flows/{id}/stats`. */
 export interface FlowStatsDetail extends FlowStats {
+  /** People who opened at least one link of the flow. */
+  opened?: number
   nodes: Record<string, FlowNodeStats>
+}
+
+/** `null` when these versions of the flow have no such goal behind the split. */
+export interface VariantNumbers { people: number; reached: number | null; share: number | null }
+
+export interface VariantResult extends VariantNumbers {
+  versions: number[]
+  published_at: number
+  current: boolean
+  variants: (VariantNumbers & { index: number; weight: number; next: string })[]
+  enough: boolean
+  difference: 'unclear' | 'likely'
+}
+
+/** `GET /flows/{id}/variants/{node}`. */
+export interface VariantComparison {
+  node_id: string
+  goal: string
+  people: number
+  needed: { people: number; reached: number }
+  results: VariantResult[]
 }
 
 export interface FlowIssue extends ErrorDetail {
@@ -304,6 +375,8 @@ export interface Flow {
   active_version: number | null
   created_at: number
   updated_at: number
+  /** Published triggers with `match.next_media`; `media_id` is null until the post is out. */
+  next_media?: { trigger_id: string; since: number; media_id: string | null; bound_at: number | null }[]
 }
 
 export interface Version {
@@ -320,6 +393,14 @@ export interface SimulationInput {
   seed?: number
   now?: number
   presses?: string[]
+  /** Overrides the saved working hours for the whole simulation. */
+  account?: { is_open?: boolean }
+  /** Links the person opens, by `<step id>.<button id>`. */
+  links?: Record<string, boolean>
+  /** Products the person has paid for, by id. */
+  payments?: Record<string, boolean>
+  /** How each AI answer ends, in order. The test never asks the model. */
+  ai_exits?: AiExit[]
 }
 
 export type RunState =
@@ -344,6 +425,7 @@ export interface SimulationMessage {
   delivery: string
   text: string
   buttons: Record<string, unknown>[]
+  quick_replies?: { id: string; title: string }[]
 }
 
 export interface Simulation {
@@ -438,6 +520,7 @@ export type FailureReason =
   | 'thread_refused'
   | 'rejected'
   | 'not_sent'
+  | 'too_long'
   | 'internal_error'
 
 export interface Note {
@@ -474,7 +557,7 @@ export interface Subscription {
   /** Why a failed one ended. */
   reason?: SubscriptionFailure | null
 }
-export type SubscriptionFailure = 'window_closed' | 'rejected' | 'unconfirmed' | 'not_connected' | 'opted_out' | 'sequence_off' | 'not_sent'
+export type SubscriptionFailure = 'window_closed' | 'rejected' | 'unconfirmed' | 'not_connected' | 'opted_out' | 'sequence_off' | 'mailings_not_allowed' | 'not_sent'
 
 export interface ContactSubscription extends Subscription {
   sequence_name: string
@@ -505,6 +588,7 @@ export interface Broadcast {
   scheduled_at?: number | null
   started_at?: number | null
   finished_at?: number | null
+  reason?: 'mailings_not_allowed' | null
   stats?: Record<string, number>
 }
 
@@ -529,10 +613,13 @@ export interface Event {
 export interface TokenRecord {
   id: number
   name: string
-  scopes: ('read' | 'write' | 'admin')[]
+  scopes: ('read' | 'operator' | 'write' | 'admin')[]
   created_at: number
   last_used_at?: number | null
   revoked_at?: number | null
+  shared?: boolean
+  expires_at?: number | null
+  signed_in_from?: string | null
 }
 
 export interface Overview {
@@ -549,6 +636,8 @@ export interface Overview {
     clicks: number
     errors: number
   }[]
+  /** By flow id: people who opened a link, and how many of them started the flow in the same period. */
+  opened?: Record<string, { people: number; of_started: number }>
 }
 
 /** One bucket of `GET /analytics/timeseries`. */
@@ -564,7 +653,8 @@ export interface TimePoint {
 /** `GET /connection`. */
 export interface Connection {
   connected: boolean
-  login: 'instagram' | 'facebook'
+  /** `server`: a messenger other than Instagram, whose token lies in the credentials directory. */
+  login: 'instagram' | 'facebook' | 'server'
   username: string | null
   ig_user_id: string | null
   /** Account whose data is still stored although it is not the connected one. */
@@ -579,6 +669,8 @@ export interface Connection {
   dry_run: boolean
   /** The first flow message a person gets ends with a line about the program. */
   signature?: boolean
+  /** Link buttons of flows lead through the server, so opened links are counted. */
+  track_links?: boolean
   app_configured: boolean
   problems: { code: string; message: string }[]
 }
@@ -620,3 +712,61 @@ export interface MessagingProfileInput {
   starters: { id?: string; question: string; flow_id: string }[]
   menu: ({ id?: string; type: 'flow'; title: string; flow_id: string } | { id?: string; type: 'url'; title: string; url: string })[]
 }
+
+export type Weekday = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun'
+/** GET /hours answers null while no hours are set. An end earlier than its start is in the next day. */
+export interface Hours {
+  timezone: string
+  days: Record<Weekday, [string, string][]>
+  /** Null when the server has no data about the time zone any more. */
+  open_now: boolean | null
+}
+export interface HoursInput { timezone: string; days: Partial<Record<Weekday, string[][]>> }
+
+/** Something people can book. `duration`, `step`, `break`, `notice` and `reminders` are minutes. */
+export interface BookingServiceInput {
+  title: string
+  duration: number
+  step: number
+  break: number
+  notice: number
+  days_ahead: number
+  seats: number
+  /** Null takes the working hours of the account. */
+  hours: HoursInput | null
+  /** Other hours for single dates; an empty list closes the day. */
+  exceptions: Record<string, string[][]>
+  confirm: boolean
+  reminders: number[]
+  confirmed_text: string
+  cancelled_text: string
+  reminder_text: string
+}
+export interface BookingService extends Omit<BookingServiceInput, 'hours' | 'exceptions'> {
+  id: string
+  hours: Pick<Hours, 'timezone' | 'days'> | null
+  exceptions: Record<string, [string, string][]>
+  /** Null while there are no hours to take the times from. */
+  timezone: string | null
+  upcoming: number
+}
+export type BookingState = 'pending' | 'confirmed' | 'cancelled' | 'done'
+/** A visit of a person or a time the owner has closed. */
+export interface Booking {
+  id: number
+  service: string
+  title: string
+  timezone: string
+  kind: 'visit' | 'block'
+  contact: { id: string; username: string | null; first_name: string | null } | null
+  starts_at: number
+  ends_at: number
+  state: BookingState
+  created_at: number
+  note: string | null
+  run_id: number | null
+  reminders: { minutes: number; at: number; state: 'planned' | 'window_closed' | 'sent' | 'unconfirmed' | 'not_sendable' | 'not_sent' }[]
+}
+/** What the person hears about a decision of the owner. */
+export type BookingNotice = 'queued' | 'window_closed' | 'stopped' | 'no_text' | 'not_sendable' | 'nobody'
+export interface BookingFeed { available: boolean; url: string | null }

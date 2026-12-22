@@ -6,11 +6,15 @@ import operator
 import re
 
 _TEMPLATE = re.compile(r"\{\{\s*([^{}\s]+)\s*\}\}")
+_NAME = r"\{\{\s*(contact\.(?:first_name|username))\s*\}\}"
+_NAME_FIRST = re.compile(rf"^([^\S\n]*){_NAME}\s*,\s*(\S?)", re.MULTILINE)
+_NAME_AFTER_COMMA = re.compile(rf"\s*,\s*{_NAME}")
 _FIELD_KEY = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,63}")
 _CONTEXT_KEYS = {
     "contact": frozenset(("username", "first_name", "email", "ig_id", "tags", "optin", "is_follower")),
     "message": frozenset(("text",)),
     "trigger": frozenset(("media_id", "ref", "ad_id")),
+    "account": frozenset(("is_open",)),
 }
 _MISSING = object()
 _ORDER = {"gt": operator.gt, "gte": operator.ge, "lt": operator.lt, "lte": operator.le}
@@ -24,6 +28,8 @@ def _resolve(path: str, context: dict) -> object:
         return _MISSING
     if root in ("field", "flow"):
         allowed = _FIELD_KEY.fullmatch(key) is not None
+    elif root in ("link", "booking", "payment"):
+        allowed = True                          # `link` and `payment` are filled for conditions only; the validator knows the paths
     else:
         allowed = key in _CONTEXT_KEYS.get(root, ())
     values = context.get(root)
@@ -42,6 +48,16 @@ def render(template: str, context: dict) -> str:
         return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
 
     return _TEMPLATE.sub(replace, template)
+
+
+def render_text(template: str, context: dict) -> str:
+    """`render` for what a person reads. Not every messenger tells the name, so the comma beside an unknown one goes too:
+    "{{contact.first_name}}, what next?" becomes "What next?", and "Hi, {{contact.first_name}}!" becomes "Hi!"."""
+    def known(path: str) -> bool:
+        return _resolve(path, context) not in (_MISSING, None, "")
+
+    template = _NAME_FIRST.sub(lambda m: m[0] if known(m[2]) else m[1] + m[3].upper(), template)
+    return render(_NAME_AFTER_COMMA.sub(lambda m: m[0] if known(m[1]) else "", template), context)
 
 
 def complete(template: str, context: dict) -> bool:

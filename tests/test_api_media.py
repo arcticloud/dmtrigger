@@ -52,9 +52,9 @@ def panel(tmp_path):
                              routes=media_routes(MediaFeed(graph, store, clock=clock)))
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
     thread.start()
-    keys = {scope: create_token(store, scope, [scope], now=1.0)["token"] for scope in ("read",)}
+    keys = {scope: create_token(store, scope, [scope], now=1.0)["token"] for scope in ("read", "operator", "write")}
 
-    def get(query="", token=keys["read"]):
+    def get(query="", token=keys["write"]):
         conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
         try:
             conn.request("GET", "/api/v1/media" + query, headers={"Authorization": f"Bearer {token}"})
@@ -67,7 +67,7 @@ def panel(tmp_path):
             conn.close()
 
     try:
-        yield SimpleNamespace(get=get, calls=calls, clock=clock, script=script, graph=graph, store=store)
+        yield SimpleNamespace(get=get, keys=keys, calls=calls, clock=clock, script=script, graph=graph, store=store)
     finally:
         server.shutdown()
         server.server_close()
@@ -104,6 +104,12 @@ def test_pages_are_remembered_for_a_minute_per_account(panel):
     panel.graph.use("another-token", "17841400000000001")
     panel.get()
     assert len(panel.calls) == 4 and "17841400000000001" in panel.calls[3][1]
+
+
+def test_a_key_that_changes_no_flows_does_not_spend_the_requests_to_meta(panel):
+    for scope in ("read", "operator"):
+        assert panel.get("?limit=7", panel.keys[scope])[0] == 403
+    assert panel.calls == []
 
 
 def test_the_last_page_has_no_next(panel):

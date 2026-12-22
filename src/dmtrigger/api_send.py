@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-from . import analytics
+from . import analytics, mailings
 from .api import APIError, Request, Response, Route, json_ok
 from .api_contacts import _api_error, _reject_unknown_query
 from .contacts import ContactError, _check_id, opted_out
@@ -43,10 +43,11 @@ def _send(req: Request) -> Response:
                 raise ContactError("not_found", "Contact not found")
             if opted_out(c, contact_id) or is_paused(c, contact_id, now=req.now):
                 raise ContactError("conflict", "Contact is not eligible for automation")
+            mailings.check_start(c, contact_id, now=req.now)
             deadline = _window_deadline(c, contact_id, req.now)
             if "flow_id" in intent:
                 flow_id = intent["flow_id"]
-                run_id = start(c, flow_id=flow_id, contact_id=contact_id, now=req.now,
+                run_id = start(c, flow_id=flow_id, contact_id=contact_id, now=req.now, outside=True,
                                event={"id": "api:" + hashlib.sha256(key.encode()).hexdigest(),
                                       "type": "api", "at": req.now, "contact_id": contact_id})
                 if run_id is None:
@@ -66,6 +67,8 @@ def _send(req: Request) -> Response:
                              meta={"fingerprint": fingerprint, "result": result})
     except ContactError as exc:
         raise _api_error(exc) from None
+    except mailings.Refused as exc:
+        raise APIError(409, exc.code, str(exc)) from None
     except SequenceError as exc:
         raise APIError(409 if exc.code == "conflict" else 422, exc.code, str(exc)) from None
     req.wake()

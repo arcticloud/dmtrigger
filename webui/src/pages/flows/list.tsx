@@ -1,15 +1,18 @@
 /** The list of flows. */
 import { useState } from 'react'
-import { CircleStop, Copy, EllipsisVertical, Plus, Search, Trash2, Workflow } from 'lucide-react'
+import { CircleStop, Copy, Download, EllipsisVertical, FolderOpen, Plus, Search, Trash2, Workflow } from 'lucide-react'
 import { ApiError, call, request } from '../../client'
 import { useCommon, useFormat, useLang, useMessages } from '../../i18n'
+import { useChannel } from '../../lib/channel'
 import { useErrorText, useResource } from '../../lib/data'
+import { useRole } from '../../lib/role'
 import { go, href } from '../../lib/router'
 import type { Field, Flow, FlowSpec } from '../../types'
 import { Badge, Button, Dialog, Empty, IconButton, Input, Menu, Notice, PageHead, Skeleton, useFeedback } from '../../ui'
 import { Gallery, Setup } from './gallery'
 import { triggerIcon } from './kinds'
 import { RegistryProvider, useRegistry } from './registry'
+import { M as SHARE, useDownloadFlow, useOpenFlow } from './share'
 import { blankFlow, freshId, sealDraft } from './spec'
 import type { Built, Template } from './templates'
 import { M } from './text'
@@ -46,19 +49,24 @@ export function FlowList() {
 
 function View({ flows }: { flows: ReturnType<typeof useResource<Flow[]>> }) {
   const t = useMessages(M)
+  const { has_comments } = useChannel()
+  const { canEdit } = useRole()
   const common = useCommon()
   const format = useFormat()
   const { lang } = useLang()
   const errorText = useErrorText()
   const { toast, confirm } = useFeedback()
   const { create, busy } = useCreateFlow()
+  const share = useMessages(SHARE)
+  const download = useDownloadFlow()
+  const file = useOpenFlow()
   const [query, setQuery] = useState('')
   const [picking, setPicking] = useState(false)
   const [chosen, setChosen] = useState<Template | null>(null)
   const named = (flow: Flow) => flow.name.trim() || t.untitled
   const list = [...flows.data ?? []].sort((a, b) => b.updated_at - a.updated_at).filter((flow) => named(flow).toLocaleLowerCase(lang).includes(query.trim().toLocaleLowerCase(lang)))
   const numbers = flows.data?.some((flow) => flow.stats) ?? false
-  const gallery = <Gallery busy={busy} onBlank={() => void create(blankFlow(t.untitled), 'blank')} onPick={(template) => { setPicking(false); setChosen(template) }} />
+  const gallery = <Gallery busy={busy ?? (file.busy ? 'file' : null)} onFile={file.pick} onBlank={() => void create(blankFlow(t.untitled), 'blank')} onPick={(template) => { setPicking(false); setChosen(template) }} />
   const remove = async (flow: Flow) => {
     if (!await confirm({ title: t.removeTitle, text: t.removeText(named(flow)), action: t.remove, danger: true })) return
     try { await request('DELETE', `/flows/${encodeURIComponent(flow.id)}`); flows.setData((all) => all?.filter((item) => item.id !== flow.id)); toast(t.removed) } catch (error) { toast(errorText(error), 'danger') }
@@ -74,10 +82,11 @@ function View({ flows }: { flows: ReturnType<typeof useResource<Flow[]>> }) {
   const empty = flows.data?.length === 0
   return (
     <div className="page flows">
-      <PageHead title={t.flows} hint={t.flowsHint}>{!empty && <Button variant="primary" icon={Plus} onClick={() => setPicking(true)}>{t.newFlow}</Button>}</PageHead>
+      <PageHead title={t.flows} hint={has_comments ? t.flowsHint : t.flowsHintChat}>{canEdit && !empty && <><Button icon={FolderOpen} busy={file.busy} onClick={file.pick}>{share.open}</Button><Button variant="primary" icon={Plus} onClick={() => setPicking(true)}>{t.newFlow}</Button></>}</PageHead>
+      {file.input}
       {flows.error !== undefined && !flows.data ? <Notice tone="danger" action={<Button size="s" onClick={flows.reload}>{common.retry}</Button>}>{t.loadFailed} {errorText(flows.error)}</Notice>
         : !flows.data ? <div className="flows__list" aria-busy>{[0, 1, 2].map((row) => <div key={row} className="flow-row flow-row--loading"><Skeleton height={38} width={38} /><div className="stack stack--tight"><Skeleton width={190} /><Skeleton width={120} height={12} /></div><Skeleton width={220} /><Skeleton width={140} /></div>)}</div>
-          : empty ? <section className="flows__first"><h2>{t.emptyTitle}</h2><p className="muted">{t.emptyText}</p>{gallery}</section>
+          : empty ? !canEdit ? <Empty icon={Workflow} title={t.noFlowsYet} /> : <section className="flows__first"><h2>{t.emptyTitle}</h2><p className="muted">{t.emptyText}</p>{gallery}</section>
             : <>
               {flows.data.length > 5 && <div className="flows__search"><Input icon={Search} value={query} placeholder={t.searchFlows} aria-label={t.searchFlows} onChange={(event) => setQuery(event.target.value)} /></div>}
               {!list.length ? <Empty icon={Workflow} title={t.nothingFound} /> : (
@@ -90,7 +99,7 @@ function View({ flows }: { flows: ReturnType<typeof useResource<Flow[]>> }) {
                       <div className="flow-row__state"><Badge tone={flow.status === 'live' ? 'ok' : undefined}>{t[flow.status]}</Badge></div>
                       {numbers && <div className="flow-row__numbers">{flow.stats && flow.stats.runs > 0 ? <><span><b>{format.number(flow.stats.runs)}</b> {t.people(flow.stats.runs)}</span><span><b>{format.number(flow.stats.clicks)}</b> {t.taps(flow.stats.clicks)}</span></> : <span className="faint">{t.noRuns}</span>}</div>}
                       <span className="flow-row__when">{format.ago(flow.updated_at)}</span>
-                      <Menu items={[{ label: t.duplicate, icon: Copy, onSelect: () => void create({ ...flow.draft, id: freshId('flow'), name: t.copyOf(named(flow)).slice(0, 120) }, flow.id).then((copy) => copy && toast(t.duplicated)) }, ...(flow.status === 'live' ? [{ label: t.stop, icon: CircleStop, onSelect: () => void stop(flow) }] : []), { label: t.remove, icon: Trash2, danger: true, onSelect: () => void remove(flow) }]}
+                      <Menu items={[...(canEdit ? [{ label: t.duplicate, icon: Copy, onSelect: () => void create({ ...flow.draft, id: freshId('flow'), name: t.copyOf(named(flow)).slice(0, 120) }, flow.id).then((copy) => copy && toast(t.duplicated)) }] : []), { label: share.download, icon: Download, onSelect: () => void download(flow.id) }, ...(canEdit && flow.status === 'live' ? [{ label: t.stop, icon: CircleStop, onSelect: () => void stop(flow) }] : []), ...(canEdit ? [{ label: t.remove, icon: Trash2, danger: true, onSelect: () => void remove(flow) }] : [])]}
                         trigger={(props) => <IconButton label={`${t.more}: ${named(flow)}`} icon={EllipsisVertical} size="s" {...props} />} />
                     </li>))}
                 </ul>)}

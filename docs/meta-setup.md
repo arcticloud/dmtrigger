@@ -213,10 +213,113 @@ then accepts both. With the systemd unit in `deploy/`, also add
 | `public_url` | The public HTTPS address of port 8701. |
 | `panel_url` | Where the browser returns to after the login. |
 | `username`, `ig_user_id` | Optional. Only this account can be connected. |
+| `[panel]` `accounts` | The panels of your other accounts, for the switcher in the menu. See "Several accounts in one panel" below. |
 | `dry_run` | `true` records messages as sent without sending them to Instagram. |
 | `signature` | `true` adds the line "Answered by DM Trigger" under the first flow message a person gets, once per person. `init` writes `true`; without the line in the file it is off. |
+| `track_links` | `true` counts how many people open the links on the buttons of your flows. The button then leads to `<public_url>/r/...`, which sends the person on to your address. Needs `public_url`, and the web server has to pass this path to port 8701 as well. Off by default. See "Counted links" below. |
 | `retention_days` | Messages and personal events older than this are removed. Default 365, 0 keeps them. See `PRIVACY.md`. |
 | `[limits]` `dms_per_hour`, `campaign_dms_per_hour` | Highest number of DMs per hour for answers (600) and for broadcasts and sequences (200). 0 means no limit. |
+| `[limits]` `hide_comments_per_hour` | Highest number of spam comments hidden per hour (60). 0 means no limit. |
+| `[ai]` | The model for the flow step "AI answer". Without this table the step is off. See [ai-answers.md](ai-answers.md). |
+
+### Several accounts in one panel
+
+Every account runs as its own service, with its own `account.toml`, database, ports and keys. If one of them stops, the
+others go on. The panels can still know about each other: then the name of the account at the top of the menu becomes a
+switcher, and one key opens all of them. This works for every messenger.
+
+1. Set up the second account as a separate service on the same server. It needs its own `name`, `listen_port` and
+   `[control]` `port`, for example 8711 and 8712. With Docker, use a second copy of this folder under
+   another name, because Docker tells the services apart by the folder, and change the ports in its `compose.yaml` to `127.0.0.1:8711:8701` and `127.0.0.1:8712:8702`; `account.toml` keeps 8701 and 8702 there.
+2. Write into every `account.toml` under which address you open this panel in the browser, and add the same list to all
+   of them:
+
+   ```toml
+   panel_url = "http://127.0.0.1:8702"       # in the second account: "http://127.0.0.1:8712"
+
+   [panel]
+   accounts = [
+       {name = "Shop", url = "http://127.0.0.1:8702"},
+       {name = "Shop in Telegram", url = "http://127.0.0.1:8712"},
+   ]
+   ```
+
+   `panel_url` belongs above the first line in square brackets. An address starts with `https://`. Only an address on
+   your own computer, as with an SSH tunnel, may start with `http://`. With a tunnel, open one port per account:
+   `ssh -L 8702:127.0.0.1:8702 -L 8712:127.0.0.1:8712 you@your-server`.
+3. Create one secret and give the same file to every account. With it the services recognise each other:
+
+   ```sh
+   (umask 077 && openssl rand -hex 32 > panel_secret)
+   ```
+
+   With Docker, copy it into the folder `credentials/` of every account, with the same owner and permissions as the
+   other files there. If other users of the computer can read or change the file, the service does not start and says so.
+   With the systemd unit in `deploy/`, copy it to `/etc/dmtrigger/secrets/NAME/panel_secret` of every account, readable by root
+   only. `deploy/install.sh` has put an empty file there, which means that nobody comes in from other accounts.
+4. Restart all accounts and create a key that works in all of them. The first one is made on the server, in one of the
+   accounts, because the owner of a single account must not be able to open the others:
+
+   ```sh
+   docker compose exec dmtrigger dmtrigger --socket /run/dmtrigger/admin.sock token create me --scope admin --shared
+   ```
+
+   Sign in with this key. The switcher now takes you to the other accounts without asking for a key. For other people you
+   can now create such keys in the panel: **Settings > Access keys**, the box **Works in all accounts**. The box appears
+   only for those who have signed in with such a key themselves.
+
+Without step 3, or with a key that does not have this mark, the switcher still shows the other accounts, but each one
+asks for its own key.
+
+What you should know about such a key:
+
+- In the other account you have the same role as here. You stay signed in there for at most 12 hours, and the list of
+  keys shows it as "signed in from" with the name of the account you came from. It can be closed there at any time.
+- Closing the key also ends what it has opened in the other accounts. Their servers are told directly, at the addresses in
+  the list. If one of them does not answer, the panel names it and says until when somebody can stay signed in there. You
+  can tell it again from there, or close the sign-in in the list of keys of that account.
+- With Docker and addresses that start with `http://127.0.0.1`, the services cannot reach each other, because every
+  container has its own 127.0.0.1. The panel then names the other accounts every time, and you close the sign-ins there
+  yourself. With `https://` addresses this works.
+- Whoever comes from another account can neither create keys there nor close the keys of that account, whatever the role.
+- An account lets people in only from the accounts in its own list. Without a list nobody comes in from another account.
+- The last owner key of an account cannot be closed in the panel. On the server, `token revoke` closes it.
+- Whoever can read `panel_secret` can sign in to every account that has it, as the owner. Use it only for accounts of
+  one owner.
+
+If a panel has an address with a path, for example `https://example.com/shop/`, your web server has to remove the path
+before it passes the request on, and has to send `/shop` to `/shop/`. With Caddy:
+
+```
+example.com {
+    redir /shop /shop/
+    handle_path /shop/* {
+        reverse_proxy 127.0.0.1:8702
+    }
+}
+```
+
+When switching ends at the sign-in page of the other account, look into its log. It says why the sign-in was refused:
+usually `panel_secret` is different, or `panel_url` of that account is not the address in the lists. If the accounts run on
+different computers, their clocks may differ by half a minute at most.
+
+### Bookings in your calendar
+
+**Settings > Bookings** can create an address like `<public_url>/bookings/feed/....ics` for Google Calendar, Apple Calendar or
+Outlook. It needs `public_url`, and the web server has to pass this path to port 8701. The calendar contains times and
+titles of services, no people. Whoever has the address can read it, so create a new one if it got into wrong hands.
+
+### Counted links
+
+- Only the link buttons of flows are counted. Code words added with `word add`, broadcasts and sequences keep direct
+  links.
+- When a person forwards the message, whoever opens the link there counts as the person who got the message.
+- A link works for one year after it was sent and only while the bot runs. When `retention_days` is over, the link
+  loses its connection to the person. It keeps working until it is a year old and holds no personal data.
+- The addresses of messages that were never delivered are removed after a year too.
+- Previews and pages that a browser loads in advance do not count, and neither do presses of the same link within
+  three seconds.
+- The condition **Opened the link** in a flow uses the same count. Without it everybody goes to "Otherwise".
 
 ## Accounts that already use a Facebook Login token
 

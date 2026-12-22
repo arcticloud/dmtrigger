@@ -83,7 +83,7 @@ class Person:
 def choose_posts(person: Person) -> None:
     """Posts are chosen by picture, by words of the caption, by a link or by the number."""
     page = person.page
-    page.get_by_role("button", name="Only the ones I choose").click()
+    page.get_by_role("button", name="The ones I choose").click()
     page.get_by_role("button", name="Choose posts").click()
     posts, search = page.locator("dialog[open] button.post"), page.locator("dialog[open] input[type=search]")
     expect(posts).to_have_count(12)
@@ -208,13 +208,13 @@ def rearrange(person: Person) -> None:
 def rehearse(person: Person) -> None:
     page = person.page
     page.get_by_role("button", name="Test", exact=True).click()
-    tap = page.locator(".chat__tap[data-live]", has_text="Send it to me")
+    tap = page.locator(".say__tap[data-live]", has_text="Send it to me")
     expect(tap).to_be_visible(timeout=10_000)
     person.shot("test-start")
     tap.click()
-    expect(page.locator(".chat")).to_contain_text("5 seconds later", timeout=10_000)
-    expect(page.locator(".chat")).to_contain_text("Here it is.", timeout=10_000)
-    expect(page.locator(".chat")).to_contain_text("The conversation ends here.", timeout=10_000)
+    expect(page.locator(".say")).to_contain_text("5 seconds later", timeout=10_000)
+    expect(page.locator(".say")).to_contain_text("Here it is.", timeout=10_000)
+    expect(page.locator(".say")).to_contain_text("The conversation ends here.", timeout=10_000)
     person.shot("test-end")
     page.locator(".tester").get_by_role("button", name="Close").click()
 
@@ -222,7 +222,7 @@ def rehearse(person: Person) -> None:
 def open_new(page: Page, spec: dict) -> None:
     """A flow that came through the API, opened in the builder."""
     status = page.evaluate("""(spec) => fetch('/api/v1/flows', { method: 'POST', body: JSON.stringify(spec), headers: {
-        'Content-Type': 'application/json', Authorization: `Bearer ${sessionStorage.getItem('dmtrigger-key')}` } }).then((reply) => reply.status)""",
+        'Content-Type': 'application/json', Authorization: `Bearer ${sessionStorage.getItem('dmtrigger-key:/')}` } }).then((reply) => reply.status)""",
         {"schema": 1, **spec})
     assert status == 201, status
     page.goto(page.url.split("#")[0] + f"#/flows/{spec['id']}")
@@ -238,7 +238,7 @@ def rehearse_live(page: Page, shot) -> None:
              "here": {"type": "message", "blocks": [{"type": "text", "text": "Here it is."}], "next": "end"}, "end": {"type": "end"}}
     open_new(page, {"id": "on_air", "name": "On air", "entry": "start", "variables": {}, "triggers": words, "nodes": steps})
     page.get_by_role("button", name="Test", exact=True).click()
-    chat, tap = page.locator(".chat"), page.locator(".chat__tap[data-live]")
+    chat, tap = page.locator(".say"), page.locator(".say__tap[data-live]")
     expect(chat).to_contain_text("Look in your messages", timeout=10_000)
     page.locator(".tester__start select").select_option("live")
     expect(chat).to_contain_text("commented on your live", timeout=10_000)
@@ -279,7 +279,7 @@ def come_from_outside(page: Page, shot) -> None:
     page.keyboard.press("Enter")
     shot("ad")
     page.get_by_role("button", name="Test", exact=True).click()
-    chat, start = page.locator(".chat"), page.locator(".tester__start select")
+    chat, start = page.locator(".say"), page.locator(".tester__start select")
     expect(chat).to_contain_text("Opened your link: Summer_26", timeout=10_000)
     expect(chat).to_contain_text("You came with Summer_26.", timeout=10_000)
     start.select_option(index=1)
@@ -466,6 +466,50 @@ def meet_somebody_else(page: Page, link: str) -> None:
     other.close()
 
 
+def behind_another_server(page: Page, link: str, change) -> Page:
+    """The panel in a new window, with a changed answer about the messenger."""
+    other = page.context.new_page()
+
+    def answer(route) -> None:
+        reply = route.fetch()
+        body = reply.json()
+        change(body["data"])
+        route.fulfill(response=reply, json=body)
+    other.route("**/api/v1/channel", answer)
+    other.goto(link)
+    expect(other.locator(".rail__item").first).to_be_visible()
+    return other
+
+
+def actions_offered(page: Page, flow: str) -> list[str]:
+    open_new(page, {"id": flow, "name": flow, "entry": "start", "variables": {}, "triggers": [], "nodes": {
+        "start": {"type": "start", "next": "act"}, "act": {"type": "action", "actions": [], "next": "end"}, "end": {"type": "end"}}})
+    page.locator('.step[data-kind="action"]').click()
+    expect(page.locator('[data-action="add_tag"]')).to_be_visible()
+    return page.locator("[data-action]").evaluate_all("(all) => all.map((one) => one.dataset.action)")
+
+
+def without_mailings(page: Page, link: str) -> None:
+    """Nobody can be added to a sequence there, but a flow may still take a person out of one."""
+    other = behind_another_server(page, link, lambda channel: channel.update(allows_mailings=False))
+    expect(other.get_by_role("link", name="Sequences")).to_have_count(0)
+    offered = actions_offered(other, "no_mailings")
+    assert "unsubscribe_sequence" in offered and "subscribe_sequence" not in offered, offered
+    other.close()
+
+
+def behind_an_older_server(page: Page, link: str) -> None:
+    """A server that does not know the newer fields yet behaves like Instagram, and nothing disappears."""
+    def forget(channel: dict) -> None:
+        for field in ("allows_mailings", "link_label_max", "can_hide_comments", "site_chat"):
+            channel.pop(field, None)
+    other = behind_another_server(page, link, forget)
+    for name in ("Broadcasts", "Sequences"):
+        expect(other.get_by_role("link", name=name)).to_be_visible()
+    assert "subscribe_sequence" in actions_offered(other, "older_server")
+    other.close()
+
+
 def main() -> None:
     options = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     options.add_argument("--shots", type=Path)
@@ -514,6 +558,8 @@ def main() -> None:
             lose_a_sequence(page, person.shot)
             come_from_outside(page, person.shot)
             stop_halfway(page)
+            without_mailings(page, link)
+            behind_an_older_server(page, link)
             assert not complaints, complaints
             meet_somebody_else(page, link)
             meet_the_future(page, person.shot)

@@ -207,7 +207,7 @@ def test_damaged_token_file_fails_closed(make, tmp_path):
     assert env.c.status()["connected"] and "token_file_invalid" not in codes(env)
 
 
-@pytest.mark.parametrize("spoil", ["reused", "unknown", "missing", "expired", "revoked", "read_only"])
+@pytest.mark.parametrize("spoil", ["reused", "unknown", "missing", "expired", "key expired", "revoked", "read_only"])
 def test_state_is_single_use_fresh_and_bound_to_a_live_admin_token(make, spoil):
     env = make()
     query = {"state": state_of(env.c.start(env.token_id)), "code": "auth-code"}
@@ -220,6 +220,9 @@ def test_state_is_single_use_fresh_and_bound_to_a_live_admin_token(make, spoil):
         del query["state"]
     elif spoil == "expired":
         env.clock.advance(601)
+    elif spoil == "key expired":
+        with env.store.tx() as c:
+            c.execute("UPDATE api_tokens SET expires_at=?", (env.clock(),))
     elif spoil == "revoked":
         revoke_token(env.store, env.token_id, now=env.clock())
     else:
@@ -554,7 +557,7 @@ def test_full_login_over_http(served):
     status, _, raw = served.api("GET", "", "read")
     data = json.loads(raw)["data"]
     assert data["connected"] and set(data) == {"connected", "login", "username", "ig_user_id", "token_expires_at",
-                                               "scopes", "webhook", "dry_run", "signature", "app_configured", "problems",
+                                               "scopes", "webhook", "dry_run", "signature", "track_links", "app_configured", "problems",
                                                "previous_username"}
     assert not any(s in raw.decode() for s in SENSITIVE)
     status, _, raw = served.api("POST", "/refresh", "admin")
@@ -580,7 +583,8 @@ def test_webhook_listener_serves_handshake_events_and_forms(served):
         assert served.hook("GET", f"{prefix}/meta/deletion-status?code={code}")[0] == 200
         assert served.hook("POST", prefix + "/meta/deauthorize", form(signed()))[0] == 200
     assert served.hook("POST", "/meta/deauthorize", form(signed(secret="wrong")))[0] == 403
-    assert served.hook("POST", "/meta/deauthorize", b"x" * (MAX_FORM + 1))[0] == 413
+    # only announced: Windows may drop the answer when the server closes over a body it has not read
+    assert served.hook("POST", "/meta/deauthorize", b"", {"Content-Length": str(MAX_FORM + 1)})[0] == 413
     assert served.hook("GET", "/meta/deauthorize")[0] == 403
     assert served.hook("GET", "/connect/callback")[0] == 400
 

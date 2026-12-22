@@ -4,12 +4,13 @@ from __future__ import annotations
 import re
 from uuid import uuid4
 
-from . import analytics
+from . import analytics, booking, links, payments, variants
 from .contacts import ContactError
 from .delivery import enqueue
 from .flow_runs import MAX_STEPS, _STEP_LIMIT_ERROR
 from .flow_spec import TEXT_BUTTONS_CHARS, TEXT_PLAIN_BYTES
 from .inbox import _TAKEOVER_KEY, _dump_run_data, _load_run_data
+from .window import dm_window
 
 MAX_UNANSWERED = 20          # flow DMs in a row to a person who does not write or tap anything
 SIGNATURE_KEY = "signature"  # account_state: the setting of the account, written by the engine at start
@@ -40,8 +41,8 @@ def queue_send(c, kind, contact_id, run_id, params, deadline, dedupe_key, *, now
 
 
 def queue_message(c, run_id, flow_id, contact_id, node_id, steps, data,
-                  spec, context, effect, successor, *, seed, now, question=None):
-    from .flow import DM_WINDOW, LIVE_REPLY_WINDOW, PRIVATE_REPLY_WINDOW
+                  spec, context, effect, successor, *, seed, now, question=None, timeout_s=None):
+    from .flow import LIVE_REPLY_WINDOW, PRIVATE_REPLY_WINDOW
     from .runtime import evaluate
 
     kind = {"dm": "send_dm", "private_reply": "send_private",
@@ -49,13 +50,19 @@ def queue_message(c, run_id, flow_id, contact_id, node_id, steps, data,
     event = data["event"]
     params = {"text": effect["text"], "buttons": [], "author_type": "automation",
               "node_id": node_id}
+    if effect.get("ai_note"):
+        params["ai_note"] = True               # said once per person: see ai_answers._with_notice
+    if effect.get("ai"):
+        params["ai_asked_at"] = context["ai"]["asked_at"]     # a person's reply after that drops it: ai_answers.stale
+    if effect.get("booking"):
+        params["booking"] = effect["booking"]  # a visit in another state by then drops it: booking.changed
     if kind == "send_dm":
         last_action = context["contact"].get("last_user_action_at") or 0
         if c.execute("SELECT COUNT(*) FROM jobs WHERE contact_id=? AND kind='send_dm' AND run_id IS NOT NULL "
                      "AND status<>'cancelled' AND created_at>=?",
                      (contact_id, last_action)).fetchone()[0] >= MAX_UNANSWERED:
             raise ContactError("too_many_unanswered_messages")
-        deadline = last_action + DM_WINDOW
+        deadline = last_action + dm_window(c)
     else:
         comment_id, media_id = event.get("comment_id"), event.get("media_id")
         if not comment_id or not media_id or not isinstance(event.get("at"), (int, float)):
@@ -74,7 +81,7 @@ def queue_message(c, run_id, flow_id, contact_id, node_id, steps, data,
                 raise ContactError("conflict", "source comment already claimed")
             data["_private_queued"] = True
 
-    wait_buttons = []
+    wait_buttons, link_buttons = [], []
 
     def payload(entry):
         nonce = uuid4().hex
@@ -85,7 +92,12 @@ def queue_message(c, run_id, flow_id, contact_id, node_id, steps, data,
 
     def meta_button(button):
         if button["type"] == "url":
-            return {"type": "web_url", "title": button["title"], "url": button["url"]}
+            url = button["url"] if "url" in button else payments.button_url(
+                c, button["product"], contact_id=contact_id, run_id=run_id, flow_id=flow_id, node_id=node_id,
+                button_id=button["id"], now=now)
+            out = {"type": "web_url", "title": button["title"], "url": url}
+            link_buttons.append((button["id"], out))
+            return out
         return {"type": "postback", "title": button["title"], "payload": payload(button)}
 
     params["buttons"] = [meta_button(button) for button in effect["buttons"]]
@@ -98,13 +110,20 @@ def queue_message(c, run_id, flow_id, contact_id, node_id, steps, data,
 
     if kind != "send_comment" and question is None and "cards" not in effect:
         _sign(c, contact_id, params)
+    if kind != "send_comment":                  # after the signature: the length of the text decides too
+        links.track(c, params, link_buttons, run_id=run_id, flow_id=flow_id, node_id=node_id, contact_id=contact_id,
+                    now=now)
 
     wait = {"node_id": node_id, "generation": steps + 1,
             "created_at": now, "buttons": wait_buttons, "next": successor}
     if question is not None:
         wait["question"] = {key: value for key, value in question.items() if key != "type"}
+    if timeout_s is not None:
+        wait["timeout_s"] = timeout_s
     dedupe_key = f"run:{run_id}:message:{steps}"
-    if "image" in effect:
+    if data.pop("_image_sent", None) == node_id:
+        wait["image_sent"] = True               # a repeat after a refused text
+    elif "image" in effect:
         # The image is its own send. The text is queued only by its final outcome, so it cannot overtake it.
         wait["text"] = {"params": params, "deadline": deadline, "dedupe_key": dedupe_key}
         params = {"text": effect["image"], "image": effect["image"], "buttons": [],
@@ -129,8 +148,11 @@ def queue_message(c, run_id, flow_id, contact_id, node_id, steps, data,
 def complete(c, job_id, status):
     if status not in ("done", "unconfirmed", "failed", "expired", "cancelled"):
         return
+    from .ai_answers import DROPPED, _cancel
+
     row = c.execute(
-        "SELECT r.*, j.updated_at AS finished FROM jobs j "
+        "SELECT r.*, j.updated_at AS finished, j.result AS job_result, j.params, "
+        "CASE WHEN json_valid(j.result) THEN json_extract(j.result, '$.outcome') END AS outcome FROM jobs j "
         "JOIN flow_runs r ON r.id=j.run_id WHERE j.id=? AND j.kind IN ('send_dm','send_private','send_comment')",
         (job_id,),
     ).fetchone()
@@ -144,25 +166,39 @@ def complete(c, job_id, status):
     text = wait.pop("text", None)
     if text is not None and status != "cancelled":
         # The image is settled, delivered or not: the text of the same message follows it.
+        wait["image_sent"] = status in ("done", "unconfirmed")
         wait["job_id"] = queue_send(c, "send_dm", row["contact_id"], run_id, text["params"],
                                      text["deadline"], text["dedupe_key"], now=now)
         c.execute("UPDATE flow_runs SET data=? WHERE id=?", (_dump_run_data(data), run_id))
         return
     fallback = wait.pop("fallback", None)
-    if fallback and status in ("done", "unconfirmed"):
+    # not_allowed: only the reply under the comment can still ask the person to write first
+    if fallback and (status in ("done", "unconfirmed") or row["outcome"] == "not_allowed"):
         enqueue(c, "send_comment", contact_id=row["contact_id"], run_id=run_id, params=fallback,
                 due_at=now, deadline_at=wait["deadline"], now=now,
                 dedupe_key=f"run:{run_id}:comment:{steps}")
         analytics.record(c, analytics.NODE_VISITED, at=now, contact_id=row["contact_id"], flow_id=row["flow_id"],
                          node_id=fallback["node_id"], meta={"run_id": run_id, "step": steps},
                          event_key=f"run:{run_id}:comment:{steps}:node_visited")
+    if status == "cancelled" and row["job_result"] == DROPPED:
+        data.pop("_wait")
+        return _cancel(c, run_id, data, DROPPED, now=now)
+    now_is = booking.changed(c, row) if status == "cancelled" else None
+    if now_is == "confirmed":                       # the owner was faster: the step says so instead
+        wait["next"], status = row["current_node"], "done"
+    elif now_is:
+        del data["_wait"]
+        data.pop("_booking", None)
+        return _cancel(c, run_id, data, booking.CHANGED, now=now)
     target, error = wait["next"], None
     question = wait.get("question")
     if (wait["buttons"] or question) and status in ("done", "unconfirmed"):
         if question:
             # Asked: from now on the contact's next DM is the answer, until the timeout.
             wait.setdefault("asked_at", now)
-            wait["expires_at"] = now + question["timeout_s"]
+        timeout_s = (question or wait).get("timeout_s")
+        if timeout_s is not None:
+            wait["expires_at"] = now + timeout_s
             enqueue(c, "run_step", contact_id=row["contact_id"], run_id=run_id, params={"run_id": run_id},
                     due_at=wait["expires_at"], now=now, dedupe_key=f"run:{run_id}:question:{job_id}:timeout")
         c.execute("UPDATE flow_runs SET data=? WHERE id=?", (_dump_run_data(data), run_id))
@@ -170,8 +206,14 @@ def complete(c, job_id, status):
     data.pop("_wait")
     if status != "done":
         error = f"message_{status}"
+        # Nobody has these buttons: a repeat of this step (flow_runs._ask_again) issues its own.
+        c.executemany("DELETE FROM run_buttons WHERE nonce=?", [(button["nonce"],) for button in wait["buttons"]])
+        if wait.get("image_sent"):
+            data["_image_sent"] = row["current_node"]
     elif target is not None and steps >= MAX_STEPS:
         error = _STEP_LIMIT_ERROR
+    if status == "done" and not now_is:
+        data.pop("_booking", None)                  # the step is over; a refused answer keeps it for the next press
     state = "failed" if error else ("running" if target is not None else "done")
     if state == "running" and row["state"] == "paused":
         data[_TAKEOVER_KEY]["state"] = "running"
@@ -184,6 +226,11 @@ def complete(c, job_id, status):
         analytics.record(c, analytics.RUN_FAILED, at=now, contact_id=row["contact_id"],
                          flow_id=row["flow_id"], node_id=row["current_node"],
                          meta={"run_id": run_id, "error": error}, event_key=f"job:{job_id}:run_failed")
+    elif target is None and row["run_group"] is not None:
+        variants.record_finish(c, run_id, row["flow_id"], row["contact_id"], now=now)
+    if state == "done":
+        analytics.record(c, analytics.FLOW_COMPLETED, at=now, contact_id=row["contact_id"], flow_id=row["flow_id"],
+                         node_id=row["current_node"], meta={"run_id": run_id}, event_key=f"run:{run_id}:completed")
     if state == "running":
         enqueue(c, "run_step", contact_id=row["contact_id"], run_id=run_id, params={"run_id": run_id},
                 due_at=now, now=now, dedupe_key=f"run:{run_id}:step:{steps}")

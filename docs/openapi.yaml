@@ -80,6 +80,8 @@ paths:
   /api/v1/flows:
     get:
       operationId: listFlows
+      description: Keys below `write` see of an `http_request` only its method and the scheme and host of its url, and no
+        variable that nothing else in the flow reads.
       x-required-scope: read
       responses:
         '200':
@@ -285,6 +287,8 @@ paths:
   /api/v1/flows/{flow_id}:
     get:
       operationId: getFlow
+      description: Keys below `write` see of an `http_request` only its method and the scheme and host of its url, and no
+        variable that nothing else in the flow reads.
       x-required-scope: read
       responses:
         '200':
@@ -460,9 +464,80 @@ paths:
         description: Unix seconds, exclusive. Defaults to now.
         schema:
           type: number
+  /api/v1/flows/{flow_id}/variants/{node_id}:
+    get:
+      operationId: compareVariants
+      description: The branches of one `randomizer` side by side. Counts runs, so one start of the flow counts once, in
+        the branch it was sent to first, and only a goal after that split counts. Runs from before the branch was
+        recorded are left out; forgotten people stay in both numbers.
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/VariantComparison'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: flow_id
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: node_id
+        required: true
+        description: A `randomizer` of any version of the flow.
+        schema:
+          type: string
+      - in: query
+        name: goal
+        required: true
+        description: '`button:<node_id>/<button_id>`, `link:<node_id>/<button_id>`, `tag:<key>`, `step:<node_id>` or
+          `finish`. Up to 50 ids after a comma are one goal: any of them counts, for example
+          `button:hello_1/get,hello_2/get`. A tag counts when the flow gives it, also to a person who had it.
+          `finish` means that the run ended without an error or a question that was never answered. Links are counted
+          only with `track_links = true`.'
+        schema:
+          type: string
+      - in: query
+        name: from
+        required: false
+        description: Unix seconds, inclusive. The time of the split; the goal may come later. Defaults to 7 days before
+          `to`.
+        schema:
+          type: number
+      - in: query
+        name: to
+        required: false
+        description: Unix seconds, exclusive. Defaults to now.
+        schema:
+          type: number
   /api/v1/flows/{flow_id}/versions:
     get:
       operationId: listVersions
+      description: Keys below `write` see of an `http_request` only its method and the scheme and host of its url, and no
+        variable that nothing else in the flow reads.
       x-required-scope: read
       responses:
         '200':
@@ -619,6 +694,101 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/SimulationInput'
+  /api/v1/flows/{flow_id}/export:
+    get:
+      operationId: exportFlow
+      description: The flow as a file for another account. Ids of posts, ads, links, sequences and other flows, menu codes,
+        and the address, body and answer of HTTP requests are taken out, so the copy opens as a draft that shows what to
+        fill in.
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/FlowFile'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: flow_id
+        required: true
+        schema:
+          type: string
+      - in: query
+        name: version
+        required: false
+        description: A published version. Without it the current draft is exported.
+        schema:
+          type: integer
+          minimum: 1
+  /api/v1/flows/import:
+    post:
+      operationId: importFlow
+      description: Makes a new draft with a new id from a file. It never publishes or replaces anything and creates no tags or
+        fields. `needs` lists what is left to do on this account. A file of a newer version answers 422 with a detail at
+        `/version`.
+      x-required-scope: write
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      flow:
+                        $ref: '#/components/schemas/Flow'
+                      needs:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/FlowNeed'
+                    required:
+                    - flow
+                    - needs
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FlowFile'
   /api/v1/flows/simulate:
     post:
       operationId: simulateDraft
@@ -669,7 +839,7 @@ paths:
       description: Recent posts and reels of the connected account, newest first, for choosing the posts of a comment
         trigger. Pages are kept in memory for a minute. Errors are 409 `not_connected` or `token_rejected`, 502
         `meta_unavailable` or `meta_error`, and 503 `meta_rate_limited`.
-      x-required-scope: read
+      x-required-scope: write
       responses:
         '200':
           description: Success
@@ -929,7 +1099,7 @@ paths:
           type: string
     patch:
       operationId: updateContact
-      x-required-scope: write
+      x-required-scope: operator
       responses:
         '200':
           description: Success
@@ -1027,7 +1197,10 @@ paths:
   /api/v1/contacts/{contact_id}/tags:
     post:
       operationId: addContactTag
-      x-required-scope: write
+      description: >-
+        A flow with a trigger for this change starts too. When the messenger forbids unasked messages and the person has
+        not written in the last 24 hours, the change is saved, the flow does not start, and flow_refused says so.
+      x-required-scope: operator
       responses:
         '200':
           description: Success
@@ -1075,7 +1248,7 @@ paths:
   /api/v1/contacts/{contact_id}/tags/{tag_key}:
     delete:
       operationId: removeContactTag
-      x-required-scope: write
+      x-required-scope: operator
       responses:
         '200':
           description: Success
@@ -1117,7 +1290,10 @@ paths:
   /api/v1/contacts/{contact_id}/fields/{field_key}:
     put:
       operationId: setContactField
-      x-required-scope: write
+      description: >-
+        A flow with a trigger for this change starts too. When the messenger forbids unasked messages and the person has
+        not written in the last 24 hours, the change is saved, the flow does not start, and flow_refused says so.
+      x-required-scope: operator
       responses:
         '200':
           description: Success
@@ -1168,7 +1344,10 @@ paths:
               - value
     delete:
       operationId: unsetContactField
-      x-required-scope: write
+      description: >-
+        A flow with a trigger for this change starts too. When the messenger forbids unasked messages and the person has
+        not written in the last 24 hours, the change is saved, the flow does not start, and flow_refused says so.
+      x-required-scope: operator
       responses:
         '200':
           description: Success
@@ -1210,6 +1389,9 @@ paths:
   /api/v1/contacts/{contact_id}/send:
     post:
       operationId: sendToContact
+      description: >-
+        Answers 409 mailings_not_allowed when the messenger forbids unasked messages and the person has not written in the
+        last 24 hours, for a message and for a flow.
       x-required-scope: write
       responses:
         '202':
@@ -1375,6 +1557,521 @@ paths:
           text/csv:
             schema:
               type: string
+  /api/v1/saved-replies:
+    get:
+      operationId: listSavedReplies
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SavedReply'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: createSavedReply
+      x-required-scope: operator
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/SavedReply'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SavedReplyInput'
+  /api/v1/saved-replies/{id}:
+    patch:
+      operationId: updateSavedReply
+      x-required-scope: operator
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/SavedReply'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SavedReplyPatch'
+    delete:
+      operationId: deleteSavedReply
+      x-required-scope: operator
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      deleted:
+                        type: boolean
+                    required:
+                    - deleted
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+  /api/v1/knowledge:
+    get:
+      operationId: listKnowledge
+      description: The owner's texts that the step ai_answer takes its answers from. At most 200.
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/KnowledgeText'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: createKnowledgeText
+      x-required-scope: write
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/KnowledgeText'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KnowledgeTextInput'
+  /api/v1/knowledge/{id}:
+    patch:
+      operationId: updateKnowledgeText
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/KnowledgeText'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KnowledgeTextPatch'
+    delete:
+      operationId: deleteKnowledgeText
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      deleted:
+                        type: boolean
+                    required:
+                    - deleted
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+  /api/v1/ai:
+    get:
+      operationId: getAI
+      description: Whether a model for AI answers is set up in account.toml, how many calls it had today, and the line
+        that a bot answers.
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/AI'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/ai/notice:
+    put:
+      operationId: putAINotice
+      description: The line before the first AI answer to each person.
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/AINotice'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AINotice'
+  /api/v1/ai/test:
+    post:
+      operationId: testAI
+      description: Answers one question for the operator, by the rules of a live flow. Sends nothing to anybody. The call
+        counts in the daily limit. Errors are 409 `ai_not_configured` and `ai_busy`.
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/AITestAnswer'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AITest'
+  /api/v1/hours:
+    get:
+      operationId: getHours
+      description: Working hours of the account. Null when they are not set.
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    nullable: true
+                    allOf:
+                    - $ref: '#/components/schemas/Hours'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      operationId: putHours
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Hours'
+                required:
+                - ok
+                - data
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HoursInput'
+    delete:
+      operationId: deleteHours
+      description: Forget the working hours. deleted is false when there were none.
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      deleted:
+                        type: boolean
+                    required:
+                    - deleted
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
   /api/v1/tags:
     get:
       operationId: listTags
@@ -1885,7 +2582,7 @@ paths:
   /api/v1/events:
     get:
       operationId: listEvents
-      description: Events in ascending id order.
+      description: Events in ascending id order. payment_paid needs the scope operator and is left out for a key that only looks.
       x-required-scope: read
       responses:
         '200':
@@ -1956,6 +2653,9 @@ paths:
           type: number
     post:
       operationId: createExternalEvent
+      description: >-
+        Answers 409 mailings_not_allowed when a flow waits for this event, the messenger forbids unasked messages and the
+        person has not written in the last 24 hours. The event is not recorded then and may be sent again later.
       x-required-scope: write
       responses:
         '202':
@@ -2005,6 +2705,7 @@ paths:
       description: >-
         Without Last-Event-ID and after the stream starts at the current end. Its first frame then holds only
         the id to resume from, without data. Every stream is closed after about a minute, reconnect with the last id.
+        It also ends when its key is closed or runs out.
       responses:
         '200':
           description: Success
@@ -2225,7 +2926,7 @@ paths:
           type: string
     post:
       operationId: createThread
-      x-required-scope: write
+      x-required-scope: operator
       responses:
         '201':
           description: Success
@@ -2303,7 +3004,7 @@ paths:
           type: integer
     patch:
       operationId: updateThread
-      x-required-scope: write
+      x-required-scope: operator
       responses:
         '200':
           description: Success
@@ -2431,7 +3132,7 @@ paths:
           default: asc
     post:
       operationId: replyToThread
-      x-required-scope: write
+      x-required-scope: operator
       responses:
         '202':
           description: Success
@@ -2486,7 +3187,7 @@ paths:
   /api/v1/inbox/threads/{thread_id}/pause:
     post:
       operationId: pauseThread
-      x-required-scope: write
+      x-required-scope: operator
       responses:
         '200':
           description: Success
@@ -2533,7 +3234,7 @@ paths:
   /api/v1/inbox/threads/{thread_id}/resume:
     post:
       operationId: resumeThread
-      x-required-scope: write
+      x-required-scope: operator
       responses:
         '200':
           description: Success
@@ -2623,7 +3324,7 @@ paths:
           default: 0
     post:
       operationId: addThreadNote
-      x-required-scope: write
+      x-required-scope: operator
       responses:
         '201':
           description: Success
@@ -2719,6 +3420,7 @@ paths:
           default: 0
     post:
       operationId: createSequence
+      description: Answers 409 mailings_not_allowed for an active sequence when the messenger does not allow sequences.
       x-required-scope: write
       responses:
         '201':
@@ -2792,6 +3494,7 @@ paths:
           type: string
     put:
       operationId: updateSequence
+      description: Answers 409 mailings_not_allowed for an active sequence when the messenger does not allow sequences.
       x-required-scope: write
       responses:
         '200':
@@ -2989,7 +3692,10 @@ paths:
   /api/v1/contacts/{contact_id}/sequences/{sequence_key}:
     post:
       operationId: subscribeSequence
-      x-required-scope: write
+      description: >-
+        Answers 409 mailings_not_allowed when the messenger does not allow sequences, and 409 conflict when the person has
+        opted out or when the messenger needs a recorded consent (optin in) and there is none.
+      x-required-scope: operator
       responses:
         '200':
           description: Success
@@ -3030,7 +3736,7 @@ paths:
           type: string
     delete:
       operationId: unsubscribeSequence
-      x-required-scope: write
+      x-required-scope: operator
       responses:
         '200':
           description: Success
@@ -3074,6 +3780,212 @@ paths:
         required: true
         schema:
           type: string
+  /api/v1/draws:
+    get:
+      operationId: listDraws
+      summary: Draws of giveaways, newest first, without the winners.
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Draw'
+                  meta:
+                    type: object
+                    properties:
+                      total:
+                        type: integer
+                        description: Draws on all pages.
+                    required:
+                    - total
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
+      - in: query
+        name: offset
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+    post:
+      operationId: createDraw
+      summary: Choose winners among the people with a tag. A draw can never be changed or deleted.
+      x-required-scope: write
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        required: true
+        description: A repeated request with the same key answers with the draw already made.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 100
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DrawInput'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/DrawResult'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/draws/preview:
+    get:
+      operationId: previewDraw
+      summary: How many people would take part.
+      x-required-scope: read
+      parameters:
+      - in: query
+        name: tag
+        required: true
+        schema:
+          type: string
+      - in: query
+        name: exclude_tag
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: exclude_previous
+        required: false
+        schema:
+          type: boolean
+          default: true
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      participants:
+                        type: integer
+                      excluded:
+                        type: integer
+                    required:
+                    - participants
+                    - excluded
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/draws/{draw_id}:
+    get:
+      operationId: getDraw
+      x-required-scope: read
+      parameters:
+      - in: path
+        name: draw_id
+        required: true
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/DrawResult'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
   /api/v1/broadcasts:
     get:
       operationId: listBroadcasts
@@ -3336,7 +4248,9 @@ paths:
   /api/v1/broadcasts/{broadcast_id}/schedule:
     post:
       operationId: scheduleBroadcast
-      description: Plans a draft, or moves a broadcast that has not started to another time. A paused one stays paused.
+      description: |-
+        Plans a draft, or moves a broadcast that has not started to another time. A paused one stays paused. Answers 409
+        mailings_not_allowed when the messenger does not allow broadcasts, see allows_mailings of Channel.
       x-required-scope: write
       responses:
         '202':
@@ -3422,6 +4336,7 @@ paths:
   /api/v1/broadcasts/{broadcast_id}/resume:
     post:
       operationId: resumeBroadcast
+      description: Answers 409 mailings_not_allowed when the messenger does not allow broadcasts.
       x-required-scope: write
       responses:
         '200':
@@ -3690,14 +4605,292 @@ paths:
                     type: string
                     enum:
                     - read
+                    - operator
                     - write
                     - admin
+                shared:
+                  type: boolean
+                  default: false
+                  description: The key also opens the other accounts of `[panel] accounts`. Only such a key creates
+                    another one, otherwise the answer is 403 `not_shared`; the first one comes from
+                    `dmtrigger token create NAME --scope admin --shared` on the server. A key that came from another account
+                    cannot create keys, the answer is 403 `session_key`.
               required:
               - name
               - scopes
+  /api/v1/accounts:
+    get:
+      operationId: listAccounts
+      description: This account and the panels of the other accounts of the same owner, as `[panel] accounts` in
+        account.toml lists them. Without the list only the current account is returned.
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      current:
+                        type: object
+                        properties:
+                          name:
+                            type: string
+                          url:
+                            type: string
+                            nullable: true
+                          channel:
+                            type: string
+                          title:
+                            type: string
+                            description: Name of the messenger.
+                        required:
+                        - name
+                        - url
+                        - channel
+                        - title
+                      accounts:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            name:
+                              type: string
+                            url:
+                              type: string
+                          required:
+                          - name
+                          - url
+                      can_share:
+                        type: boolean
+                        description: This account has panel_secret and a list, so a key can work in all accounts.
+                      shared:
+                        type: boolean
+                        description: The key of this request can get a ticket for the other accounts.
+                      signed_in_from:
+                        type: string
+                        nullable: true
+                        description: Name of the account where this sign-in began; such a key creates no keys.
+                    required:
+                    - current
+                    - accounts
+                    - can_share
+                    - shared
+                    - signed_in_from
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/accounts/ticket:
+    post:
+      operationId: createAccountTicket
+      description: A ticket for the panel of another account, valid once and for 60 seconds. Pass it on in the fragment of
+        the address, never in the query. Errors are 403 `not_shared`, 409 `no_panel_secret` and 422 `unknown_account`.
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      ticket:
+                        type: string
+                    required:
+                    - ticket
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                url:
+                  type: string
+              required:
+              - url
+  /api/v1/accounts/enter:
+    post:
+      operationId: enterWithTicket
+      description: Exchanges the ticket of another account for a key of the same role that ends after 12 hours. Needs
+        no key. The account that wrote the ticket has to be in `[panel] accounts` of this one. Every bad ticket gets the same answer, 403 `ticket_refused`, and the log
+        of the service names the reason. A key from an earlier visit in the Authorization header ends, and so does the new
+        one as soon as the key that the ticket was made with is closed.
+      security: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      token:
+                        type: string
+                      expires_at:
+                        type: number
+                    required:
+                    - token
+                    - expires_at
+                required:
+                - ok
+                - data
+        '403':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ticket:
+                  type: string
+              required:
+              - ticket
+  /api/v1/accounts/closed:
+    post:
+      operationId: endAccountSessions
+      description: One account tells another one that a key for all accounts was closed. It comes from server to server and
+        needs no key, because `notice` is signed with `panel_secret`. All sign-ins with that key end here, and its tickets
+        are refused. A bad notice gets 403 `notice_refused`.
+      security: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      closed:
+                        type: boolean
+                        enum:
+                        - true
+                    required:
+                    - closed
+                required:
+                - ok
+                - data
+        '403':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                notice:
+                  type: string
+              required:
+              - notice
+  /api/v1/me:
+    get:
+      operationId: whoAmI
+      description: Name and role of the key that makes the request. The role follows the strongest scope of the key,
+        read is viewer, operator is operator, write is editor and admin is owner.
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      name:
+                        type: string
+                      role:
+                        type: string
+                        enum:
+                        - viewer
+                        - operator
+                        - editor
+                        - owner
+                    required:
+                    - name
+                    - role
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
   /api/v1/tokens/{token_id}:
     delete:
       operationId: revokeToken
+      description: Closes a key at once. A caller that came from another account closes only such sign-ins, for the keys of
+        the account itself the answer is 403 `session_key`. The last owner key that does not end by itself stays, the answer
+        is 409 `last_owner_key`; `dmtrigger token revoke` on the server closes that one too. Closing a key for all accounts ends
+        what it opened in the others. Accounts that did not answer are in `open_elsewhere`; repeat the request to tell them
+        again.
       x-required-scope: admin
       responses:
         '200':
@@ -3716,6 +4909,20 @@ paths:
                     properties:
                       deleted:
                         type: boolean
+                      open_elsewhere:
+                        type: object
+                        description: Only when other accounts did not answer. Somebody may stay signed in there until then.
+                        properties:
+                          accounts:
+                            type: array
+                            items:
+                              type: string
+                          until:
+                            type: number
+                            description: Unix time.
+                        required:
+                        - accounts
+                        - until
                     required:
                     - deleted
                 required:
@@ -3809,11 +5016,452 @@ paths:
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
+  /api/v1/moderation:
+    get:
+      operationId: getModeration
+      summary: Stop words for spam comments under posts, and how many comments were found.
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Moderation'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      operationId: saveModeration
+      summary: Replace the settings. Comments that wait to be hidden and do not match any more are left alone.
+      x-required-scope: write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModerationInput'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Moderation'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/moderation/comments:
+    get:
+      operationId: listModeratedComments
+      summary: Comments that matched the stop words, newest first.
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ModeratedComment'
+                  meta:
+                    type: object
+                    properties:
+                      total:
+                        type: integer
+                        description: Comments on all pages.
+                    required:
+                    - total
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: query
+        name: state
+        required: false
+        schema:
+          $ref: '#/components/schemas/ModerationState'
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
+      - in: query
+        name: offset
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+  /api/v1/moderation/comments/{comment_id}:
+    post:
+      operationId: decideModeratedComment
+      summary: Hide a comment, show it again, or mark it as no spam. Repeating the same action changes nothing.
+      description: Hiding and showing go through the queue, so the comment is in the state queued at first. A comment
+        in a state that does not allow the action answers with 409.
+      x-required-scope: operator
+      parameters:
+      - in: path
+        name: comment_id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                action:
+                  type: string
+                  enum:
+                  - hide
+                  - restore
+                  - ignore
+              required:
+              - action
+              additionalProperties: false
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/ModeratedComment'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/payments:
+    get:
+      operationId: getPayments
+      summary: Payment services, the addresses for their notifications and how many payments there are.
+      description: Notifications of the services themselves go to `<public_url>/pay/<provider>`, see docs/payments.md.
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Payments'
+                required:
+                - ok
+                - data
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/payments/recent:
+    get:
+      operationId: listRecentPayments
+      summary: Up to 100 payments that need a look and then the last 20 others, with the people behind them, newest first.
+      x-required-scope: operator
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Payment'
+                required:
+                - ok
+                - data
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/payments/{payment_id}/sorted:
+    post:
+      operationId: sortOutPayment
+      summary: Mark a payment that needed a look as sorted out. It gives no tag.
+      x-required-scope: write
+      parameters:
+      - name: payment_id
+        in: path
+        required: true
+        description: The id from the list, not the number at the service.
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      status:
+                        type: string
+                        enum:
+                        - sorted
+                    required:
+                    - id
+                    - status
+                required:
+                - ok
+                - data
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/payment-products:
+    get:
+      operationId: listPaymentProducts
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PaymentProduct'
+                required:
+                - ok
+                - data
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: createPaymentProduct
+      x-required-scope: write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentProduct'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/PaymentProduct'
+                required:
+                - ok
+                - data
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/payment-products/{product_id}:
+    parameters:
+    - name: product_id
+      in: path
+      required: true
+      schema:
+        type: string
+    put:
+      operationId: updatePaymentProduct
+      summary: Replace a product. The id cannot change.
+      x-required-scope: write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentProduct'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/PaymentProduct'
+                required:
+                - ok
+                - data
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      operationId: deletePaymentProduct
+      summary: Delete a product. Its payments stay; a payment through a link sent before goes to review.
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      deleted:
+                        type: boolean
+                    required:
+                    - deleted
+                required:
+                - ok
+                - data
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/channel:
+    get:
+      operationId: getChannel
+      x-required-scope: read
+      description: The messenger this server works with and what it can do.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Channel'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
   /api/v1/connection:
     get:
       operationId: getConnection
       x-required-scope: read
-      description: State of the Instagram connection. Never contains the token.
+      description: State of the connection. Never contains the token. Messengers other than Instagram have only this
+        route, their token lives in the credentials directory.
       responses:
         '200':
           description: Success
@@ -3976,6 +5624,849 @@ paths:
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
+  /api/v1/event-hooks:
+    get:
+      operationId: listEventHooks
+      description: Addresses that receive events (docs/event-hooks.md). Only the host is shown, because the rest may contain a key.
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/EventHook'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: createEventHook
+      description: At most 10. The address gets the events that happen from now on.
+      x-required-scope: write
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    allOf:
+                    - $ref: '#/components/schemas/EventHook'
+                    - type: object
+                      properties:
+                        url:
+                          type: string
+                        secret:
+                          type: string
+                          description: Signs the requests. Shown only here and by rotateEventHookSecret.
+                      required:
+                      - url
+                      - secret
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EventHookInput'
+  /api/v1/event-hooks/{id}:
+    get:
+      operationId: getEventHook
+      description: One address in full, for editing.
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    allOf:
+                    - $ref: '#/components/schemas/EventHook'
+                    - type: object
+                      properties:
+                        url:
+                          type: string
+                      required:
+                      - url
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+    patch:
+      operationId: updateEventHook
+      description: Switching off deletes the waiting events. Switching on starts from now.
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/EventHook'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EventHookPatch'
+    delete:
+      operationId: deleteEventHook
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      deleted:
+                        type: boolean
+                    required:
+                    - deleted
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+  /api/v1/event-hooks/{id}/rotate-secret:
+    post:
+      operationId: rotateEventHookSecret
+      description: The old secret stops working at once.
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      secret:
+                        type: string
+                    required:
+                    - id
+                    - secret
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+  /api/v1/event-hooks/{id}/test:
+    post:
+      operationId: testEventHook
+      description: Queues one event of the type test, also while the address is off. Ask getEventHookTest for the result.
+      x-required-scope: write
+      responses:
+        '202':
+          description: Queued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        description: The id of the test event.
+                    required:
+                    - id
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+  /api/v1/event-hooks/{id}/test/{test_id}:
+    get:
+      operationId: getEventHookTest
+      description: What became of exactly this test.
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      state:
+                        type: string
+                        enum:
+                        - waiting
+                        - delivered
+                        - failed
+                      error:
+                        type: object
+                        nullable: true
+                        properties:
+                          code:
+                            type: string
+                          status:
+                            type: integer
+                            nullable: true
+                          at:
+                            type: number
+                        required:
+                        - code
+                        - status
+                        - at
+                    required:
+                    - id
+                    - state
+                    - error
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+      - in: path
+        name: test_id
+        required: true
+        schema:
+          type: string
+  /api/v1/booking-services:
+    get:
+      operationId: listBookingServices
+      description: Services people can book in a flow, in the order they were made. `has_bookings` stays true after the last
+        service was deleted, as long as there are bookings.
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/BookingService'
+                  meta:
+                    type: object
+                    properties:
+                      has_bookings:
+                        type: boolean
+                    required:
+                    - has_bookings
+                required:
+                - ok
+                - data
+                - meta
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: createBookingService
+      description: The server chooses the id (service1, service2 and so on); it is never given again.
+      x-required-scope: write
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/BookingService'
+                required:
+                - ok
+                - data
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookingServiceInput'
+  /api/v1/booking-services/{service_id}:
+    put:
+      operationId: putBookingService
+      description: Replace the service. Bookings that exist keep their time and their reminders.
+      x-required-scope: write
+      parameters:
+      - name: service_id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/BookingService'
+                required:
+                - ok
+                - data
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookingServiceInput'
+    delete:
+      operationId: deleteBookingService
+      description: Refused with `in_use` while there are bookings ahead, and with `used_by_flow` while published flows
+        name the service. The details name these flows. Past bookings stay.
+      x-required-scope: write
+      parameters:
+      - name: service_id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      deleted:
+                        type: boolean
+                    required:
+                    - deleted
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/bookings:
+    get:
+      operationId: listBookings
+      description: Bookings and closed times that touch the period, in the order of their time.
+      x-required-scope: read
+      parameters:
+      - name: from
+        in: query
+        description: Unix time, by default a day ago.
+        schema:
+          type: integer
+      - name: to
+        in: query
+        description: Unix time, by default 32 days after `from`.
+        schema:
+          type: integer
+      - name: service
+        in: query
+        description: Id of a service, also of a deleted one.
+        schema:
+          type: string
+      - name: state
+        in: query
+        description: One or several with commas, for example `pending,confirmed`.
+        style: form
+        explode: false
+        schema:
+          type: array
+          items:
+            type: string
+            enum:
+            - pending
+            - confirmed
+            - cancelled
+            - done
+      - name: order
+        in: query
+        description: By the start, `desc` begins with the latest one.
+        schema:
+          type: string
+          enum:
+          - asc
+          - desc
+          default: asc
+      - name: limit
+        in: query
+        description: 1 to 200, by default 200.
+        schema:
+          type: integer
+      - name: offset
+        in: query
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Booking'
+                  meta:
+                    type: object
+                    properties:
+                      total:
+                        type: integer
+                    required:
+                    - total
+                required:
+                - ok
+                - data
+                - meta
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: createBooking
+      description: Book by hand for a contact, or close a time for everybody when `contact_id` is absent. The windows and the
+        earliest notice do not apply. A place that is taken is refused with `taken`; a closed time may cover bookings.
+        The contact gets no message now, but the reminders of the service.
+      x-required-scope: operator
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Booking'
+                required:
+                - ok
+                - data
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookingInput'
+  /api/v1/bookings/{booking_id}/confirm:
+    post:
+      operationId: confirmBooking
+      description: Confirm a pending booking. `notice` tells whether the person hears about it. A booking that is still
+        pending when its time is over becomes cancelled, and nobody is told.
+      x-required-scope: operator
+      parameters:
+      - name: booking_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/BookingDecision'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/bookings/{booking_id}/cancel:
+    post:
+      operationId: cancelBooking
+      description: Cancel a booking or open a closed time again. Planned reminders are cancelled too.
+      x-required-scope: operator
+      parameters:
+      - name: booking_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/BookingDecision'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/bookings/feed:
+    get:
+      operationId: getBookingFeed
+      description: The address of the calendar with all bookings, for a calendar app. Whoever knows it can read the times.
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/BookingFeed'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: replaceBookingFeed
+      description: Create the address, or replace it; the previous one stops working at once.
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/BookingFeed'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      operationId: deleteBookingFeed
+      description: Turn the calendar address off.
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/BookingFeed'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
 components:
   securitySchemes:
     bearerAuth:
@@ -4015,6 +6506,81 @@ components:
       required:
       - ok
       - error
+    DrawInput:
+      type: object
+      additionalProperties: false
+      properties:
+        tag:
+          type: string
+        count:
+          type: integer
+          minimum: 1
+          maximum: 100
+        exclude_tag:
+          type: string
+          nullable: true
+        exclude_previous:
+          type: boolean
+          default: true
+        title:
+          type: string
+          nullable: true
+          maxLength: 120
+      required:
+      - tag
+      - count
+    Draw:
+      type: object
+      properties:
+        id:
+          type: integer
+        tag:
+          type: string
+        title:
+          type: string
+          nullable: true
+        created_at:
+          type: number
+        winners_wanted:
+          type: integer
+        participants:
+          type: integer
+        excluded:
+          type: integer
+        list_hash:
+          type: string
+          description: SHA-256 over a discarded random salt and the sorted ids of the participants.
+        exclude_tag:
+          type: string
+          nullable: true
+        exclude_previous:
+          type: boolean
+    DrawResult:
+      allOf:
+      - $ref: '#/components/schemas/Draw'
+      - type: object
+        properties:
+          winners:
+            type: array
+            items:
+              type: object
+              properties:
+                place:
+                  type: integer
+                id:
+                  type: string
+                  nullable: true
+                  description: null when the person has been deleted.
+                username:
+                  type: string
+                  nullable: true
+                first_name:
+                  type: string
+                  nullable: true
+                opted_out:
+                  type: boolean
+                window_open:
+                  type: boolean
     FlowSpec:
       type: object
       properties:
@@ -4101,6 +6667,29 @@ components:
           type: number
         updated_at:
           type: number
+        next_media:
+          type: array
+          description: Published triggers with `match.next_media` and the post each of them has found.
+          items:
+            type: object
+            properties:
+              trigger_id:
+                type: string
+              since:
+                type: number
+                description: The publication that began the wait.
+              media_id:
+                type: string
+                nullable: true
+                description: Null until the next post is out and found.
+              bound_at:
+                type: number
+                nullable: true
+            required:
+            - trigger_id
+            - since
+            - media_id
+            - bound_at
       required:
       - id
       - name
@@ -4111,6 +6700,7 @@ components:
       - active_version
       - created_at
       - updated_at
+      - next_media
     Media:
       type: object
       properties:
@@ -4142,6 +6732,90 @@ components:
       - thumbnail_url
       - permalink
       - timestamp
+    FlowFile:
+      type: object
+      properties:
+        format:
+          type: string
+          enum:
+          - dmtrigger-flow
+        version:
+          type: integer
+          enum:
+          - 1
+        title:
+          type: string
+          maxLength: 120
+        channel:
+          type: string
+          description: The messenger the flow was made for.
+          enum:
+          - instagram
+          - telegram
+          - messenger
+          - whatsapp
+          - tiktok
+          - web
+        uses:
+          type: object
+          description: Keys of the tags and custom fields the flow works with. For the reader; an import looks into the flow.
+          properties:
+            tags:
+              type: array
+              items:
+                type: string
+            fields:
+              type: array
+              items:
+                type: string
+        flow:
+          type: object
+          description: A FlowSpec without `id` and `name`.
+          additionalProperties: true
+      required:
+      - format
+      - version
+      - title
+      - channel
+      - flow
+      additionalProperties: false
+    FlowNeed:
+      type: object
+      properties:
+        kind:
+          type: string
+          description: '`tag` and `field` do not exist on this account. `trigger`, `public_reply` and `follower` are not
+            possible in this messenger. `event` has to be sent by a service. Everything else was taken out of the file and
+            has to be chosen again.'
+          enum:
+          - tag
+          - field
+          - trigger
+          - public_reply
+          - follower
+          - event
+          - posts
+          - link
+          - ad
+          - product
+          - menu_button
+          - value
+          - request
+          - flow
+          - sequence
+          - assignee
+          - service
+        path:
+          type: string
+          description: JSON Pointer into the draft; absent for `tag` and `field`.
+        key:
+          type: string
+          description: Key of the tag or field, or the name of the event.
+        type:
+          type: string
+          description: Type of the trigger, or the type a missing field should have (`text`, `number` or `bool`).
+      required:
+      - kind
     FlowIssue:
       type: object
       properties:
@@ -4191,6 +6865,10 @@ components:
       - $ref: '#/components/schemas/FlowTotals'
       - type: object
         properties:
+          opened:
+            type: integer
+            description: People who opened a link button of the flow. A start of the flow counts once, however many
+              links were opened and how often. Only links sent with `track_links = true` are counted.
           nodes:
             type: object
             description: Keyed by node id. Nodes without events in the period are absent.
@@ -4210,14 +6888,126 @@ components:
                   description: Clicks keyed by button id.
                   additionalProperties:
                     type: integer
+                opened:
+                  type: integer
+                  description: People who opened a link button of this message.
+                links:
+                  type: object
+                  description: People who opened a link button, keyed by button id.
+                  additionalProperties:
+                    type: integer
               required:
               - visits
               - delivered
               - clicks
               - errors
               - buttons
+              - opened
+              - links
         required:
+        - opened
         - nodes
+    VariantNumbers:
+      type: object
+      properties:
+        people:
+          type: integer
+          description: Runs that came to the split.
+        reached:
+          type: integer
+          nullable: true
+          description: How many of them reached the goal. Null when these versions have no such goal behind the split.
+        share:
+          type: number
+          nullable: true
+          description: '`reached` divided by `people`. Null when either is missing.'
+      required:
+      - people
+      - reached
+      - share
+    VariantComparison:
+      type: object
+      properties:
+        node_id:
+          type: string
+        goal:
+          type: string
+        people:
+          type: integer
+          description: Runs of all results together.
+        needed:
+          type: object
+          description: When `enough` can become true.
+          properties:
+            people:
+              type: integer
+              description: In every branch.
+            reached:
+              type: integer
+              description: In all branches together.
+          required:
+          - people
+          - reached
+        results:
+          type: array
+          description: The running version first, then the newest. Versions share one result while the split, its weights,
+            everything behind it and the flow variables are the same; otherwise their people are never added up. Results
+            of older versions without people in the period are absent.
+          items:
+            allOf:
+            - $ref: '#/components/schemas/VariantNumbers'
+            - type: object
+              properties:
+                versions:
+                  type: array
+                  items:
+                    type: integer
+                published_at:
+                  type: number
+                  description: Unix seconds, when the first of these versions was published.
+                current:
+                  type: boolean
+                variants:
+                  type: array
+                  items:
+                    allOf:
+                    - $ref: '#/components/schemas/VariantNumbers'
+                    - type: object
+                      properties:
+                        index:
+                          type: integer
+                          description: Position in `variants` of the node, from 0.
+                        weight:
+                          type: integer
+                        next:
+                          type: string
+                      required:
+                      - index
+                      - weight
+                      - next
+                enough:
+                  type: boolean
+                  description: Enough people and goals to compare the branches at all.
+                difference:
+                  type: string
+                  enum:
+                  - unclear
+                  - likely
+                  description: '`likely` when the best branch is above every other one by more than chance explains
+                    (95 % interval, see flow-schema.md). Nothing is switched automatically.'
+              required:
+              - versions
+              - published_at
+              - current
+              - variants
+              - enough
+              - difference
+      required:
+      - node_id
+      - goal
+      - people
+      - needed
+      - results
     TimeBucket:
       type: object
       properties:
@@ -4289,6 +7079,39 @@ components:
           items:
             type: string
             nullable: true
+        account:
+          type: object
+          description: Without is_open the saved working hours are compared with now and the delays, like in a live run.
+          additionalProperties: false
+          properties:
+            is_open:
+              type: boolean
+              description: Overrides account.is_open for the whole simulation.
+        links:
+          type: object
+          description: Which link buttons the person opens, by `<node id>.<button id>`. A link that was sent and is not named
+            here was not opened, or is unknown while the account does not count openings.
+          additionalProperties:
+            type: boolean
+        payments:
+          type: object
+          description: Which payment products of this flow the person has paid for, by id. The others count as not paid.
+          additionalProperties:
+            type: boolean
+        ai_exits:
+          type: array
+          description: What comes out of the steps ai_answer, in order. The model is not asked. Without a value the run waits.
+          items:
+            type: string
+            enum:
+            - answered
+            - unsure
+            - failed
+        bookings:
+          type: object
+          description: What the person has booked already, as Unix time by the id of the service.
+          additionalProperties:
+            type: integer
     Simulation:
       type: object
       properties:
@@ -4414,11 +7237,262 @@ components:
         fields:
           type: object
           additionalProperties: true
+        flow_refused:
+          type: string
+          enum:
+          - mailings_not_allowed
+          description: >-
+            Only in the answer to a new tag or field value. A flow waits for the change and was not started, because the
+            messenger forbids unasked messages and the person has not written in the last 24 hours.
       required:
       - id
       - optin
       - tags
       - fields
+    HoursInput:
+      type: object
+      additionalProperties: false
+      properties:
+        timezone:
+          type: string
+          description: IANA name, for example Europe/Moscow.
+        days:
+          type: object
+          description: Keys are mon, tue, wed, thu, fri, sat and sun. A day that is left out is closed.
+          additionalProperties:
+            type: array
+            maxItems: 3
+            items:
+              type: array
+              description: Start and end as HH:MM. The end is exclusive, may be 24:00, and is in the next day when it is earlier
+                than the start.
+              minItems: 2
+              maxItems: 2
+              items:
+                type: string
+      required:
+      - timezone
+      - days
+    Hours:
+      type: object
+      properties:
+        timezone:
+          type: string
+        days:
+          type: object
+          description: All seven days.
+          additionalProperties:
+            type: array
+            items:
+              type: array
+              items:
+                type: string
+        open_now:
+          type: boolean
+          nullable: true
+          description: Null when the server has no data about the time zone any more.
+      required:
+      - timezone
+      - days
+      - open_now
+    SavedReply:
+      type: object
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+        body:
+          type: string
+        updated_at:
+          type: number
+      required:
+      - id
+      - title
+      - body
+      - updated_at
+    SavedReplyInput:
+      type: object
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 60
+          description: Unique ignoring case. Trimmed. No control characters.
+        body:
+          type: string
+          minLength: 1
+          description: At most 1000 UTF-8 bytes. Line breaks are the only control characters. {{first_name}} is filled in by the panel.
+      additionalProperties: false
+      required:
+      - title
+      - body
+    SavedReplyPatch:
+      type: object
+      minProperties: 1
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 60
+          description: Unique ignoring case. Trimmed. No control characters.
+        body:
+          type: string
+          minLength: 1
+          description: At most 1000 UTF-8 bytes. Line breaks are the only control characters. {{first_name}} is filled in by the panel.
+      additionalProperties: false
+    KnowledgeText:
+      type: object
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+        body:
+          type: string
+        updated_at:
+          type: number
+      required:
+      - id
+      - title
+      - body
+      - updated_at
+    KnowledgeTextInput:
+      type: object
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 120
+          description: Trimmed. No control characters.
+        body:
+          type: string
+          minLength: 1
+          maxLength: 10000
+          description: Line breaks and tabs are the only control characters.
+      additionalProperties: false
+      required:
+      - title
+      - body
+    KnowledgeTextPatch:
+      type: object
+      minProperties: 1
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 120
+          description: Trimmed. No control characters.
+        body:
+          type: string
+          minLength: 1
+          maxLength: 10000
+          description: Line breaks and tabs are the only control characters.
+      additionalProperties: false
+    AI:
+      type: object
+      properties:
+        configured:
+          type: boolean
+        provider:
+          type: string
+          nullable: true
+          enum:
+          - ollama
+          - openai_compatible
+          - null
+        model:
+          type: string
+          nullable: true
+        has_key:
+          type: boolean
+          description: Whether the file ai_key exists. The key itself is never returned.
+        daily_limit:
+          type: integer
+          nullable: true
+        used_today:
+          type: integer
+          description: Calls to the model since midnight UTC.
+        notice:
+          $ref: '#/components/schemas/AINotice'
+      required:
+      - configured
+      - provider
+      - model
+      - has_key
+      - daily_limit
+      - used_today
+      - notice
+    AINotice:
+      type: object
+      properties:
+        on:
+          type: boolean
+        text:
+          type: string
+          nullable: true
+          maxLength: 200
+          description: One line. Null means the standard text in the language of the answer.
+      additionalProperties: false
+      required:
+      - on
+    AITest:
+      type: object
+      properties:
+        question:
+          type: string
+          minLength: 1
+          maxLength: 1000
+        instructions:
+          type: string
+          maxLength: 1000
+      additionalProperties: false
+      required:
+      - question
+    AITestAnswer:
+      type: object
+      properties:
+        exit:
+          type: string
+          enum:
+          - answered
+          - unsure
+          - failed
+        answer:
+          type: string
+          nullable: true
+        reason:
+          type: string
+          nullable: true
+          description: 'Why there is no answer. unsure: no_text, not_sure, empty, bad_json, bad_characters, too_long,
+            unknown_link, unknown_number, recites_rules. failed: daily_limit, model_refused, bad_address, timeout, unreachable,
+            too_large, bad_response, internal_error, stopped (the program is shutting down).'
+        http_status:
+          type: integer
+          nullable: true
+          description: What the model's server answered, for model_refused.
+        pieces:
+          type: array
+          description: The paragraphs that were given to the model, the best first.
+          items:
+            type: object
+            properties:
+              knowledge_id:
+                type: integer
+              title:
+                type: string
+              text:
+                type: string
+            required:
+            - knowledge_id
+            - title
+            - text
+      required:
+      - exit
+      - answer
+      - reason
+      - http_status
+      - pieces
     Tag:
       type: object
       properties:
@@ -4529,7 +7603,8 @@ components:
               description: >-
                 Only in message_failed, when the cause is recorded. not_connected means the access token was
                 rejected, thread_refused that Instagram refused the conversation, other_app that another app holds
-                it, not_sent that the message never left after several tries, rejected any other refusal by Meta.
+                it, not_sent that the message never left after several tries, too_long that the links do not
+                fit into one message, rejected any other refusal by the messenger.
               enum:
               - window_closed
               - user_unavailable
@@ -4540,6 +7615,7 @@ components:
               - thread_refused
               - rejected
               - not_sent
+              - too_long
               - internal_error
       required:
       - id
@@ -4697,7 +7773,8 @@ components:
               True while a DM of the person waits for an answer. Two things close the wait: a manual reply sent after
               it (unless that reply failed, expired or was cancelled), or automation that took this very DM. A DM is
               taken when a flow run started from it, when a waiting question consumed it, or when it started a legacy
-              code word. Broadcasts, sequences and runs caused by something else close nothing. Comments, presses and
+              code word. Broadcasts, sequences and runs caused by something else close nothing. An AI answer that
+              is not sure and has no next step opens the wait again. Comments, presses and
               STOP never wait. Always false for deleted and opted-out contacts, because they cannot be answered.
               Independent of the thread status.
         required:
@@ -4903,7 +7980,8 @@ components:
             Set when state is failed. window_closed: 24 hours since the last message of the person were over.
             rejected: Meta refused the message. unconfirmed: Meta did not say whether it arrived, so it is not sent
             again. not_connected: Meta no longer accepted the access token. opted_out: the person was deleted or
-            wrote STOP. sequence_off: the sequence was turned off or deleted. not_sent: any other failure.
+            wrote STOP. sequence_off: the sequence was turned off or deleted. mailings_not_allowed: the messenger does
+            not allow sequences, see allows_mailings of Channel. not_sent: any other failure.
           enum:
           - window_closed
           - rejected
@@ -4911,6 +7989,7 @@ components:
           - not_connected
           - opted_out
           - sequence_off
+          - mailings_not_allowed
           - not_sent
           - null
       required:
@@ -4974,6 +8053,13 @@ components:
         finished_at:
           type: number
           nullable: true
+        reason:
+          type: string
+          nullable: true
+          enum:
+          - mailings_not_allowed
+          - null
+          description: Set when the program itself cancelled the broadcast, because the messenger does not allow it.
         stats:
           type: object
           description: Recipients queued so far by outcome. failed includes sends whose 24-hour window closed,
@@ -5012,6 +8098,7 @@ components:
             type: string
             enum:
             - read
+            - operator
             - write
             - admin
         created_at:
@@ -5022,6 +8109,17 @@ components:
         revoked_at:
           type: number
           nullable: true
+        shared:
+          type: boolean
+          description: The key also opens the other accounts of `[panel] accounts`.
+        expires_at:
+          type: number
+          nullable: true
+          description: Null for keys that work until they are closed. Expired keys are not listed.
+        signed_in_from:
+          type: string
+          nullable: true
+          description: Short name of the account whose shared key opened this one.
       required:
       - id
       - name
@@ -5195,6 +8293,420 @@ components:
       - id
       - type
       - title
+    ModerationState:
+      type: string
+      enum:
+      - would_hide
+      - queued
+      - hidden
+      - failed
+      - restored
+      - ignored
+    ModerationInput:
+      type: object
+      properties:
+        mode:
+          type: string
+          enum:
+          - 'off'
+          - dry
+          - 'on'
+          description: dry only writes down what would be hidden, on hides it.
+        words:
+          type: array
+          maxItems: 200
+          items:
+            type: string
+            minLength: 2
+            maxLength: 60
+          description: Words or phrases. They match as whole words; case, punctuation and the Russian letter yo do not
+            matter. Each needs at least two letters or digits. Repetitions are dropped.
+        links:
+          type: boolean
+          description: Also treat comments with a link, or with the name of a messenger right before a @username, as
+            spam.
+      required:
+      - mode
+      - words
+      - links
+      additionalProperties: false
+    Moderation:
+      type: object
+      properties:
+        mode:
+          type: string
+          enum:
+          - 'off'
+          - dry
+          - 'on'
+          description: dry only writes down what would be hidden, on hides it.
+        words:
+          type: array
+          maxItems: 200
+          items:
+            type: string
+            minLength: 2
+            maxLength: 60
+          description: Words or phrases. They match as whole words; case, punctuation and the Russian letter yo do not
+            matter. Each needs at least two letters or digits. Repetitions are dropped.
+        links:
+          type: boolean
+          description: Also treat comments with a link, or with the name of a messenger right before a @username, as
+            spam.
+        counts:
+          type: object
+          description: Number of found comments by state.
+          additionalProperties:
+            type: integer
+      required:
+      - mode
+      - words
+      - links
+      - counts
+    ModeratedComment:
+      type: object
+      properties:
+        comment_id:
+          type: string
+        contact:
+          type: object
+          properties:
+            id:
+              type: string
+              nullable: true
+            username:
+              type: string
+              nullable: true
+            first_name:
+              type: string
+              nullable: true
+          required:
+          - id
+          - username
+          - first_name
+        media_id:
+          type: string
+        text:
+          type: string
+        reason:
+          type: string
+          enum:
+          - word
+          - link
+        word:
+          type: string
+          nullable: true
+          description: The stop word that matched.
+        state:
+          $ref: '#/components/schemas/ModerationState'
+        waiting_for:
+          type: string
+          nullable: true
+          enum:
+          - hide
+          - restore
+          - null
+          description: What the queue is going to do, only in the state queued.
+        restore_failed:
+          type: boolean
+          description: The comment is still hidden, because the messenger refused to show it again.
+        created_at:
+          type: number
+        decided_at:
+          type: number
+          nullable: true
+      required:
+      - comment_id
+      - contact
+      - media_id
+      - text
+      - reason
+      - word
+      - state
+      - waiting_for
+      - restore_failed
+      - created_at
+      - decided_at
+    PaymentProduct:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$
+        title:
+          type: string
+          maxLength: 120
+        provider:
+          type: string
+          enum:
+          - stripe
+          - prodamus
+          - generic
+        link:
+          type: string
+          maxLength: 1000
+          description: The ready payment page, https only. The order id of the person is added to it.
+        tag:
+          type: string
+          description: An existing tag. A person who paid gets it.
+        amount:
+          type: string
+          nullable: true
+          description: The price, for example 19.90. With it a payment of another amount goes to review.
+        currency:
+          type: string
+          nullable: true
+          pattern: ^[A-Z]{3}$
+          description: Goes together with amount.
+      required:
+      - id
+      - title
+      - provider
+      - link
+      - tag
+      additionalProperties: false
+    Payments:
+      type: object
+      properties:
+        providers:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                enum:
+                - stripe
+                - prodamus
+                - generic
+              address:
+                type: string
+                nullable: true
+                description: Where the service has to send its notifications; null without public_url.
+              has_secret:
+                type: boolean
+                description: Without the secret the address answers 404. The secret itself is never shown.
+              secret_file:
+                type: string
+                description: Name of the file in the credentials directory.
+              received_at:
+                type: number
+                nullable: true
+                description: The last notification with a right signature.
+              refused_at:
+                type: number
+                nullable: true
+                description: The last notification with a wrong signature or time since the start of the server.
+              tested_at:
+                type: number
+                nullable: true
+                description: The last payment in the test mode of the service. It was not counted.
+            required:
+            - id
+            - address
+            - has_secret
+            - secret_file
+            - received_at
+            - refused_at
+            - tested_at
+        unknown_orders:
+          type: integer
+          description: Notifications about payments that did not start in a conversation.
+        counts:
+          type: object
+          description: Links that were sent and not paid, and the payments by what became of them.
+          properties:
+            waiting:
+              type: integer
+            paid:
+              type: integer
+            review:
+              type: integer
+            again:
+              type: integer
+            sorted:
+              type: integer
+          required:
+          - waiting
+          - paid
+          - review
+          - again
+          - sorted
+      required:
+      - providers
+      - unknown_orders
+      - counts
+    Payment:
+      type: object
+      properties:
+        id:
+          type: string
+        product_id:
+          type: string
+        title:
+          type: string
+          nullable: true
+          description: null when the product was deleted.
+        provider:
+          type: string
+        status:
+          type: string
+          enum:
+          - paid
+          - review
+          - again
+          - sorted
+          description: review means that the amount or the service did not match, or that the product, its tag or the contact was
+            deleted. No tag was set. again is
+            one more payment through a link that was paid before. sorted is a payment that needed a look and was sorted out.
+        amount:
+          type: string
+          nullable: true
+        currency:
+          type: string
+          nullable: true
+        payment_id:
+          type: string
+          nullable: true
+          description: The number of the payment at the service. null after retention_days.
+        contact_id:
+          type: string
+          nullable: true
+          description: null after retention_days.
+        username:
+          type: string
+          nullable: true
+        first_name:
+          type: string
+          nullable: true
+        created_at:
+          type: number
+        paid_at:
+          type: number
+      required:
+      - id
+      - product_id
+      - title
+      - provider
+      - status
+      - amount
+      - currency
+      - payment_id
+      - contact_id
+      - username
+      - first_name
+      - created_at
+      - paid_at
+    Channel:
+      type: object
+      properties:
+        channel:
+          type: string
+          enum:
+          - instagram
+          - telegram
+          - messenger
+          - whatsapp
+          - tiktok
+          - vk
+          - max
+          - web
+        title:
+          type: string
+        window_hours:
+          type: integer
+          nullable: true
+          description: How long a person may be answered after their last action; null when there is no limit.
+        has_comments:
+          type: boolean
+        has_menu:
+          type: boolean
+          description: Conversation starters and the menu in the chat.
+        can_hide_comments:
+          type: boolean
+          description: Whether spam comments under posts can be hidden.
+        knows_followers:
+          type: boolean
+          description: Whether contact.is_follower can be known.
+        allows_mailings:
+          type: boolean
+          description: |-
+            False when the messenger forbids broadcasts and sequences and the owner has no contract for them, or when
+            they cannot reach a person who has left, as in the chat on a site. Starting one, turning a sequence on,
+            adding a person to it and publishing a flow that does so are then refused.
+        missing_triggers:
+          type: array
+          items:
+            type: string
+        chat_link:
+          type: string
+          nullable: true
+          description: Opens the chat; add the ref of a ref_link trigger.
+        link_label_max:
+          type: integer
+          description: How many characters such a ref may have. A flow with a longer one is not published.
+        profile_link:
+          type: string
+          nullable: true
+          description: Add a username to get the page of the person.
+        digital_goods:
+          type: string
+          enum:
+          - allowed
+          - stars_only
+          - forbidden
+          description: What the rules of the messenger say about selling digital goods through a payment page.
+        post_link:
+          type: string
+          nullable: true
+          description: >-
+            Add the number of a post to get its address. Only for a messenger whose posts are chosen by a pasted link;
+            a link with another beginning leads to a post of somebody else.
+        site_chat:
+          type: object
+          nullable: true
+          description: Only for the channel web, the chat on the owner's site. The texts are null when account.toml has none.
+          properties:
+            script_url:
+              type: string
+              nullable: true
+              description: The script to put on the site; null until public_url is set.
+            preview_url:
+              type: string
+              nullable: true
+              description: A page where the chat can be tried.
+            allowed_origins:
+              type: array
+              items:
+                type: string
+            title:
+              type: string
+              nullable: true
+            greeting:
+              type: string
+              nullable: true
+            color:
+              type: string
+              nullable: true
+            privacy_url:
+              type: string
+              nullable: true
+      required:
+      - channel
+      - title
+      - window_hours
+      - has_comments
+      - has_menu
+      - can_hide_comments
+      - knows_followers
+      - allows_mailings
+      - missing_triggers
+      - chat_link
+      - link_label_max
+      - profile_link
+      - digital_goods
+      - post_link
+      - site_chat
     Connection:
       type: object
       properties:
@@ -5206,6 +8718,7 @@ components:
           enum:
           - instagram
           - facebook
+          - server
         username:
           type: string
           nullable: true
@@ -5252,6 +8765,10 @@ components:
         signature:
           type: boolean
           description: The first flow message a person gets ends with a line about the program.
+        track_links:
+          type: boolean
+          description: Link buttons of flows lead through `<public_url>/r/...`, so that opened links are counted. Needs
+            `track_links = true` and `public_url` in account.toml.
         app_configured:
           type: boolean
         problems:
@@ -5290,6 +8807,7 @@ components:
       - webhook
       - dry_run
       - signature
+      - track_links
       - app_configured
       - problems
     Health:
@@ -5351,6 +8869,21 @@ components:
             - delivered
             - clicks
             - errors
+        opened:
+          type: object
+          description: Opened links of flows (`track_links`), keyed by flow id. Flows without them are absent.
+          additionalProperties:
+            type: object
+            properties:
+              people:
+                type: integer
+                description: People who opened a link in the period, whenever it was sent.
+              of_started:
+                type: integer
+                description: How many of them started the flow in the same period.
+            required:
+            - people
+            - of_started
       required:
       - runs
       - delivered
@@ -5358,6 +8891,7 @@ components:
       - clicks
       - ctr
       - funnel
+      - opened
     TriggerMatch:
       type: object
       properties:
@@ -5389,6 +8923,10 @@ components:
           type: array
           items:
             type: string
+        next_media:
+          type: boolean
+          description: comment_keyword only, excludes media_ids. Binds the trigger to the first post or reel published
+            after the flow.
         first_comment_per_user_per_post:
           type: boolean
         cooldown_s:
@@ -5711,6 +9249,40 @@ components:
         - save_to
         - format
         - next
+        additionalProperties: false
+      - type: object
+        description: Answers the person's last message from the texts under /knowledge. See docs/ai-answers.md.
+        properties:
+          type:
+            type: string
+            enum:
+            - ai_answer
+          ui:
+            type: object
+            properties:
+              x:
+                type: number
+              y:
+                type: number
+            required:
+            - x
+            - y
+          instructions:
+            type: string
+            maxLength: 1000
+            description: Tone and wishes. No templates.
+          save_question_from:
+            type: string
+            enum:
+            - last_message
+          answered:
+            type: string
+          unsure:
+            type: string
+          failed:
+            type: string
+        required:
+        - type
         additionalProperties: false
     Action:
       oneOf:
@@ -6044,11 +9616,13 @@ components:
           url:
             type: string
             format: uri
+          product:
+            type: string
+            description: Id of a payment product, instead of url. Every person gets their own link to the payment page.
         required:
         - id
         - type
         - title
-        - url
       - type: object
         properties:
           id:
@@ -6092,6 +9666,470 @@ components:
       required:
       - field
       - op
+    EventHook:
+      type: object
+      properties:
+        id:
+          type: integer
+        host:
+          type: string
+        events:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum:
+            - contact.created
+            - answer.received
+            - flow.completed
+            - link.clicked
+            - payment.paid
+        fields:
+          type: array
+          description: Personal data to include. Nothing by default.
+          items:
+            type: string
+            enum:
+            - email
+            - phone
+            - answer
+        active:
+          type: boolean
+        off_reason:
+          type: string
+          nullable: true
+          enum:
+          - failures
+          - gone
+          - null
+          description: Why the address switched itself off. Null when it is on or was switched off by hand.
+        created_at:
+          type: number
+        last_ok_at:
+          type: number
+          nullable: true
+        last_error:
+          type: object
+          nullable: true
+          description: Null again after the next success.
+          properties:
+            code:
+              type: string
+            status:
+              type: integer
+              nullable: true
+            at:
+              type: number
+          required:
+          - code
+          - status
+          - at
+        waiting:
+          type: integer
+        failed:
+          type: integer
+          description: Events given up on during the last days.
+        dropped:
+          type: integer
+          description: Events removed because more than 5000 were waiting.
+      required:
+      - id
+      - host
+      - events
+      - fields
+      - active
+      - off_reason
+      - created_at
+      - last_ok_at
+      - last_error
+      - waiting
+      - failed
+      - dropped
+    EventHookInput:
+      type: object
+      properties:
+        url:
+          type: string
+          maxLength: 2048
+          description: A public https address on port 443.
+        events:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum:
+            - contact.created
+            - answer.received
+            - flow.completed
+            - link.clicked
+            - payment.paid
+        fields:
+          type: array
+          description: Personal data to include. Nothing by default.
+          items:
+            type: string
+            enum:
+            - email
+            - phone
+            - answer
+        active:
+          type: boolean
+      additionalProperties: false
+      required:
+      - url
+      - events
+    EventHookPatch:
+      type: object
+      minProperties: 1
+      properties:
+        url:
+          type: string
+          maxLength: 2048
+          description: A public https address on port 443.
+        events:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum:
+            - contact.created
+            - answer.received
+            - flow.completed
+            - link.clicked
+            - payment.paid
+        fields:
+          type: array
+          description: Personal data to include. Nothing by default.
+          items:
+            type: string
+            enum:
+            - email
+            - phone
+            - answer
+        active:
+          type: boolean
+      additionalProperties: false
+    BookingServiceInput:
+      type: object
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 60
+        duration:
+          type: integer
+          minimum: 10
+          maximum: 480
+          description: Minutes, by default 60.
+        step:
+          type: integer
+          minimum: 5
+          maximum: 480
+          description: Minutes between two starts, by default the duration.
+        break:
+          type: integer
+          minimum: 0
+          maximum: 240
+          description: Minutes that stay free after a visit.
+        notice:
+          type: integer
+          minimum: 0
+          maximum: 43200
+          description: How many minutes ahead a person has to book at least, by default 120.
+        days_ahead:
+          type: integer
+          minimum: 1
+          maximum: 60
+          description: How many days ahead a person can book, by default 14.
+        seats:
+          type: integer
+          minimum: 1
+          maximum: 100
+          description: How many people can come at the same time, by default 1.
+        hours:
+          description: When people can come. Null takes the working hours of the account.
+          nullable: true
+          allOf:
+          - $ref: '#/components/schemas/HoursInput'
+        exceptions:
+          type: object
+          description: Other intervals for single dates, like `2026-12-31`. An empty list closes the day.
+          additionalProperties:
+            type: array
+            maxItems: 3
+            items:
+              type: array
+              minItems: 2
+              maxItems: 2
+              items:
+                type: string
+        confirm:
+          type: boolean
+          description: Whether a booking waits for the owner.
+        reminders:
+          type: array
+          maxItems: 3
+          description: Minutes before the start.
+          items:
+            type: integer
+            minimum: 5
+            maximum: 43200
+        confirmed_text:
+          type: string
+          description: Sent when the owner confirms. `{{booking.starts_at_text}}` is the time. Empty sends nothing.
+        cancelled_text:
+          type: string
+          description: Sent when the owner cancels. Empty sends nothing.
+        reminder_text:
+          type: string
+          description: Required with `reminders`.
+      required:
+      - title
+    BookingService:
+      type: object
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+          minLength: 1
+          maxLength: 60
+        duration:
+          type: integer
+          minimum: 10
+          maximum: 480
+          description: Minutes, by default 60.
+        step:
+          type: integer
+          minimum: 5
+          maximum: 480
+          description: Minutes between two starts, by default the duration.
+        break:
+          type: integer
+          minimum: 0
+          maximum: 240
+          description: Minutes that stay free after a visit.
+        notice:
+          type: integer
+          minimum: 0
+          maximum: 43200
+          description: How many minutes ahead a person has to book at least, by default 120.
+        days_ahead:
+          type: integer
+          minimum: 1
+          maximum: 60
+          description: How many days ahead a person can book, by default 14.
+        seats:
+          type: integer
+          minimum: 1
+          maximum: 100
+          description: How many people can come at the same time, by default 1.
+        hours:
+          description: When people can come. Null takes the working hours of the account.
+          nullable: true
+          allOf:
+          - $ref: '#/components/schemas/HoursInput'
+        exceptions:
+          type: object
+          description: Other intervals for single dates, like `2026-12-31`. An empty list closes the day.
+          additionalProperties:
+            type: array
+            maxItems: 3
+            items:
+              type: array
+              minItems: 2
+              maxItems: 2
+              items:
+                type: string
+        confirm:
+          type: boolean
+          description: Whether a booking waits for the owner.
+        reminders:
+          type: array
+          maxItems: 3
+          description: Minutes before the start.
+          items:
+            type: integer
+            minimum: 5
+            maximum: 43200
+        confirmed_text:
+          type: string
+          description: Sent when the owner confirms. `{{booking.starts_at_text}}` is the time. Empty sends nothing.
+        cancelled_text:
+          type: string
+          description: Sent when the owner cancels. Empty sends nothing.
+        reminder_text:
+          type: string
+          description: Required with `reminders`.
+        timezone:
+          type: string
+          nullable: true
+          description: Null when there are no hours, or the server has no data about the time zone. Then nothing is free.
+        upcoming:
+          type: integer
+          description: Bookings and closed times ahead.
+      required:
+      - id
+      - title
+      - duration
+      - step
+      - break
+      - notice
+      - days_ahead
+      - seats
+      - hours
+      - exceptions
+      - confirm
+      - reminders
+      - confirmed_text
+      - cancelled_text
+      - reminder_text
+      - timezone
+      - upcoming
+    BookingInput:
+      type: object
+      additionalProperties: false
+      properties:
+        service:
+          type: string
+        starts_at:
+          description: Unix time, or the wall clock of the service like `2026-12-31T14:00`.
+          oneOf:
+          - type: integer
+          - type: string
+        ends_at:
+          description: Like starts_at. By default the duration of the service later, at most 31 days.
+          nullable: true
+          oneOf:
+          - type: integer
+          - type: string
+        contact_id:
+          type: string
+          nullable: true
+        note:
+          type: string
+          nullable: true
+          maxLength: 500
+      required:
+      - service
+      - starts_at
+    Booking:
+      type: object
+      properties:
+        id:
+          type: integer
+        service:
+          type: string
+        title:
+          type: string
+        timezone:
+          type: string
+        kind:
+          type: string
+          description: '`block` is a time the owner has closed.'
+          enum:
+          - visit
+          - block
+        contact:
+          type: object
+          nullable: true
+          description: Null for a closed time and after the person was erased.
+          properties:
+            id:
+              type: string
+            username:
+              type: string
+              nullable: true
+            first_name:
+              type: string
+              nullable: true
+        starts_at:
+          type: integer
+        ends_at:
+          type: integer
+        state:
+          type: string
+          enum:
+          - pending
+          - confirmed
+          - cancelled
+          - done
+        created_at:
+          type: number
+        note:
+          type: string
+          nullable: true
+        run_id:
+          type: integer
+          nullable: true
+          description: The flow run that made the booking.
+        reminders:
+          type: array
+          items:
+            type: object
+            properties:
+              minutes:
+                type: integer
+              at:
+                type: number
+              state:
+                type: string
+                description: '`window_closed` means that the messaging window is closed at that time, so the reminder is
+                  not sent unless the person writes before it. `not_sendable`: the text is empty or too long once it is
+                  filled in.'
+                enum:
+                - planned
+                - window_closed
+                - sent
+                - unconfirmed
+                - not_sendable
+                - not_sent
+      required:
+      - id
+      - service
+      - title
+      - timezone
+      - kind
+      - contact
+      - starts_at
+      - ends_at
+      - state
+      - created_at
+      - note
+      - run_id
+      - reminders
+    BookingDecision:
+      allOf:
+      - $ref: '#/components/schemas/Booking'
+      - type: object
+        properties:
+          notice:
+            type: string
+            description: '`queued` for sending; not sent because the messaging window is closed, the person has written
+              STOP, the service has no text for it, the text is empty or too long once it is filled in, or there is
+              no person.'
+            enum:
+            - queued
+            - window_closed
+            - stopped
+            - no_text
+            - not_sendable
+            - nobody
+        required:
+        - notice
+    BookingFeed:
+      type: object
+      properties:
+        available:
+          type: boolean
+          description: False without `public_url` in the settings of the server.
+        url:
+          type: string
+          nullable: true
+      required:
+      - available
+      - url
   responses:
     Error:
       description: Request failed

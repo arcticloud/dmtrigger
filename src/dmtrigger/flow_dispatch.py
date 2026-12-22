@@ -4,14 +4,19 @@ from __future__ import annotations
 import json
 from uuid import uuid4
 
-from . import analytics
+from . import analytics, mailings, next_media
 from .entrypoints import ENTRY_EVENTS, REFERRAL_TRIGGERS, Referral, specificity
 from .flow_runs import start
 from .triggers import matches_trigger
 
 
-def dispatch(c, event: dict, *, now: float, allow_default: bool = True, depth: int = 0) -> int:
-    """Start at most one flow, preferring primary triggers in stable order."""
+def dispatch(c, event: dict, *, now: float, allow_default: bool = True, depth: int = 0,
+             outside: bool = False, inherited: bool = False) -> int:
+    """Start at most one flow, preferring primary triggers in stable order.
+
+    `outside`: the person did not cause the event. Raises mailings.Refused, before anything is written, when a flow
+    waits for it and may not start. `inherited`: a flow that was started like this caused the event.
+    """
     contact_id, event_id = event["contact_id"], event["id"]
     if c.execute(
         "SELECT 1 FROM flow_runs WHERE contact_id=? AND source_event_id=? LIMIT 1",
@@ -39,7 +44,9 @@ def dispatch(c, event: dict, *, now: float, allow_default: bool = True, depth: i
             is_default = trigger["type"] == "default_reply"
             if is_default and not allow_default:
                 continue
-            if matches_trigger(trigger, event, first_dm=first_dm):
+            post = (next_media.bound(c, flow_id, trigger["id"], event["at"])
+                    if event["type"] == "comment" and (trigger.get("match") or {}).get("next_media") else None)
+            if matches_trigger(trigger, event, first_dm=first_dm, next_media=post):
                 (fallback if is_default else primary).append((flow_id, trigger))
 
     if event["type"] in REFERRAL_TRIGGERS:           # a trigger for this very ref or ad goes before "any link"
@@ -62,8 +69,11 @@ def dispatch(c, event: dict, *, now: float, allow_default: bool = True, depth: i
             (*scope, event.get("media_id")),
         ).fetchone():
             continue
+        if outside:
+            mailings.check_start(c, contact_id, now=now)
         run_id = start(c, flow_id=flow_id, contact_id=contact_id,
-                       event={**event, "trigger_id": trigger_id}, now=now, depth=depth)
+                       event={**event, "trigger_id": trigger_id}, now=now, depth=depth,
+                       outside=outside or inherited)
         if run_id is not None:
             _record_start(c, run_id, flow_id, event, now, {"trigger_id": trigger_id})
             return 1
@@ -89,7 +99,8 @@ def start_item(c, flow_id: str, event: dict, *, now: float) -> bool:
     return run_id is not None
 
 
-def attribute_changed(c, contact_id: str, kind: str, key: str, *, now: float, depth: int = 0) -> int:
+def attribute_changed(c, contact_id: str, kind: str, key: str, *, now: float, depth: int = 0,
+                      outside: bool = False, inherited: bool = False) -> int:
     return dispatch(c, {"id": f"{kind}:{uuid4().hex}", "type": kind, "at": now,
                         "contact_id": contact_id, "tag" if kind == "tag_added" else "field": key},
-                    now=now, depth=depth)
+                    now=now, depth=depth, outside=outside, inherited=inherited)

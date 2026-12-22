@@ -29,7 +29,15 @@ MESSAGE_FAILED = "message_failed"
 MESSAGE_EXPIRED = "message_expired"
 MESSAGE_UNCONFIRMED = "message_unconfirmed"
 BUTTON_CLICKED = "button_clicked"
+LINK_CLICKED = "link_clicked"        # the first press of one link button by one person (links.py)
 RUN_FAILED = "run_failed"
+PAYMENT_PAID = "payment_paid"         # a payment service confirmed an order (payments.py)
+# Only for runs that passed a random split before, as goals to compare its branches by (variants.py)
+SPLIT_TAG = "split_tag"
+SPLIT_FINISHED = "split_finished"
+CONTACT_CREATED = "contact_created"
+ANSWER_RECEIVED = "answer_received"     # a question got a fitting answer; the text itself is only in the messages
+FLOW_COMPLETED = "flow_completed"
 
 _ERROR_TYPES = (MESSAGE_FAILED, MESSAGE_EXPIRED, MESSAGE_UNCONFIRMED, RUN_FAILED)
 _FUNNEL_TYPES = (
@@ -74,6 +82,12 @@ _FUNNEL_SQL = (
     " AND type IN (?, ?, ?, ?, ?, ?, ?) "
     "GROUP BY flow_id, node_id "
     "ORDER BY flow_id ASC, node_id ASC"
+)
+
+# Opened links are counted in runs, so three links or a loop make nobody three people.
+_OPENS = (
+    "WITH opens AS (SELECT flow_id, node_id, button_id, COALESCE(json_extract(meta, '$.group'), -id) AS run, "
+    "json_extract(meta, '$.started_at') AS started FROM events WHERE type = :type AND at >= :start AND at < :end) "
 )
 
 
@@ -172,7 +186,10 @@ def _encode_meta(meta: object) -> str:
 def record(c: Any, type: str, *, at: float, contact_id: Any = None, flow_id: Any = None,
            node_id: Any = None, button_id: Any = None, meta: Any = None,
            event_key: Any = None) -> int | None:
-    """Insert one durable event on the caller's connection; dedupe by event_key."""
+    """Insert one durable event on the caller's connection; dedupe by event_key.
+
+    An event of a run that has a group (see variants.py) gets the same group.
+    """
     clean_type = _check_type(type)
     clean_at = _check_timestamp(at, "at")
     clean_contact = _check_optional(contact_id, "contact_id")
@@ -181,14 +198,15 @@ def record(c: Any, type: str, *, at: float, contact_id: Any = None, flow_id: Any
     clean_button = _check_optional(button_id, "button_id")
     clean_key = _check_optional(event_key, "event_key")
     encoded_meta = _encode_meta(meta)
+    group, run_id = (meta.get("group"), meta.get("run_id")) if meta else (None, None)
 
     cur = c.execute(
         "INSERT INTO events "
-        "(event_key, at, type, contact_id, flow_id, node_id, button_id, meta) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+        "(event_key, at, type, contact_id, flow_id, node_id, button_id, meta, run_group) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, (SELECT run_group FROM flow_runs WHERE id = ?))) "
         "ON CONFLICT(event_key) DO NOTHING",
         (clean_key, clean_at, clean_type, clean_contact, clean_flow,
-         clean_node, clean_button, encoded_meta),
+         clean_node, clean_button, encoded_meta, group, run_id),
     )
     if cur.rowcount != 1:
         return None
@@ -237,6 +255,12 @@ def overview(db: Store, *, since: float, until: float) -> dict[str, Any]:
                 *_FUNNEL_TYPES,
             ),
         ).fetchall()
+        opened = c.execute(
+            _OPENS + "SELECT flow_id, COUNT(DISTINCT run), "
+            "COUNT(DISTINCT CASE WHEN started >= :start AND started < :end THEN run END) "
+            "FROM opens WHERE flow_id IS NOT NULL GROUP BY flow_id ORDER BY flow_id",
+            {"type": LINK_CLICKED, "start": start, "end": end},
+        ).fetchall()
 
     funnel = [
         {
@@ -257,6 +281,8 @@ def overview(db: Store, *, since: float, until: float) -> dict[str, Any]:
         "clicks": clicks,
         "ctr": ctr,
         "funnel": funnel,
+        # of_started: how many of them started the flow in the same period, the only ones to compare with `runs`
+        "opened": {row[0]: {"people": row[1], "of_started": row[2]} for row in opened},
     }
 
 
@@ -332,7 +358,11 @@ def flow_totals(db: Store, flow_ids: list[str], *, since: float, until: float) -
 
 
 def flow_stats(db: Store, flow_id: str, *, since: float, until: float) -> dict[str, Any]:
-    """Return the flow totals and the same numbers per node; nodes without events are absent."""
+    """Return the flow totals and the same numbers per node; nodes without events are absent.
+
+    ``opened`` counts people, not presses: a start of the flow counts once, however many links were opened in it.
+    ``links`` has the same for every link button.
+    """
     start, end = _check_range(since, until)
     rows = db.q(
         "SELECT node_id, button_id, type, COUNT(*) FROM events "
@@ -340,8 +370,25 @@ def flow_stats(db: Store, flow_id: str, *, since: float, until: float) -> dict[s
         "ORDER BY node_id, button_id",
         (flow_id, start, end),
     )
+    opened = db.q(
+        _OPENS + ", mine AS (SELECT * FROM opens WHERE flow_id = :flow) "
+        "SELECT NULL, NULL, COUNT(DISTINCT run) FROM mine "
+        "UNION ALL SELECT node_id, NULL, COUNT(DISTINCT run) FROM mine GROUP BY node_id "
+        "UNION ALL SELECT node_id, button_id, COUNT(DISTINCT run) FROM mine GROUP BY node_id, button_id",
+        {"flow": flow_id, "type": LINK_CLICKED, "start": start, "end": end},
+    )
+    people = {(node_id, button_id): count for node_id, button_id, count in opened}
     totals = _empty_totals()
     nodes: dict[str, dict[str, Any]] = {}
+
+    def of(node_id: str) -> dict[str, Any]:
+        return nodes.setdefault(node_id, {
+            "visits": 0, "delivered": 0, "clicks": 0, "opened": people.get((node_id, None), 0), "errors": 0,
+            "buttons": {}, "links": {}})
+
+    for (node_id, button_id), count in people.items():
+        if button_id is not None:
+            of(node_id)["links"][button_id] = count
     for node_id, button_id, event_type, count in rows:
         counter = "visits" if event_type == NODE_VISITED else _COUNTERS.get(event_type)
         if counter is None:
@@ -350,9 +397,8 @@ def flow_stats(db: Store, flow_id: str, *, since: float, until: float) -> dict[s
             totals[counter] += count
         if node_id is None or counter == "runs":
             continue
-        node = nodes.setdefault(
-            node_id, {"visits": 0, "delivered": 0, "clicks": 0, "errors": 0, "buttons": {}})
+        node = of(node_id)
         node[counter] += count
         if counter == "clicks" and button_id is not None:
             node["buttons"][button_id] = node["buttons"].get(button_id, 0) + count
-    return {**totals, "nodes": nodes}
+    return {**totals, "opened": people[None, None], "nodes": nodes}

@@ -28,6 +28,7 @@ EXPECTED_PRIORITIES = {
     "broadcast_fanout": 5,
     "owner_alert": 5,
     "meta_request": 5,
+    "hide_comment": 6,
 }
 
 

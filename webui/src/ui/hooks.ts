@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { call } from '../client'
+import { ownName } from '../lib/base'
 import { useResource } from '../lib/data'
 import type { Connection } from '../types'
 
@@ -23,7 +24,7 @@ export function useLast<T>(value: T | undefined): T | undefined {
   return last.current
 }
 
-const storageKey = (key: string) => `draft:${key}`
+const storageKey = (key: string) => ownName(`draft:${key}`)
 export const hasKeptDraft = (key: string) => sessionStorage.getItem(storageKey(key)) !== null
 export const dropKeptDraft = (key: string) => sessionStorage.removeItem(storageKey(key))
 

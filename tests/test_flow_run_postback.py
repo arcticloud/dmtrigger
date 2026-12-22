@@ -201,7 +201,7 @@ def snapshot(store: Store, run_id: int) -> dict:
             for row in store.q("SELECT * FROM run_buttons ORDER BY nonce")
         ],
         "jobs": [tuple(row) for row in store.q("SELECT * FROM jobs ORDER BY id")],
-        "events": [tuple(row) for row in store.q("SELECT * FROM events ORDER BY id")],
+        "events": [tuple(row) for row in store.q("SELECT * FROM events WHERE type<>'contact_created' ORDER BY id")],
         "threads": [tuple(row) for row in store.q("SELECT * FROM threads ORDER BY id")],
     }
 
@@ -275,7 +275,7 @@ def test_valid_postback_resumes_wait_consumes_siblings_and_enqueues_one_step(sto
     assert job["flow_id"] is None
     assert json.loads(job["params"]) == {"run_id": run_id}
 
-    events = store.q("SELECT * FROM events ORDER BY id")
+    events = store.q("SELECT * FROM events WHERE type<>'contact_created' ORDER BY id")
     assert len(events) == 1
     event = events[0]
     assert event["type"] == analytics.BUTTON_CLICKED
@@ -327,7 +327,7 @@ def test_valid_postback_resumes_waiting_run_whose_send_is_unconfirmed(store):
     assert len(new_jobs) == 1
     assert new_jobs[0]["kind"] == "run_step"
     assert new_jobs[0]["due_at"] == 60.0
-    event = store.q1("SELECT * FROM events")
+    event = store.q1("SELECT * FROM events WHERE type<>'contact_created'")
     assert event["type"] == analytics.BUTTON_CLICKED
     assert event["button_id"] == "no"
 
@@ -349,7 +349,7 @@ def test_replayed_or_sibling_button_after_resume_is_ignored_without_new_writes(s
     assert call_postback(store, payload_no, now=61.0) is False
     assert snapshot(store, run_id) == before
     assert len(store.q("SELECT * FROM jobs")) == 1
-    assert len(store.q("SELECT * FROM events")) == 1
+    assert len(store.q("SELECT * FROM events WHERE type<>'contact_created'")) == 1
 
 
 def test_postback_uses_pinned_version_not_active_version_or_draft(store):
@@ -905,4 +905,4 @@ def test_identical_existing_successor_job_is_reused_without_duplicate_or_retime(
         50.0,
         50.0,
     ]
-    assert len(store.q("SELECT * FROM events")) == 1
+    assert len(store.q("SELECT * FROM events WHERE type<>'contact_created'")) == 1

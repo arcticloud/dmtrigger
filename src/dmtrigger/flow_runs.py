@@ -42,11 +42,11 @@ import re
 import unicodedata
 from typing import Any
 
-from . import analytics
-from .contacts import ContactError, _check_id, _load_from_conn, opted_out
+from . import analytics, booking, hours, links, mailings, payments, variants
+from .contacts import REPEATABLE_ERRORS, ContactError, _check_id, _load_from_conn, opted_out
 from .delivery import enqueue
 from .entrypoints import run_source, trigger_context
-from .flow_spec import asks_follower, message_postbacks
+from .flow_spec import asked_links, asked_products, asks_follower, asks_hours, message_postbacks
 from .inbox import (
     _TAKEOVER_KEY,
     _check_finite_time,
@@ -57,6 +57,8 @@ from .inbox import (
 )
 from .runtime import contact_context
 
+OUTSIDE_KEY = "_outside"
+WRITING_NODES = ("message", "question", "ai_answer", "booking")
 MAX_DEPTH = 8
 MAX_STEPS = 100
 MAX_RUNS_PER_HOUR = 30      # automatic runs per contact: stops bot-to-bot replies and flows starting each other
@@ -287,8 +289,12 @@ def start(
     event: dict,
     now: float,
     depth: int = 0,
+    outside: bool = False,
 ) -> int | None:
-    """Start one run for the live published flow or return None when skipped."""
+    """Start one run for the live published flow or return None when skipped.
+
+    ``outside``: not the person caused it, see mailings.may_write(). Flows started by this one inherit it.
+    """
     flow_id = _check_flow_id(flow_id)
     contact_id = _check_id(contact_id)
     now_value = _check_finite_time(now, "now")
@@ -306,7 +312,7 @@ def start(
     trigger_id = event.get("trigger_id")
     if trigger_id is not None:
         trigger_id = _check_event_string(trigger_id, "trigger_id")
-    data = _canonical_json({"source": source, "event": event})
+    data = _canonical_json({"source": source, "event": event, **({OUTSIDE_KEY: True} if outside else {})})
 
     if depth_value > MAX_DEPTH:
         return None
@@ -371,13 +377,30 @@ def start(
     return run_id
 
 
+def _fail(c: Any, run_id: int, flow_id: str, contact_id: str, node_id: str, state: str, steps: int, error: str, *,
+          now: float) -> None:
+    """End the run before its present step."""
+    failure_key = f"run:{run_id}:step:{steps}:run_failed"
+    prior_failure = c.execute("SELECT 1 FROM events WHERE event_key = ?", (failure_key,)).fetchone() is not None
+    try:
+        analytics.record(c, analytics.RUN_FAILED, at=now, contact_id=contact_id, flow_id=flow_id, node_id=node_id,
+                         meta={"run_id": run_id, "step": steps, "error": error}, event_key=failure_key)
+        if c.execute("UPDATE flow_runs SET state = 'failed', error = ?, next_due_at = NULL, updated_at = ? "
+                     "WHERE id = ? AND state = ? AND steps = ?", (error, now, run_id, state, steps)).rowcount != 1:
+            raise ContactError("conflict", "run state changed during advance")
+    except BaseException:
+        if not prior_failure:
+            c.execute("DELETE FROM events WHERE event_key = ?", (failure_key,))
+        raise
+
+
 def advance(c: Any, run_id: int, *, now: float) -> None:
     """Advance one live run by one local node inside the caller's transaction."""
     run_id = _check_run_id(run_id)
     now_value = _check_finite_time(now, "now")
     row = c.execute(
         "SELECT r.flow_id, r.contact_id, r.source, r.current_node, r.state, r.data, "
-        "r.seed, r.steps, r.next_due_at, r.error, r.updated_at, v.spec "
+        "r.seed, r.steps, r.next_due_at, r.error, r.updated_at, v.spec, r.flow_version, r.run_group "
         "FROM flow_runs AS r LEFT JOIN flow_versions AS v "
         "ON v.flow_id = r.flow_id AND v.version = r.flow_version "
         "WHERE r.id = ?",
@@ -398,6 +421,8 @@ def advance(c: Any, run_id: int, *, now: float) -> None:
         old_error,
         old_updated,
         raw_spec,
+        flow_version,
+        run_group,
     ) = row
 
     if state == "delayed":
@@ -410,6 +435,7 @@ def advance(c: Any, run_id: int, *, now: float) -> None:
         from .questions import time_out
 
         time_out(c, run_id, now=now_value)
+        booking.time_out(c, run_id, now=now_value)
         return
     elif state != "running":
         return
@@ -429,33 +455,7 @@ def advance(c: Any, run_id: int, *, now: float) -> None:
         raise ContactError("conflict", "stored run steps are invalid")
 
     if steps >= MAX_STEPS:
-        failure_key = f"run:{run_id}:step:{steps}:run_failed"
-        prior_failure = c.execute(
-            "SELECT 1 FROM events WHERE event_key = ?", (failure_key,)
-        ).fetchone() is not None
-        try:
-            analytics.record(
-                c,
-                analytics.RUN_FAILED,
-                at=now_value,
-                contact_id=contact_id,
-                flow_id=flow_id,
-                node_id=current_node,
-                meta={"run_id": run_id, "step": steps, "error": _STEP_LIMIT_ERROR},
-                event_key=failure_key,
-            )
-            cur = c.execute(
-                "UPDATE flow_runs SET state = 'failed', error = ?, next_due_at = NULL, "
-                "updated_at = ? WHERE id = ? AND state = ? AND steps = ?",
-                (_STEP_LIMIT_ERROR, now_value, run_id, state, steps),
-            )
-            if cur.rowcount != 1:
-                raise ContactError("conflict", "run state changed during advance")
-        except BaseException:
-            if not prior_failure:
-                c.execute("DELETE FROM events WHERE event_key = ?", (failure_key,))
-            raise
-        return
+        return _fail(c, run_id, flow_id, contact_id, current_node, state, steps, _STEP_LIMIT_ERROR, now=now_value)
 
     if raw_spec is None:
         raise ContactError("conflict", "pinned flow spec is invalid")
@@ -463,6 +463,8 @@ def advance(c: Any, run_id: int, *, now: float) -> None:
     nodes = spec["nodes"]
     node = nodes.get(current_node) if isinstance(current_node, str) else None
     node_type = node.get("type") if isinstance(node, dict) else None
+    if node_type in WRITING_NODES and data.get(OUTSIDE_KEY) and not mailings.may_write(c, contact_id, now=now_value):
+        return _fail(c, run_id, flow_id, contact_id, current_node, state, steps, mailings.CODE, now=now_value)
     context = _runtime_context(spec, data, row_source, contact, contact_id)
     from .runtime import evaluate
 
@@ -474,7 +476,24 @@ def advance(c: Any, run_id: int, *, now: float) -> None:
             return
         if following is not None:              # an unknown status leaves the path missing: every predicate is false
             context["contact"]["is_follower"] = following
-    out = evaluate(spec, current_node, context, seed=seed, step=steps, now=now_value)
+    if node_type == "condition" and asks_hours(node):
+        context["account"] = hours.account_context(hours.open_at(hours.load(c), now_value))
+    if node_type == "condition" and asked_links(node):
+        context["link"] = links.opened(c, run_id)
+    if node_type == "condition" and asked_products(node):
+        context["payment"] = payments.paid(c, contact_id, asked_products(node))
+    if node_type == "ai_answer" and not context["private_reply_pending"]:
+        from .ai_answers import visit
+
+        context["ai"] = visit(c, run_id, contact_id, node, steps, data, now=now_value)
+        if context["ai"] is None:
+            return
+    if booking.mentioned(node):
+        context["booking"] = booking.context(c, contact_id, now=now_value, text=node, run_id=run_id)
+    if node_type == "booking":
+        out = booking.live(c, node, current_node, data, context, contact_id, run_id, now=now_value)
+    else:
+        out = evaluate(spec, current_node, context, seed=seed, step=steps, now=now_value)
     if not isinstance(out, dict):
         raise ContactError("conflict", "runtime evaluate returned an invalid result")
     next_node = out.get("next")
@@ -485,7 +504,7 @@ def advance(c: Any, run_id: int, *, now: float) -> None:
     effects = out.get("effects", [])
     if not isinstance(effects, list):
         raise ContactError("conflict", "runtime evaluate returned invalid effects")
-    if node_type in ("message", "question") and effects:
+    if node_type in WRITING_NODES and effects:
         from .flow_messages import queue_message
 
         question = None
@@ -495,7 +514,9 @@ def advance(c: Any, run_id: int, *, now: float) -> None:
             question = effects[1]
             supersede(c, contact_id, run_id, now=now_value)
         queue_message(c, run_id, flow_id, contact_id, current_node, steps, data,
-                      spec, context, effects[0], next_node, seed=seed, now=now_value, question=question)
+                      spec, context, effects[0], next_node, seed=seed, now=now_value, question=question,
+                      timeout_s=booking.timeout_s(node) if node_type == "booking" and "quick_replies" in effects[0]
+                      else None)
         return
 
     delay_due: float | None = None
@@ -568,6 +589,11 @@ def advance(c: Any, run_id: int, *, now: float) -> None:
         else False
     )
 
+    visit_meta = {"run_id": run_id, "step": visit_step}
+    if "variant" in out:
+        variants.join_group(c, run_id)
+        visit_meta.update(variant=out["variant"], version=flow_version)
+
     updated = False
     enqueue_attempted = False
     try:
@@ -578,9 +604,11 @@ def advance(c: Any, run_id: int, *, now: float) -> None:
             contact_id=contact_id,
             flow_id=flow_id,
             node_id=current_node,
-            meta={"run_id": run_id, "step": visit_step},
+            meta=visit_meta,
             event_key=visit_event_key,
         )
+        if new_state == "done" and run_group is not None:
+            variants.record_finish(c, run_id, flow_id, contact_id, now=now_value)
         if new_state == "failed":
             analytics.record(
                 c,
@@ -623,6 +651,9 @@ def advance(c: Any, run_id: int, *, now: float) -> None:
                 params={"run_id": run_id},
                 run_id=run_id,
             )
+        if new_state == "done":
+            analytics.record(c, analytics.FLOW_COMPLETED, at=now_value, contact_id=contact_id, flow_id=flow_id,
+                             node_id=current_node, meta={"run_id": run_id}, event_key=f"run:{run_id}:completed")
         if pause is not None:
             set_pause(c, contact_id, paused=True, until=pause["until"], now=now_value)
     except BaseException:
@@ -645,6 +676,8 @@ def advance(c: Any, run_id: int, *, now: float) -> None:
             c.execute("DELETE FROM events WHERE event_key = ?", (visit_event_key,))
         if failure_event_key is not None and not prior_failure_event:
             c.execute("DELETE FROM events WHERE event_key = ?", (failure_event_key,))
+        if new_state == "done":
+            c.execute("DELETE FROM events WHERE event_key = ?", (f"run:{run_id}:completed",))
         if enqueue_attempted and job_key is not None and prior_job_id is None:
             leaked = c.execute(
                 "SELECT id FROM jobs WHERE dedupe_key = ?", (job_key,)
@@ -664,6 +697,15 @@ def _parse_postback_payload(payload: str) -> tuple[int, str, str] | None:
     return run_id, match.group(2), match.group(3)
 
 
+def button_owner(c: Any, payload: str) -> str | None:
+    """The contact who was sent the button with this payload; None for a payload we never issued."""
+    parsed = _parse_postback_payload(payload)
+    row = parsed and c.execute(
+        "SELECT r.contact_id FROM run_buttons b JOIN flow_runs r ON r.id=b.run_id "
+        "WHERE b.run_id=? AND b.node_id=? AND b.nonce=?", parsed).fetchone()
+    return row[0] if row else None
+
+
 def _finite_stored_time(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
@@ -681,12 +723,36 @@ def _pinned_postback_button(
 ) -> bool:
     nodes = spec["nodes"]
     node = nodes.get(node_id)
+    if isinstance(node, dict) and node.get("type") == "booking":
+        return target == node_id
     if not isinstance(node, dict) or node.get("type") != "message":
         return False
     if not isinstance(nodes.get(target), dict):
         return False
     return any(entry.get("id") == button_id and entry.get("next") == target
                for _, entry in message_postbacks(node))
+
+
+def _ask_again(c: Any, run_id: int, contact_id: str, nonce: str, consumed_at: float, *, now: float) -> bool:
+    """The last pressed button once more after its answer was refused or expired: the run repeats that very step.
+
+    Nothing between the button and the refused message runs again. An unconfirmed message is not repeated: it may
+    have arrived.
+    """
+    run = c.execute("SELECT contact_id, state, error, steps FROM flow_runs WHERE id = ?", (run_id,)).fetchone()
+    if (run is None or run["contact_id"] != contact_id or run["state"] != "failed"
+            or run["error"] not in REPEATABLE_ERRORS or run["steps"] >= MAX_STEPS
+            or opted_out(c, contact_id) or is_paused(c, contact_id, now=now)):
+        return False
+    pressed = c.execute("SELECT 1 FROM events WHERE event_key = ?", (f"run:{run_id}:button:{nonce}:clicked",)).fetchone()
+    later = c.execute("SELECT 1 FROM run_buttons WHERE run_id = ? AND consumed_at > ? LIMIT 1",
+                      (run_id, consumed_at)).fetchone()
+    if pressed is None or later is not None:
+        return False
+    c.execute("UPDATE flow_runs SET state = 'running', error = NULL, updated_at = ? WHERE id = ?", (now, run_id))
+    enqueue(c, "run_step", contact_id=contact_id, run_id=run_id, params={"run_id": run_id}, due_at=now, now=now,
+            dedupe_key=f"run:{run_id}:step:{run['steps']}")
+    return True
 
 
 def postback(c: Any, *, contact_id: str, payload: str, now: float) -> bool:
@@ -708,11 +774,12 @@ def postback(c: Any, *, contact_id: str, payload: str, now: float) -> bool:
     if button is None:
         return False
     row_run_id, row_node_id, button_id, row_target, consumed_at = button
+    if consumed_at is not None and row_run_id == run_id and row_node_id == node_id:
+        return _ask_again(c, run_id, contact_id, nonce, consumed_at, now=now_value)
     if (
         type(row_run_id) is not int
         or row_run_id != run_id
         or row_node_id != node_id
-        or consumed_at is not None
         or not isinstance(button_id, str)
         or not isinstance(row_target, str)
     ):
@@ -814,6 +881,9 @@ def postback(c: Any, *, contact_id: str, payload: str, now: float) -> bool:
 
     new_data = dict(data)
     new_data.pop("_wait", None)
+    choice = spec["nodes"][node_id]["type"] == "booking"
+    if choice:
+        new_data["_booking"] = {**new_data.get("_booking", {}), "pick": button_id}
     try:
         encoded_data = _dump_run_data(new_data)
     except ContactError:
@@ -864,7 +934,7 @@ def postback(c: Any, *, contact_id: str, payload: str, now: float) -> bool:
             contact_id=contact_id,
             flow_id=flow_id,
             node_id=node_id,
-            button_id=button_id,
+            button_id=button_id.partition(":")[0] if choice else button_id,      # "time", not every single time
             meta={"run_id": run_id, "step": steps, "target": row_target},
             event_key=event_key,
         )
@@ -885,6 +955,10 @@ def postback(c: Any, *, contact_id: str, payload: str, now: float) -> bool:
         updated_buttons = True
         if cur.rowcount != len(unconsumed):
             raise ContactError("conflict", "button state changed during postback")
+        if choice:
+            from .questions import _drop_pending
+
+            _drop_pending(c, run_id, now=now_value)              # the timeout of the message with the choices
         enqueue_attempted = True
         enqueue(
             c,

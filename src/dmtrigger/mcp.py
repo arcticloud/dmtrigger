@@ -10,14 +10,16 @@ import ipaddress
 import json
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 from typing import Any, BinaryIO, Callable
 from urllib.parse import urlsplit
 
 from . import flow_library
+from .booking import mentioned
 from .flow_check import check
-from .flow_spec import ValidationError, parse_spec
+from .flow_spec import ValidationError, asked_links, asks_hours, parse_spec, product_buttons
 from .runtime import simulate
 
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
@@ -101,13 +103,13 @@ def _loopback(host: str) -> bool:
         return False
 
 
-def _talk(result: dict) -> list[dict]:
+def _talk(result: dict, since: float = 0) -> list[dict]:
     """The simulated conversation the way the owner reads it."""
     where = {"private_reply": "direct message", "dm": "direct message", "comment_reply": "reply under the comment"}
     out = []
     for item in result["messages"]:
         line = {"where": where.get(item["delivery"], item["delivery"]), "step": item["node_id"], "text": item["text"],
-                "after_seconds": round(item["at"])}
+                "after_seconds": round(item["at"] - since)}
         buttons = item.get("buttons", []) + item.get("quick_replies", [])
         buttons += [button for card in item.get("cards", []) for button in card.get("buttons", [])]
         if buttons:
@@ -148,7 +150,16 @@ class Tools:
                 return out
 
     def _check(self, spec: dict, lang: str) -> list[dict]:
-        return check(spec, [flow["draft"] for flow in self._flows()], lang=lang)
+        hours_set = not any(map(asks_hours, spec["nodes"].values())) or self.api("GET", "/api/v1/hours") is not None
+        counted = not any(map(asked_links, spec["nodes"].values())) or self.status()["track_links"]
+        return check(spec, [flow["draft"] for flow in self._flows()], lang=lang, hours_set=hours_set,
+                     links_counted=counted, unpaid=self._unpaid(spec))
+
+    def _unpaid(self, spec: dict) -> list[str]:
+        if not any(map(product_buttons, spec["nodes"].values())):
+            return []
+        ready = {item["id"] for item in self.api("GET", "/api/v1/payments")["providers"] if item["has_secret"]}
+        return [item["id"] for item in self.api("GET", "/api/v1/payment-products") if item["provider"] not in ready]
 
     def _store(self, spec: dict, replace: bool, names: dict[str, str]) -> None:
         """Save the draft first, then create the tags and fields it needs: a refused draft leaves nothing behind."""
@@ -198,11 +209,23 @@ class Tools:
         return self._check(self._flow(id)["draft"], lang)
 
     def simulate_flow(self, id: str, event: str = "comment", presses: list | None = None, answers: list | None = None,
-                      follower: bool = True, seed: int = 0) -> Any:
-        result = simulate(self._flow(id)["draft"], {
+                      follower: bool = True, is_open: bool = True, opened: list | None = None, paid: list | None = None,
+                      ai_exits: list | None = None, seed: int = 0) -> Any:
+        spec = self._flow(id)["draft"]
+        inputs = {
             "event": {"type": event}, "presses": presses or [], "answers": answers or [], "seed": seed,
-            "contact": {"username": "anna", "first_name": "Anna", "is_follower": follower}})
-        return {"state": result["state"], "last_step": result["trace"][-1]["node_id"], "conversation": _talk(result)}
+            "ai_exits": ai_exits or [],
+            "contact": {"username": "anna", "first_name": "Anna", "is_follower": follower},
+            "account": {"is_open": is_open}, "links": {str(link): True for link in opened or []},
+            "payments": {str(product): True for product in paid or []}}
+        if any(node["type"] == "booking" or mentioned(node) for node in spec["nodes"].values()):
+            # only the server knows the free times
+            inputs["now"] = int(time.time())
+            result = self.api("POST", "/api/v1/flows/simulate", {"spec": spec, "inputs": inputs})
+        else:
+            result = simulate(spec, inputs)
+        return {"state": result["state"], "last_step": result["trace"][-1]["node_id"],
+                "conversation": _talk(result, inputs.get("now", 0))}
 
     def publish_flow(self, id: str, lang: str = "en") -> Any:
         found = self._check(self._flow(id)["draft"], lang)
@@ -253,16 +276,26 @@ TOOLS = [
               "spec": {"type": "object"}, "replace": _REPLACE, "lang": _LANG}, ("spec",)),
     _tool("list_flows", "All funnels", "Flows of this account: what starts them, whether they are published, and the "
           "results of the last days.", {}, reads=True),
-    _tool("get_flow", "One funnel", "The full FlowSpec document of a flow.", {"id": _ID}, ("id",), reads=True),
+    _tool("get_flow", "One funnel", "The full FlowSpec document of a flow. A token that "
+          "may not change flows gets the outgoing requests without their path, content and variables.", {"id": _ID}, ("id",), reads=True),
     _tool("check_flow", "Check a funnel", "What would make Instagram drop the answers or leave people without one: example "
           "links, too few greetings, words used twice, messages after the 24-hour window.", {"id": _ID, "lang": _LANG},
           ("id",), reads=True),
     _tool("simulate_flow", "Try a funnel", "Walk through a draft without sending anything. Pass the ids of the buttons to "
-          "press and the answers to questions, in order.", {
+          "press and the answers to questions, in order. A booking step offers the real free times and books "
+          "nothing.", {
               "id": _ID, "event": {"type": "string", "enum": ["comment", "dm", "story_reply", "story_mention", "welcome", "live_comment"]},
               "presses": {"type": "array", "items": {"type": "string"}},
               "answers": {"type": "array", "items": {"type": ["string", "null"]}, "description": "null means the person never answered"},
-              "follower": {"type": "boolean"}, "seed": {"type": "integer", "description": "Another number picks another greeting"}},
+              "follower": {"type": "boolean"},
+              "is_open": {"type": "boolean", "description": "false walks the way outside the working hours"},
+              "opened": {"type": "array", "items": {"type": "string"},
+                         "description": "Links the person opened, each as <step>.<button id>. The others stay unopened"},
+              "paid": {"type": "array", "items": {"type": "string"},
+                       "description": "Ids of the payment products the person has paid for"},
+              "ai_exits": {"type": "array", "items": {"type": "string", "enum": ["answered", "unsure", "failed"]},
+                           "description": "What comes out of the AI answers, in order. The model is not asked here"},
+              "seed": {"type": "integer", "description": "Another number picks another greeting"}},
           ("id",), reads=True),
     _tool("publish_flow", "Publish", "Make the draft live. Real people start getting these messages, so ask the owner "
           "first. Refuses while example links are left.", {"id": _ID, "lang": _LANG}, ("id",), destroys=True),

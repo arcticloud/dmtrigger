@@ -1,0 +1,32 @@
+@import '../../ui/compose.css';
+.services { border-top: 1px solid var(--line); }
+.services li { border-bottom: 1px solid var(--line); }
+.services a { display: flex; align-items: center; gap: 12px; margin: 0 -10px; padding: 11px 10px; border-radius: var(--r-m); text-decoration: none; }
+.services a:hover { background: var(--surface-2); }
+.services li > span { padding: 11px 0; }
+.services li > span, .services a > span { flex: 1; display: grid; min-width: 0; }
+.services strong { font-weight: 550; }
+.services li > span > span, .services a > span > span { font-size: 13px; color: var(--text-2); }
+.services svg { flex: none; color: var(--text-3); }
+.calendar { display: grid; gap: 12px; min-width: 0; margin-top: 8px; padding-top: 20px; border-top: 1px solid var(--line); }
+.calendar h3, .service__days h3 { font-size: 15px; font-weight: 600; }
+.calendar > p, .service__days > p { max-width: 66ch; }
+
+.service { margin-top: 28px; }
+.service .group__body { gap: 20px; }
+.service__pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px; align-items: start; }
+.service__amount { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 8px; }
+.service__days { display: grid; gap: 14px; min-width: 0; padding-top: 20px; border-top: 1px solid var(--line); }
+.service__days > p { margin-top: -10px; }
+.hours + .service__days { padding-top: 0; border-top: 0; }
+.service__day { display: grid; grid-template-columns: 170px minmax(0, 200px) auto; align-items: start; justify-content: start; gap: 8px 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.service__day > .hours__spans, .service__day > .field__error { grid-column: 1 / -1; }
+.service__switch p { margin: 4px 0 0 46px; font-size: 12.5px; color: var(--text-3); }
+.service__reminder { display: flex; align-items: flex-end; gap: 8px; max-width: 340px; }
+.service__reminder .field { flex: 1; }
+.service__foot { display: grid; gap: 12px; padding: 24px 0; border-top: 1px solid var(--line); }
+
+@media (max-width: 560px) {
+  .service__pair { grid-template-columns: minmax(0, 1fr); }
+  .service__day { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+}

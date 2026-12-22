@@ -28,6 +28,14 @@ a { color: inherit; }
 .rail__item[aria-current='page'] { color: var(--text); background: var(--surface-2); }
 .rail__dot { position: absolute; top: 6px; right: 16px; min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--question); color: #1a0d07; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; }
 .rail__space { flex: 1; min-height: 12px; }
+.switcher { flex: none; margin-bottom: 8px; color: var(--text); }
+.switcher__name { display: -webkit-box; width: 100%; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.2; overflow-wrap: anywhere; text-align: center; }
+.switcher__kind { display: flex; align-items: center; gap: 2px; color: var(--text-3); font-size: 10px; }
+.switcher__row > span:nth-child(2) { flex: 1; min-width: 0; display: grid; }
+.switcher__row strong { font-weight: 550; }
+.switcher__row small { color: var(--text-2); font-size: 12px; }
+.switcher__row[aria-current] { background: none; }
+.switcher__note { margin: 6px 4px 0; padding: 8px 6px 4px; border-top: 1px solid var(--line); color: var(--text-2); font-size: 13px; }
 .main { min-width: 0; height: 100dvh; overflow: auto; }
 
 /* page */
@@ -105,7 +113,7 @@ select.input { appearance: none; padding-right: 34px; background-image: url("dat
 .person__name { font-weight: 550; }
 
 .empty { display: grid; justify-items: center; gap: 8px; padding: 56px 24px; text-align: center; }
-.empty svg { color: var(--text-3); margin-bottom: 6px; }
+.empty > svg { color: var(--text-3); margin-bottom: 6px; }
 .empty h3 { font-size: 17px; font-weight: 600; }
 .empty p { max-width: 46ch; color: var(--text-2); }
 .empty .btn { margin-top: 12px; }
@@ -156,6 +164,8 @@ dialog.dialog::backdrop { background: rgb(8 9 11 / .6); }
   .rail { order: 2; flex-direction: row; justify-content: flex-start; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); border-right: 0; border-top: 1px solid var(--line); overflow-x: auto; }
   .rail__mark, .rail__space { display: none; }
   .rail__item { min-width: 68px; }
+  .switcher { width: 84px; margin: 0; }
+  .switcher__name { display: block; white-space: nowrap; text-overflow: ellipsis; }
   .main { height: auto; min-height: 0; }
   .page { padding: 22px 16px 40px; }
   .page-head h1 { font-size: 24px; }

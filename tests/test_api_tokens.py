@@ -30,7 +30,8 @@ def test_create_token_returns_clear_token_and_safe_record(db):
     token, record = out["token"], out["record"]
 
     assert isinstance(token, str) and len(token) >= 43
-    assert set(record) == {"id", "name", "scopes", "created_at", "last_used_at", "revoked_at"}
+    assert set(record) == {"id", "name", "scopes", "created_at", "last_used_at", "revoked_at",
+                           "shared", "expires_at", "signed_in_from"}
     assert record["name"] == "deploy bot"
     assert record["scopes"] == ["read", "write"]
     assert record["created_at"] == 100.0

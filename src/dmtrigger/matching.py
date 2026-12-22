@@ -10,7 +10,7 @@ _EN = "qwertyuiop[]asdfghjkl;'zxcvbnm,."
 RU_TO_EN = str.maketrans(_RU, _EN)
 EN_TO_RU = str.maketrans(_EN, _RU)
 
-MAX_TEXT = 2200  # Instagram comment limit; longer input is cut before matching
+MAX_TEXT = 4096  # the longest message of any channel (Telegram, WhatsApp); longer input is cut before matching
 FUZZY_MIN = 6  # typo matching only for aliases of at least this many letters
 FUZZY_MAX_TOKENS = 4  # typo matching only in comments of at most this many words
 

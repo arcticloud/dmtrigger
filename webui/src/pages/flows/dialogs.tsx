@@ -17,6 +17,8 @@ export function looksLikeFlow(value: unknown): value is FlowSpec {
       if (step.type === 'message' && !step.blocks.some((block) => (block.type === 'text' && typeof block.text === 'string') || (block.type === 'cards' && Array.isArray(block.cards)))) return false
       if (step.type === 'condition' && !step.branches.every((branch) => typeof branch.when.field === 'string')) return false
       if (step.type === 'question' && (typeof step.text !== 'string' || typeof step.save_to !== 'string')) return false
+      if (step.type === 'ai_answer' && typeof (step.instructions ?? '') !== 'string') return false
+      if (step.type === 'booking' && Object.entries(step).some(([key, text]) => key.endsWith('_text') && typeof text !== 'string')) return false
       if (step.type === 'action' && !step.actions.every((action) => typeof action.type === 'string')) return false
       return Array.isArray(linksOf(step))
     }) && (triggers ?? []).every((trigger) => typeof trigger.id === 'string' && typeof trigger.type === 'string')

@@ -224,6 +224,7 @@ def empty_overview():
         "clicks": 0,
         "ctr": 0.0,
         "funnel": [],
+        "opened": {},
     }
 
 
@@ -474,7 +475,7 @@ def test_live_health_snapshot_and_metrics_reuse_it_without_private_state(db):
 
 
 def test_health_and_metrics_read_one_snapshot_transaction(db, monkeypatch):
-    monkeypatch.setattr(api_module, "authenticate", lambda *args, **kwargs: True)
+    monkeypatch.setattr(api_module, "identify", lambda *args, **kwargs: {"name": "x", "role": "viewer"})
     original_tx = db.tx
     tx_calls = []
 
@@ -591,8 +592,9 @@ def test_analytics_overview_empty_and_explicit_range(db):
                     "errors": 1,
                 }
             ],
+            "opened": {},
         }
-        assert list(data) == ["runs", "delivered", "errors", "clicks", "ctr", "funnel"]
+        assert list(data) == ["runs", "delivered", "errors", "clicks", "ctr", "funnel", "opened"]
         assert b"SECRET_" not in json.dumps(data).encode("utf-8")
         assert read["token"] not in headers.get("authorization", "")
 

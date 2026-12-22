@@ -12,6 +12,7 @@ import json
 import re
 from typing import Any
 
+from . import mailings
 from .api import APIError, Request, Response, Route, json_ok
 from .contact_attributes import set_field, set_tag, unset_field
 from .contact_csv import export_contacts, import_contacts
@@ -198,6 +199,17 @@ def _exact_object(req: Request, *, allowed: frozenset[str], required: str) -> di
     return payload
 
 
+def _start_flows(c: Any, contact_id: str, kind: str, key: str, *, now: float) -> dict[str, str]:
+    """Start the flow that waits for this change. The change itself stays when the flow may not start."""
+    from .flow_dispatch import attribute_changed
+
+    try:
+        attribute_changed(c, contact_id, kind, key, now=now, outside=True)
+    except mailings.Refused as exc:
+        return {"flow_refused": exc.code}
+    return {}
+
+
 def _add_contact_tag(req: Request) -> Response:
     try:
         _reject_unknown_query(req.query, _ASSIGNMENT_QUERY_KEYS)
@@ -208,16 +220,13 @@ def _add_contact_tag(req: Request) -> Response:
             raise ContactError("invalid_contact", "tag must be a string")
         with req.store.tx() as c:
             changed = set_tag(c, contact_id, tag_key, present=True, now=req.now)
-            if changed:
-                from .flow_dispatch import attribute_changed
-
-                attribute_changed(c, contact_id, "tag_added", tag_key, now=req.now)
+            refused = _start_flows(c, contact_id, "tag_added", tag_key, now=req.now) if changed else {}
             contact = _load_from_conn(c, contact_id)
             if contact is None:
                 raise ContactError("not_found", "contact not found")
         if changed:
             req.wake()
-        return json_ok(contact)
+        return json_ok({**contact, **refused})
     except ContactError as exc:
         raise _api_error(exc) from None
 
@@ -245,16 +254,13 @@ def _set_contact_field(req: Request) -> Response:
         field_key = req.params["field_key"]
         with req.store.tx() as c:
             changed = set_field(c, contact_id, field_key, payload["value"], now=req.now)
-            if changed:
-                from .flow_dispatch import attribute_changed
-
-                attribute_changed(c, contact_id, "field_changed", field_key, now=req.now)
+            refused = _start_flows(c, contact_id, "field_changed", field_key, now=req.now) if changed else {}
             contact = _load_from_conn(c, contact_id)
             if contact is None:
                 raise ContactError("not_found", "contact not found")
         if changed:
             req.wake()
-        return json_ok(contact)
+        return json_ok({**contact, **refused})
     except ContactError as exc:
         raise _api_error(exc) from None
 
@@ -266,16 +272,13 @@ def _unset_contact_field(req: Request) -> Response:
         field_key = req.params["field_key"]
         with req.store.tx() as c:
             changed = unset_field(c, contact_id, field_key)
-            if changed:
-                from .flow_dispatch import attribute_changed
-
-                attribute_changed(c, contact_id, "field_changed", field_key, now=req.now)
+            refused = _start_flows(c, contact_id, "field_changed", field_key, now=req.now) if changed else {}
             contact = _load_from_conn(c, contact_id)
             if contact is None:
                 raise ContactError("not_found", "contact not found")
         if changed:
             req.wake()
-        return json_ok(contact)
+        return json_ok({**contact, **refused})
     except ContactError as exc:
         raise _api_error(exc) from None
 
@@ -337,25 +340,25 @@ def contact_routes() -> tuple[Route, ...]:
         Route("GET", "/api/v1/contacts/export", "read", _export_contacts),
         Route("POST", "/api/v1/contacts/import", "write", _import_contacts),
         Route("GET", "/api/v1/contacts/{contact_id}", "read", _get_contact),
-        Route("PATCH", "/api/v1/contacts/{contact_id}", "write", _update_contact),
+        Route("PATCH", "/api/v1/contacts/{contact_id}", "operator", _update_contact),
         Route("DELETE", "/api/v1/contacts/{contact_id}", "write", _delete_contact),
-        Route("POST", "/api/v1/contacts/{contact_id}/tags", "write", _add_contact_tag),
+        Route("POST", "/api/v1/contacts/{contact_id}/tags", "operator", _add_contact_tag),
         Route(
             "DELETE",
             "/api/v1/contacts/{contact_id}/tags/{tag_key}",
-            "write",
+            "operator",
             _remove_contact_tag,
         ),
         Route(
             "PUT",
             "/api/v1/contacts/{contact_id}/fields/{field_key}",
-            "write",
+            "operator",
             _set_contact_field,
         ),
         Route(
             "DELETE",
             "/api/v1/contacts/{contact_id}/fields/{field_key}",
-            "write",
+            "operator",
             _unset_contact_field,
         ),
     )

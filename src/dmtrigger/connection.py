@@ -456,8 +456,8 @@ class Connection:
             if entry is None:
                 return None
             Store.set_state(c, "oauth_states", states)
-            row = c.execute("SELECT scopes FROM api_tokens WHERE id=? AND revoked_at IS NULL",
-                            (entry["token_id"],)).fetchone()
+            row = c.execute("SELECT scopes FROM api_tokens WHERE id=? AND revoked_at IS NULL "
+                            "AND (expires_at IS NULL OR expires_at>?)", (entry["token_id"], self.clock())).fetchone()
         valid = entry["expires_at"] > self.clock() and row is not None and "admin" in json.loads(row["scopes"])
         return entry if valid else None
 
@@ -580,6 +580,7 @@ class Connection:
                 c.execute("DELETE FROM account_state WHERE key IN "
                           "('connection_identity', 'connection_refresh', 'oauth_states')")
                 c.execute("DELETE FROM inbox WHERE processed_at IS NULL")
+                c.execute("DELETE FROM held_comments")
             log.info("Instagram account disconnected")
 
     # ------------------------------------------------------------------ worker side
@@ -802,6 +803,7 @@ class Connection:
             return None
         with self.db.tx() as c:
             c.execute("DELETE FROM inbox WHERE ? IS NULL OR received_at<?", (before, before))
+            c.execute("DELETE FROM held_comments WHERE ? IS NULL OR created_at<?", (before, before))
             c.execute("DELETE FROM account_state WHERE key='connection_former_ids'")
             if self._grant is None:
                 c.execute("DELETE FROM account_state WHERE key='data_account'")
@@ -854,6 +856,7 @@ class Connection:
             },
             "dry_run": self.acc.dry_run,
             "signature": self.acc.signature,
+            "track_links": self.acc.counts_links,
             "app_configured": self.app_configured,
             "problems": [{"code": code, "message": PROBLEMS[code]} for code, on in found.items() if on],
         }

@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { BookOpen, Link2, RefreshCw, Unplug } from 'lucide-react'
 import { ApiError, request } from '../../client'
 import { messages, plural, useFormat, useMessages } from '../../i18n'
+import { useRole } from '../../lib/role'
 import { Avatar, Badge, Button, Notice, useFeedback } from '../../ui'
 import { CopyField } from '../../ui/CopyField'
 import { useReason, useTroubles, type Link } from './connection'
@@ -28,6 +29,7 @@ const M = messages({
     noUrl: 'The server does not know its public address yet. Write it into account.toml as public_url and restart the bot, then the address for Meta appears here.',
     address: 'Address for events', verify: 'Meta also asks for a verify token. It is on the server, in the file verify_token in the credentials folder.',
     last: 'Last event', never: 'Nothing has arrived yet', confirmed: 'Confirmed by Meta', works: 'Yes, events arrive', notConfirmed: 'Not yet', fields: 'Events Meta sends', fieldsUnknown: 'The server does not know which events are switched on for this account. The setup guide lists the ones the bot needs.',
+    ownerOnly: 'Only the owner of this panel can connect the account. Ask them to open this page with their key.',
   },
   ru: {
     connected: 'Подключён', notConnected: 'Не подключён', connect: 'Подключить Instagram', again: 'Подключить заново', disconnect: 'Отключить', renew: 'Продлить доступ',
@@ -49,6 +51,7 @@ const M = messages({
     noUrl: 'Сервер пока не знает свой публичный адрес. Впишите его в account.toml как public_url и перезапустите бота, тогда здесь появится адрес для Meta.',
     address: 'Адрес для событий', verify: 'Ещё Meta попросит проверочный токен. Он лежит на сервере, в файле verify_token в папке credentials.',
     last: 'Последнее событие', never: 'Пока ничего не приходило', confirmed: 'Meta подтвердила адрес', works: 'Да, события приходят', notConfirmed: 'Ещё нет', fields: 'Какие события присылает Meta', fieldsUnknown: 'Сервер не знает, какие события включены для этого аккаунта. Список нужных есть в инструкции по настройке.',
+    ownerOnly: 'Подключить аккаунт может только владелец панели. Попросите его открыть эту страницу со своим ключом.',
   },
 })
 
@@ -78,6 +81,7 @@ export function Instagram({ link, reload, foreign = false }: { link: Link; reloa
   const t = useMessages(M)
   const reason = useReason()
   const { toast, confirm } = useFeedback()
+  const { owner } = useRole()
   const troubles = useTroubles()(link)
   const [busy, setBusy] = useState<string | null>(null)
   const { connection } = link
@@ -109,7 +113,7 @@ export function Instagram({ link, reload, foreign = false }: { link: Link; reloa
     .map(({ code, tone, title, text }) => <Notice key={code} tone={tone}><strong>{title}</strong><p className="muted">{text}</p></Notice>)
   if (former && !byHand && connection.app_configured && (foreign || connection.problems.some(({ code }) => code === 'previous_account_data')))
     warnings.unshift(<Notice key="foreign" tone="warn"><strong>{t.foreignTitle(former)}</strong><p className="muted">{t.foreignText}</p>
-      <div className="notice__more"><Button size="s" variant="danger" busy={busy === 'start'} onClick={() => void switchAccount()}>{t.erase}</Button></div></Notice>)
+      {owner && <div className="notice__more"><Button size="s" variant="danger" busy={busy === 'start'} onClick={() => void switchAccount()}>{t.erase}</Button></div>}</Notice>)
   const days = connection.token_expires_at ? Math.max(0, Math.floor((connection.token_expires_at - Date.now() / 1000) / 86400)) : null
   const account = name && <div className="account">
     <Avatar name={name} size={44} />
@@ -136,7 +140,7 @@ export function Instagram({ link, reload, foreign = false }: { link: Link; reloa
     <div><Guide /></div>
   </>
 
-  if (!name) return <>
+  if (!name) return !owner ? <>{warnings}<p>{t.ownerOnly}</p></> : <>
     {warnings}
     <p>{t.connectText}</p>
     <div><Button variant="primary" icon={Link2} busy={busy === 'start'} onClick={() => void start()}>{t.connect}</Button></div>
@@ -146,12 +150,13 @@ export function Instagram({ link, reload, foreign = false }: { link: Link; reloa
   const needsRenewal = !needsLogin && troubles.some(({ code }) => code === 'token_expiry_unknown')
   return <>
     {account}{warnings}
-    <div className="settings__actions">
+    {!owner && needsLogin && <p>{t.ownerOnly}</p>}
+    {owner && <div className="settings__actions">
       {needsLogin && <Button variant="primary" icon={Link2} busy={busy === 'start'} onClick={() => void start()}>{t.again}</Button>}
       {connection.connected && <Button variant={needsRenewal ? 'primary' : undefined} icon={RefreshCw} busy={busy === 'renew'} onClick={() => void renew()}>{t.renew}</Button>}
       <Button variant="ghost" icon={Unplug} busy={busy === 'stop'} onClick={() => void stop()}>{t.disconnect}</Button>
       {!connection.app_configured && <Guide />}
-    </div>
+    </div>}
     <details className="more-info"><summary>{t.details}</summary>
       <dl className="facts"><dt>{t.accountId}</dt><dd className="num">{connection.ig_user_id}</dd>
         {connection.scopes.length > 0 && <><dt>{t.permissions}</dt><dd>{connection.scopes.join(', ')}</dd></>}</dl></details>

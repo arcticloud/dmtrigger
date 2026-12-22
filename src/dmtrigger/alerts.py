@@ -11,29 +11,35 @@ ALERT_TYPE = "owner_alert"
 SYSTEM_CODES = frozenset({
     "rate_limit", "meta_token_rejected", "private_replies_blocked", "no_deliveries", "queue_backlog",
     "token_refresh_failed", "token_expiring", "meta_deauthorized", "meta_request_failed",
+    "payment_review",
+    "ai_needs_person", "ai_daily_limit",
 })
 FLOW_NOTIFICATION = "flow_notification"
 
 
-def emit(c, code: str, *, now: float, cooldown: int = 3600) -> None:
+def emit(c, code: str, *, now: float, cooldown: float = 3600, contact_id: str | None = None) -> None:
+    """With `contact_id` the alert is about this person, and so is the cooldown."""
     recent = c.execute(
-        "SELECT 1 FROM events WHERE type=? AND at>? AND json_extract(meta, '$.code')=? LIMIT 1",
-        (ALERT_TYPE, now - cooldown, code),
+        "SELECT 1 FROM events WHERE type=? AND at>? AND json_extract(meta, '$.code')=? "
+        "AND (? IS NULL OR contact_id=?) LIMIT 1",
+        (ALERT_TYPE, now - cooldown, code, contact_id, contact_id),
     ).fetchone()
     if recent is None:
-        record(c, ALERT_TYPE, at=now, meta={"code": code})
+        record(c, ALERT_TYPE, at=now, contact_id=contact_id, meta={"code": code})
         log.warning("operator alert: %s", code)
 
 
 def check_queue(c, *, now: float) -> None:
     failed = c.execute(
-        "SELECT count(*) AS attempts, coalesce(sum(ok), 0) AS successes FROM sends WHERE at>?",
+        "SELECT count(*) AS attempts, coalesce(sum(ok), 0) AS successes FROM sends WHERE at>? "
+        "AND kind<>'hide_comment'",                     # hiding spam delivers nothing to anybody
         (now - 3600,),
     ).fetchone()
     if failed["attempts"] >= 5 and not failed["successes"]:
         emit(c, "no_deliveries", now=now)
     overdue = c.execute(
-        "SELECT count(*) FROM (SELECT 1 FROM jobs WHERE status='pending' AND due_at<=? AND NOT (kind='send_dm' "
+        "SELECT count(*) FROM (SELECT 1 FROM jobs WHERE status='pending' AND due_at<=? AND kind<>'hide_comment' "
+        "AND NOT (kind='send_dm' "
         "AND (dedupe_key GLOB 'broadcast:*' OR dedupe_key GLOB 'sequence:*')) LIMIT 100)",   # campaigns wait for their cap
         (now - 900,),
     ).fetchone()[0]

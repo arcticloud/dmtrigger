@@ -20,7 +20,7 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-dmtrigger = ["templates/*"]
+dmtrigger = ["templates/*", "webchat.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

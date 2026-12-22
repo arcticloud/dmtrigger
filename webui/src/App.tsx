@@ -1,31 +1,43 @@
 import { lazy, Suspense, useCallback, useEffect, useState, type ComponentType, type FormEvent } from 'react'
+import { flushSync } from 'react-dom'
 import {
-  ChartNoAxesColumn, Clock3, House, Languages, LogOut, Megaphone, MessagesSquare, Moon, Settings, Sun, Users, Workflow, type LucideIcon,
+  CalendarCheck, ChartNoAxesColumn, Clock3, House, Languages, LogOut, Megaphone, MessagesSquare, Moon, Settings, Sun, Users, Workflow, type LucideIcon,
 } from 'lucide-react'
-import { call, getToken, setToken } from './client'
+import { call, forgetPerson, getToken, setToken } from './client'
 import { messages, useLang, useMessages } from './i18n'
+import { entering } from './lib/accounts'
+import { ChannelProvider, useChannel } from './lib/channel'
 import { useErrorText, useResource } from './lib/data'
 import { useLive } from './lib/live'
+import { RoleProvider } from './lib/role'
 import { href, useRoute } from './lib/router'
-import { Button, Field, Input, Skeleton } from './ui'
+import { Switcher } from './Switcher'
+import { Button, Empty, Field, Input, Notice, Skeleton, useFeedback } from './ui'
 import { Mark } from './ui/Mark'
+import { useServices } from './pages/bookings/model'
 
 const M = messages({
   en: {
     home: 'Home', flows: 'Flows', inbox: 'Inbox', contacts: 'Contacts', broadcasts: 'Broadcasts', sequences: 'Sequences',
-    analytics: 'Analytics', settings: 'Settings', light: 'Light', dark: 'Dark', language: 'Русский', signOut: 'Sign out', nav: 'Sections',
+    bookings: 'Bookings', analytics: 'Analytics', settings: 'Settings', light: 'Light', dark: 'Dark', language: 'Русский', signOut: 'Sign out', nav: 'Sections',
+    noMailings: (title: string) => `${title} allows broadcasts and sequences only under a contract, so they are turned off here.`,
+    noMailingsSite: 'A visitor who has left the site sees a new message only after coming back, so there are no broadcasts and sequences here. A flow can still write later: its message waits in the chat.',
     signInTitle: 'Sign in to your panel', signInText: 'Paste the access key that was printed when you created it.',
     key: 'Access key', signIn: 'Sign in', createKey: 'No key yet? Create one on the server:',
+    refused: 'This account did not accept the sign-in from your other account. Go back and choose this account again, or sign in with a key of this account.',
   },
   ru: {
     home: 'Главная', flows: 'Сценарии', inbox: 'Диалоги', contacts: 'Контакты', broadcasts: 'Рассылки', sequences: 'Цепочки',
-    analytics: 'Аналитика', settings: 'Настройки', light: 'Светлая', dark: 'Тёмная', language: 'English', signOut: 'Выйти', nav: 'Разделы',
+    bookings: 'Записи', analytics: 'Аналитика', settings: 'Настройки', light: 'Светлая', dark: 'Тёмная', language: 'English', signOut: 'Выйти', nav: 'Разделы',
+    noMailings: (title: string) => `${title} разрешает рассылки и цепочки только по договору, поэтому здесь они выключены.`,
+    noMailingsSite: 'Посетитель, который ушёл с сайта, увидит новое сообщение, только когда вернётся, поэтому рассылок и цепочек здесь нет. Сценарий всё равно может написать позже: его сообщение дождётся человека в чате.',
     signInTitle: 'Вход в панель', signInText: 'Вставьте ключ доступа, который сервер показал при создании.',
     key: 'Ключ доступа', signIn: 'Войти', createKey: 'Ещё нет ключа? Создайте его на сервере:',
+    refused: 'Этот аккаунт не принял вход из другого вашего аккаунта. Вернитесь назад и выберите его ещё раз или войдите с ключом от этого аккаунта.',
   },
 })
 
-type PageId = 'home' | 'flows' | 'inbox' | 'contacts' | 'broadcasts' | 'sequences' | 'analytics' | 'settings'
+type PageId = 'home' | 'flows' | 'inbox' | 'contacts' | 'broadcasts' | 'sequences' | 'bookings' | 'analytics' | 'settings'
 const PAGES: Record<PageId, { icon: LucideIcon; view: ComponentType }> = {
   home: { icon: House, view: lazy(() => import('./pages/home')) },
   flows: { icon: Workflow, view: lazy(() => import('./pages/flows')) },
@@ -33,6 +45,7 @@ const PAGES: Record<PageId, { icon: LucideIcon; view: ComponentType }> = {
   contacts: { icon: Users, view: lazy(() => import('./pages/contacts')) },
   broadcasts: { icon: Megaphone, view: lazy(() => import('./pages/broadcasts')) },
   sequences: { icon: Clock3, view: lazy(() => import('./pages/sequences')) },
+  bookings: { icon: CalendarCheck, view: lazy(() => import('./pages/bookings')) },
   analytics: { icon: ChartNoAxesColumn, view: lazy(() => import('./pages/analytics')) },
   settings: { icon: Settings, view: lazy(() => import('./pages/settings')) },
 }
@@ -57,23 +70,45 @@ function useTheme() {
 
 export default function App() {
   const theme = useTheme()
+  const t = useMessages(M)
+  const { toast } = useFeedback()
   const [signedIn, setSignedIn] = useState(() => getToken() !== null)
+  const [arriving, setArriving] = useState<'waiting' | 'refused' | null>(entering && 'waiting')
+  // A key that has run out keeps the drafts for the same person; the button leaves nothing behind.
   const signOut = useCallback(() => { setToken(null); setSignedIn(false) }, [])
+  const leave = useCallback(() => { flushSync(signOut); forgetPerson() }, [signOut])
   useEffect(() => {
     window.addEventListener('dmtrigger:unauthorized', signOut)
     return () => window.removeEventListener('dmtrigger:unauthorized', signOut)
   }, [signOut])
-  return signedIn ? <Shell theme={theme} onSignOut={signOut} /> : <SignIn onDone={() => setSignedIn(true)} />
+  useEffect(() => {
+    void entering?.then((opened) => {
+      const inside = getToken() !== null
+      setSignedIn(inside)
+      setArriving(opened ? null : 'refused')
+      if (!opened && inside) toast(t.refused, 'danger')
+    })
+    // The answer comes once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  if (arriving === 'waiting') return WAITING
+  if (!signedIn) return <SignIn refused={arriving === 'refused'} onDone={() => { setArriving(null); setSignedIn(true) }} />
+  return <ChannelProvider waiting={<div className="shell"><nav className="rail" /><main className="main">{WAITING}</main></div>}><Shell theme={theme} onSignOut={leave} /></ChannelProvider>
 }
+
+const WAITING = <div className="page"><Skeleton height={34} width={240} /></div>
+const MAILINGS: PageId[] = ['broadcasts', 'sequences']
 
 function Shell({ theme, onSignOut }: { theme: ReturnType<typeof useTheme>; onSignOut: () => void }) {
   const t = useMessages(M)
   const { lang, setLang } = useLang()
   const { path } = useRoute()
+  const { channel, title, allows_mailings } = useChannel()
   const active: PageId = path[0] && Object.hasOwn(PAGES, path[0]) ? path[0] as PageId : 'home'
   const waiting = useResource('waiting', (signal) =>
     call<unknown[]>('/inbox/threads', { query: { needs_reply: 'true', limit: 100 }, signal }))
   useLive(waiting.reload)
+  const services = useServices()
   useEffect(() => { document.title = t[active] }, [t, active])
   const View = PAGES[active].view
   const item = (id: PageId) => {
@@ -89,7 +124,9 @@ function Shell({ theme, onSignOut }: { theme: ReturnType<typeof useTheme>; onSig
     <div className="shell">
       <nav className="rail" aria-label={t.nav}>
         <a className="rail__mark" href={href('home')} aria-label={t.home}><Mark size={42} /></a>
-        {(['home', 'flows', 'inbox', 'contacts', 'broadcasts', 'sequences', 'analytics'] as const).map(item)}
+        <Switcher />
+        {(['home', 'flows', 'inbox', 'contacts', 'broadcasts', 'sequences', 'bookings', 'analytics'] as const)
+          .filter((id) => (allows_mailings || !MAILINGS.includes(id)) && (id !== 'bookings' || active === id || !!services.data?.length || services.history)).map(item)}
         <div className="rail__space" />
         <button type="button" className="rail__item" onClick={() => setLang(lang === 'en' ? 'ru' : 'en')}><Languages size={19} strokeWidth={1.75} aria-hidden />{t.language}</button>
         <button type="button" className="rail__item" onClick={theme.toggle}>
@@ -99,13 +136,14 @@ function Shell({ theme, onSignOut }: { theme: ReturnType<typeof useTheme>; onSig
         <button type="button" className="rail__item" onClick={onSignOut}><LogOut size={19} strokeWidth={1.75} aria-hidden />{t.signOut}</button>
       </nav>
       <main className="main">
-        <Suspense fallback={<div className="page"><Skeleton height={34} width={240} /></div>}><View /></Suspense>
+        <RoleProvider waiting={WAITING}>{allows_mailings || !MAILINGS.includes(active) ? <Suspense fallback={WAITING}><View /></Suspense>
+          : <div className="page"><Empty icon={PAGES[active].icon} title={t[active]} text={channel === 'web' ? t.noMailingsSite : t.noMailings(title)} /></div>}</RoleProvider>
       </main>
     </div>
   )
 }
 
-function SignIn({ onDone }: { onDone: () => void }) {
+function SignIn({ refused, onDone }: { refused: boolean; onDone: () => void }) {
   const t = useMessages(M)
   const errorText = useErrorText()
   const [key, setKey] = useState('')
@@ -123,6 +161,7 @@ function SignIn({ onDone }: { onDone: () => void }) {
       <form className="signin__card" onSubmit={submit}>
         <Mark size={72} />
         <div><h1>{t.signInTitle}</h1><p className="muted" style={{ marginTop: 6 }}>{t.signInText}</p></div>
+        {refused && <Notice tone="warn">{t.refused}</Notice>}
         <Field label={t.key} error={error}>
           {(props) => <Input {...props} type="password" autoComplete="current-password" autoFocus value={key} onChange={(event) => setKey(event.target.value)} />}
         </Field>

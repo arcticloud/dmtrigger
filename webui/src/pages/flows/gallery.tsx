@@ -1,7 +1,8 @@
 /** Ready flows as small conversations, and the short form that turns one into your own. */
 import { useEffect, useState } from 'react'
-import { ArrowLeft, Plus } from 'lucide-react'
+import { ArrowLeft, FolderOpen, Plus } from 'lucide-react'
 import { useCommon, useLang, useMessages } from '../../i18n'
+import { useChannel } from '../../lib/channel'
 import { useErrorText, useResource } from '../../lib/data'
 import type { FlowSpec } from '../../types'
 import { Button, Dialog, Field, Input, Notice, Segmented, Skeleton } from '../../ui'
@@ -9,27 +10,32 @@ import { goodUrl } from './checks'
 import { Rich } from './controls'
 import { KindIcon, triggerIcon } from './kinds'
 import { useRegistry } from './registry'
+import { M as SHARE } from './share'
 import { freshId, linksOf, partsOf, type MessageStep } from './spec'
 import { buildTemplate, loadTemplates, type Built, type Goal, type Template } from './templates'
 import { M } from './text'
 
 const GOALS: Goal[] = ['leads', 'sales', 'followers', 'chat']
 
-export function Gallery({ onPick, onBlank, busy }: { onPick: (template: Template) => void; onBlank: () => void; busy: string | null }) {
+export function Gallery({ onPick, onBlank, onFile, busy }: { onPick: (template: Template) => void; onBlank: () => void; onFile: () => void; busy: string | null }) {
   const t = useMessages(M)
   const common = useCommon()
   const { lang } = useLang()
   const errorText = useErrorText()
+  const share = useMessages(SHARE)
   const list = useResource<Template[]>(`flow-templates-${lang}`, (signal) => loadTemplates(lang, signal))
   const [goal, setGoal] = useState<Goal | 'all'>('all')
+  const { missing_triggers } = useChannel()
+  const usable = list.data?.filter(({ spec }) => spec.triggers.some(({ type }) => !missing_triggers.includes(type)))
   return (
     <div className="stack">
       <div className="gallery__goals"><Segmented value={goal} onChange={setGoal} label={t.goals} options={[{ value: 'all', label: t.goalAll }, ...GOALS.map((value) => ({ value, label: t[`${value}Goal`] }))]} /></div>
       {list.error !== undefined && !list.data && <Notice tone="danger" action={<Button size="s" onClick={list.reload}>{common.retry}</Button>}>{t.templatesFailed} {errorText(list.error)}</Notice>}
       <div className="gallery" aria-busy={!list.data || undefined}>
         {goal === 'all' && <button type="button" className="sample sample--blank" disabled={!!busy} data-template="blank" onClick={onBlank}><span className="sample__scene"><Plus size={26} aria-hidden /></span><b>{t.fromScratch}</b><small>{t.fromScratchText}</small></button>}
+        {goal === 'all' && <button type="button" className="sample sample--blank" disabled={!!busy} data-template="file" onClick={onFile}><span className="sample__scene"><FolderOpen size={26} aria-hidden /></span><b>{share.open}</b><small>{share.openText}</small></button>}
         {!list.data && !list.error && Array.from({ length: 7 }, (_, index) => <Skeleton key={index} height={262} />)}
-        {list.data?.filter((template) => goal === 'all' || template.goal === goal).map((template) => (
+        {usable?.filter((template) => goal === 'all' || template.goal === goal).map((template) => (
           <button key={template.id} type="button" className="sample" disabled={!!busy} data-template={template.id} onClick={() => onPick(template)}>
             <Scene spec={template.spec} /><b>{template.title}</b><small>{template.text}</small>
           </button>))}
@@ -105,6 +111,7 @@ function Scene({ spec, lines: limit = 2 }: { spec: FlowSpec; lines?: number }) {
     if (!step) break
     if (step.type === 'message' && step.delivery !== 'comment_reply') lines.push(step)
     if (step.type === 'question') lines.push({ type: 'message', blocks: [{ type: 'text', text: step.text }] })
+    if (step.type === 'booking') lines.push({ type: 'message', blocks: [{ type: 'text', text: step.manage_text ?? step.day_text ?? '' }] })
     id = linksOf(step).find((link) => { const target = link.target ? nodes[link.target] : undefined; return target && !(target.type === 'message' && target.delivery === 'comment_reply') })?.target
   }
   return (

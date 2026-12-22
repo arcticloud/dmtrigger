@@ -188,8 +188,8 @@ def test_route_table_exposes_exact_sequence_routes_and_cli_mounts_them():
         ("DELETE", SEQUENCE_PATH, "write"),
         ("POST", DRY_RUN_PATH, "read"),
         ("GET", "/api/v1/contacts/{contact_id}/sequences", "read"),
-        ("POST", CONTACT_SEQUENCE_PATH, "write"),
-        ("DELETE", CONTACT_SEQUENCE_PATH, "write"),
+        ("POST", CONTACT_SEQUENCE_PATH, "operator"),
+        ("DELETE", CONTACT_SEQUENCE_PATH, "operator"),
     ]
     assert (SEQUENCES_PATH, SEQUENCE_PATH, DRY_RUN_PATH, CONTACT_SEQUENCE_PATH) == (
         "/api/v1/sequences",

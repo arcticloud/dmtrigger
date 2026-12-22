@@ -1,0 +1,12 @@
+.hooks { border-top: 1px solid var(--line); }
+.hook { display: grid; gap: 6px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.hook__head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.hook__head strong { font-weight: 550; }
+.hook__id { flex: none; font-size: 13px; color: var(--text-2); }
+.hook__line { font-size: 13px; color: var(--text-2); }
+.hook__line[data-bad] { color: var(--danger); }
+.hook__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.hook__choice { display: flex; align-items: flex-start; gap: 10px; padding: 4px 0; cursor: pointer; }
+.hook__choice .check { flex: none; margin-top: 3px; }
+.hook__choice small { display: block; font-size: 13px; color: var(--text-2); }
+.hooks__secret { margin-top: 12px; }

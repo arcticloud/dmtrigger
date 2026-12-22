@@ -15,6 +15,7 @@ import pytest
 from dmtrigger import admin, analytics, api, api_tokens, broadcasts, contact_csv, contacts, flow_defs, outbound_http, worker
 from dmtrigger.config import Limits, load_account
 from dmtrigger.erasure import erase_contact
+from dmtrigger.http_limits import BoundedHTTPServer
 from dmtrigger.inbox import list_threads
 from dmtrigger.store import Store
 
@@ -146,7 +147,7 @@ def test_webhook_caps_idle_connections(serve, monkeypatch):
         for _ in range(90):
             idle.append(socket.create_connection(("127.0.0.1", port), timeout=5))
         time.sleep(0.4)
-        assert threading.active_count() - before <= 40
+        assert threading.active_count() - before <= BoundedHTTPServer.max_connections < len(idle)
     finally:
         for sock in idle:
             sock.close()
@@ -330,6 +331,16 @@ def test_another_account_is_not_connected_while_old_data_is_there(make):
                            "code": "auth-code"}).location.endswith("connected=1")
     assert rows(env, *ACCOUNT_DATA, "events") == before, "the same account keeps everything"
     assert env.c.status()["previous_username"] is None
+
+
+def test_a_disconnect_drops_the_comments_that_wait(make):
+    env = make()
+    connect(env)
+    with env.store.tx() as c:
+        c.execute("INSERT INTO held_comments (comment_id, contact_id, event, next_at, created_at) "
+                  "VALUES ('c', '1', '{}', 0, 0)")
+    env.c.disconnect()
+    assert rows(env, "held_comments") == {"held_comments": 0}
 
 
 def test_connecting_another_account_erases_the_people_and_keeps_the_setup(make):

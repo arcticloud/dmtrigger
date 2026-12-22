@@ -2,11 +2,11 @@
 import { useMemo } from 'react'
 import { plural, useLang, useMessages, type Lang } from '../../i18n'
 import type { Field, FlowAction, FlowSpec, Predicate, Tag, Trigger, TriggerType } from '../../types'
-import { pieces, textOf, type Step } from './spec'
+import { asksBooking, BOOKING, LINK, PAYMENT, pieces, serviceIn, textOf, type Step } from './spec'
 import { M, type T } from './text'
 
 export interface Named { key: string; name: string }
-export interface Names { tags: Tag[]; fields: Field[]; sequences: Named[]; flows: Named[] }
+export interface Names { tags: Tag[]; fields: Field[]; sequences: Named[]; flows: Named[]; links: Named[]; products: (Named & { link: string })[]; services: (Named & { confirm: boolean })[] }
 
 export function duration(seconds: number, lang: Lang): string {
   const units: [number, string, [string, string, string]][] = [
@@ -47,7 +47,12 @@ export function describer(t: T, lang: Lang, names: Names) {
   const find = (list: Named[], key: string) => list.find((item) => item.key === key)?.name ?? key
   const tag = (key: string) => key ? find(names.tags, key) : t.chooseTag
   const field = (key: string) => key ? find(names.fields, key) : t.chooseField
+  const service = (key: string) => find(names.services, key)
   const variable = (path: string): string => {
+    if (path.startsWith(BOOKING)) {
+      const known = names.services.length > 1 && names.services.find((item) => item.key === serviceIn(path))
+      return known ? `${t.vBooking} (${known.name})` : t.vBooking
+    }
     const known: Record<string, string> = { 'contact.username': t.vUsername, 'contact.first_name': t.vName, 'contact.email': t.vEmail, 'message.text': t.vMessage, 'trigger.ref': t.vRef, 'trigger.ad_id': t.vAd }
     return known[path] ?? (path.startsWith('field.') ? field(path.slice(6)) : path.split('.').pop()!)
   }
@@ -61,14 +66,18 @@ export function describer(t: T, lang: Lang, names: Names) {
   const predicate = (when: Predicate): [string, string, string] => {
     const ops: Record<string, string> = { eq: t.opEq, neq: t.opNeq, gt: t.opGt, gte: t.opGte, lt: t.opLt, lte: t.opLte, contains: t.opHas, in: t.opIn, not_in: t.opNotIn, exists: t.opExists, is_true: t.opYes, is_false: t.opNo }
     const missing = when.value === undefined || when.value === ''
+    if (when.field.startsWith(LINK)) return [when.op === 'is_false' ? t.notOpened : t.cOpened, '', names.links.find((item) => LINK + item.key === when.field)?.name ?? '…']
+    if (when.field.startsWith(PAYMENT)) return [when.op === 'is_false' ? t.notPaid : t.didPay, '', names.products.find((item) => PAYMENT + item.key === when.field)?.name ?? '…']
+    if (asksBooking(when.field)) return [when.op === 'is_false' ? t.notBooked : t.cBooked, '', serviceIn(when.field) ? service(serviceIn(when.field)) : '…']
     switch (when.field) {
       case 'contact.tags': return [t.cHasTag, '', typeof when.value === 'string' && when.value ? tag(when.value) : '…']
       case 'contact.is_follower': return [when.op === 'is_false' ? t.notFollower : t.cFollower, '', '']
+      case 'account.is_open': return [when.op === 'is_false' ? t.notOpen : t.cOpen, '', '']
       case 'contact.optin': return [when.value === 'in' ? t.cOptin : t.notOptin, '', '']
       case 'contact.email': if (when.op === 'contains' && when.value === '@') return [t.cEmail, t.known, '']
     }
     const what = when.field === 'contact.email' ? t.cEmail : when.field === 'contact.first_name' ? t.cName : when.field === 'message.text' ? t.cText
-      : when.field.startsWith('field.') ? field(when.field.slice(6)) : when.field || '…'
+      : when.field.startsWith('field.') ? field(when.field.slice(6)) : when.field.startsWith(BOOKING) ? variable(when.field) : when.field || '…'
     if (when.op === 'is_true' || when.op === 'is_false') return [what, '', ops[when.op]]
     return [what, ops[when.op] ?? when.op, when.op === 'exists' ? '' : missing ? '…' : value(when.value)]
   }
@@ -102,18 +111,20 @@ export function describer(t: T, lang: Lang, names: Names) {
       case 'start': return t.kStart
       case 'message': return step.delivery === 'comment_reply' ? t.kPublic : t.kMessage
       case 'question': return t.kQuestion
+      case 'ai_answer': return t.kAi
       case 'condition': return t.kCondition
       case 'randomizer': return t.kRandomizer
       case 'delay': return t.kDelay
       case 'action': return t.kActionTitle
       case 'goto': return t.kGoto
+      case 'booking': return step.manage ? t.kManage : t.kBooking
       case 'end': return t.kEnd
       default: return t.unknownStep
     }
   }
   /** One line that tells steps apart in a list. */
   const step = (item: Step): string => {
-    const text = item.type === 'message' ? textOf(item) || (item.blocks[0]?.type === 'cards' ? item.blocks[0].cards.map((card) => card.title).join(', ') : '') : item.type === 'question' ? item.text
+    const text = item.type === 'message' ? textOf(item) || (item.blocks[0]?.type === 'cards' ? item.blocks[0].cards.map((card) => card.title).join(', ') : '') : item.type === 'question' ? item.text : item.type === 'ai_answer' ? item.instructions ?? '' : item.type === 'booking' ? (item.manage ? item.manage_text : item.day_text) ?? ''
       : item.type === 'condition' ? item.branches.map((branch) => predicate(branch.when).filter(Boolean).join(' ')).join(', ') : item.type === 'action' ? item.actions.map(action).join(', ') : ''
     if (item.type === 'delay') return wait(item)
     const line = plain(text)
@@ -121,7 +132,7 @@ export function describer(t: T, lang: Lang, names: Names) {
   }
   const trigger = (item: Trigger) => {
     const [name, hint, sentence] = TRIGGER_TEXT[item.type] ?? ['unknownTrigger', 'unknownHint', 'unknownTrigger']
-    return { name: t[name], hint: t[hint], sentence: t[sentence] }
+    return { name: t[name], hint: t[hint], sentence: item.type === 'comment_keyword' && item.match?.next_media ? t.tCommentNext : t[sentence] }
   }
   /** What stands behind the sentence as chips: words, a tag, a field, an event. `null` means "anything". */
   const triggerChips = (item: Trigger): string[] | null => {
@@ -139,7 +150,7 @@ export function describer(t: T, lang: Lang, names: Names) {
     if (words.length) return words
     return item.type === 'comment_keyword' || item.type === 'live_comment' ? [] : item.type === 'dm_keyword' ? [] : null
   }
-  return { tag, field, variable, plain, value, saveTo, predicate, action, wait, kind, step, trigger, triggerChips, duration: (seconds: number) => duration(seconds, lang) }
+  return { tag, field, service, variable, plain, value, saveTo, predicate, action, wait, kind, step, trigger, triggerChips, duration: (seconds: number) => duration(seconds, lang) }
 }
 export type Describe = ReturnType<typeof describer>
 

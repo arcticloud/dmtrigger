@@ -124,9 +124,9 @@ def parse_token_id(raw: object) -> int:
     raise TokenError("token_id must be a positive SQLite-range integer")
 
 
-def token_create(db: Store, name: object, scopes: object, *, now: float) -> dict:
+def token_create(db: Store, name: object, scopes: object, *, now: float, shared: object = False) -> dict:
     try:
-        return create_token(db, name, scopes, now=now)
+        return create_token(db, name, scopes, now=now, shared=shared)
     except TokenError as exc:
         raise AdminError(str(exc)) from None
 
@@ -135,12 +135,14 @@ def token_list(db: Store) -> list[dict]:
     return list_tokens(db)
 
 
-def token_revoke(db: Store, raw_id: object, *, now: float) -> dict:
+def token_revoke(db: Store, raw_id: object, *, now: float, tell=None) -> dict:
     try:
         token_id = parse_token_id(raw_id)
     except TokenError as exc:
         raise AdminError(str(exc)) from None
-    return {"deleted": bool(revoke_token(db, token_id, now=now))}
+    deleted = bool(revoke_token(db, token_id, now=now))
+    elsewhere = tell(db, token_id, now) if tell else None
+    return {"deleted": deleted, **({"open_elsewhere": elsewhere} if elsewhere else {})}
 
 
 def status(db: Store, now: float) -> dict:
@@ -189,7 +191,8 @@ def inbox_recent(db: Store, limit: int = 20) -> list[dict]:
     return out
 
 
-def dispatch(db: Store, req: dict, now: float) -> object:
+def dispatch(db: Store, req: dict, now: float, *, tell=None) -> object:
+    """``tell``: api_accounts.closing()."""
     if not isinstance(req, dict):
         raise AdminError("request must be an object")
     cmd = req.get("cmd")
@@ -227,14 +230,14 @@ def dispatch(db: Store, req: dict, now: float) -> object:
         except FlowError as exc:
             raise AdminError(exc.message) from None
     if cmd == "token.create":
-        _check_exact_fields(req, _TOKEN_CREATE_KEYS)
-        return token_create(db, req["name"], req["scopes"], now=now)
+        _check_exact_fields(req, _TOKEN_CREATE_KEYS | ({"shared"} & req.keys()))
+        return token_create(db, req["name"], req["scopes"], now=now, shared=req.get("shared", False))
     if cmd == "token.list":
         _check_exact_fields(req, _TOKEN_LIST_KEYS)
         return token_list(db)
     if cmd == "token.revoke":
         _check_exact_fields(req, _TOKEN_REVOKE_KEYS)
-        return token_revoke(db, req["token_id"], now=now)
+        return token_revoke(db, req["token_id"], now=now, tell=tell)
     raise AdminError(f"unknown command {cmd!r}")
 
 
@@ -306,7 +309,7 @@ class AdminServer:
         self.server_close()
 
 
-def serve(path: Path, db: Store, clock, on_change) -> AdminServer:
+def serve(path: Path, db: Store, clock, on_change, *, tell=None) -> AdminServer:
     path = Path(path)
     if path.exists():
         path.unlink()
@@ -317,7 +320,7 @@ def serve(path: Path, db: Store, clock, on_change) -> AdminServer:
             raw = self.rfile.readline(MAX_REQ)
             try:
                 req = json.loads(raw.decode("utf-8"))
-                out = {"ok": True, "result": dispatch(db, req, clock())}
+                out = {"ok": True, "result": dispatch(db, req, clock(), tell=tell)}
                 if str(req.get("cmd", "")).startswith("word."):
                     on_change()
             except AdminError as e:

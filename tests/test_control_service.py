@@ -23,7 +23,7 @@ from types import SimpleNamespace
 import pytest
 
 from conftest import comment_env, dm_env, postback_env
-from dmtrigger import admin, api_contacts, cli
+from dmtrigger import admin, ai_answers, api_contacts, cli, knowledge
 from dmtrigger.config import Control, load_account
 from dmtrigger.store import Store
 
@@ -209,7 +209,7 @@ def _running_service(tmp_path: Path, monkeypatch, *, real_admin: bool = False,
     admin_calls = []
 
     if not real_admin:
-        def fake_admin_serve(path, db, clock, on_change):
+        def fake_admin_serve(path, db, clock, on_change, *, tell):
             admin_calls.append({"path": path, "db": db, "clock": clock, "on_change": on_change})
 
         monkeypatch.setattr(cli.admin, "serve", fake_admin_serve)
@@ -741,7 +741,7 @@ def test_publish_and_reply_through_the_running_service(tmp_path, monkeypatch, bu
             stream.request("GET", "/api/v1/events/stream?after=0", headers=auth)
             response = stream.getresponse()
             assert response.status == 200
-            for _ in range(5):
+            for _ in range(8):
                 assert response.readline().startswith(b"id: ")
                 data = response.readline()
                 assert data.startswith(b"data: ")
@@ -1180,7 +1180,7 @@ def test_legacy_service_without_control_uses_only_webhook_listener_and_signals(t
     monkeypatch.setattr(
         cli.admin,
         "serve",
-        lambda path, db, clock, on_change: admin_calls.append((path, db, clock, on_change)),
+        lambda path, db, clock, on_change, *, tell: admin_calls.append((path, db, clock, on_change)),
     )
 
     handlers = {}
@@ -1429,3 +1429,50 @@ def test_partial_startup_failure_stops_admin_and_closes_everything_before_store(
         ("close", "store"),
     ]
     assert len(stores) == 1 and stores[0].closed is True
+
+
+def test_a_silent_model_does_not_hold_the_stop_and_the_store_outlives_its_thread(tmp_path, monkeypatch):
+    made, alive_at_close = [], []
+
+    class TrackingAnswers(cli.Answers):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            made.append(self)
+
+        def ask(self, *args, **kwargs):
+            reply = super().ask(*args, **kwargs)
+            if threading.current_thread().name == "ai-answer":
+                time.sleep(0.5)                     # a thread that is slow to end
+            return reply
+
+    real_close = Store.close
+
+    def close(store):
+        alive_at_close.append([t.name for t in threading.enumerate() if t.name == "ai-answer"])
+        real_close(store)
+
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        silent.settimeout(5)
+        table = f'\n[ai]\nprovider = "ollama"\nurl = "http://127.0.0.1:{silent.getsockname()[1]}"\nmodel = "fake"\n'
+        plain = _account_text
+        monkeypatch.setitem(globals(), "_account_text", lambda **kwargs: plain(**kwargs) + table)
+        monkeypatch.setattr(cli, "Answers", TrackingAnswers)
+        monkeypatch.setattr(ai_answers, "begin", lambda *args, **kwargs: True)      # the job below is in no table
+        with _running_service(tmp_path, monkeypatch) as fx:
+            monkeypatch.setattr(Store, "close", close)
+            knowledge.create_text(fx.stores[0], {"title": "Hours", "body": "We open at ten."}, now=1)
+            replies = []
+            asker = threading.Thread(target=lambda: replies.append(_request(
+                fx.control_port, "POST", "/api/v1/ai/test", body=json.dumps({"question": "when do you open?"}),
+                headers={"Authorization": "Bearer " + fx.admin_token, "Content-Type": "application/json"}, timeout=20)))
+            asker.start()
+            made[0].start({"id": 1, "params": json.dumps({"question": "open?", "instructions": ""})}, lambda: None)
+            calls = [silent.accept()[0], silent.accept()[0]]            # both questions wait for the model
+            started = time.monotonic()
+            fx.stop()
+            assert time.monotonic() - started < 5                       # the model has 30 seconds to answer
+            asker.join(5)
+            for call in calls:
+                call.close()
+    assert alive_at_close == [[]] and fx.stores[0].closed
+    assert replies[0][0] == 200 and _json_body(replies[0][2])["data"]["reason"] == "stopped"

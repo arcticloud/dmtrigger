@@ -20,7 +20,7 @@ import math
 import re
 from typing import Any
 
-from . import contacts, delivery
+from . import contacts, delivery, mailings
 from .flow_spec import (
     BUTTONS_MAX,
     BUTTON_TITLE_MAX,
@@ -318,6 +318,11 @@ def _check_page(limit: object, offset: object) -> tuple[int, int]:
     return limit, offset
 
 
+def _check_mailings(c: sqlite3.Connection) -> None:
+    if not mailings.allowed(c):
+        raise SequenceError(mailings.CODE, mailings.MESSAGE)
+
+
 def _canonical_message(message: dict[str, Any]) -> str:
     return json.dumps(
         message,
@@ -438,6 +443,8 @@ def save_sequence(db: Store, spec: dict, *, create: bool) -> dict[str, Any]:
     name = normalized["name"]
     active = 1 if normalized["active"] else 0
     with db.tx() as c:
+        if active:
+            _check_mailings(c)
         existing = c.execute(
             "SELECT 1 FROM sequences WHERE key = ? AND deleted_at IS NULL",
             (key,),
@@ -593,6 +600,7 @@ def subscribe(
     key = _check_key(key)
     contact_id = _check_contact_id(contact_id)
     current = _check_now(now)
+    _check_mailings(c)
 
     existing = c.execute(
         f"SELECT {_SUBSCRIPTION_COLUMNS} FROM sequence_subscriptions "
@@ -616,6 +624,8 @@ def subscribe(
         raise SequenceError("not_found", "contact not found")
     if contacts.opted_out(c, contact_id):
         raise SequenceError("conflict", "contact has opted out")
+    if mailings.consent_missing(c, contact_id):
+        raise SequenceError("conflict", "contact has not agreed to mailings")
 
     first_step = c.execute(
         "SELECT delay_s FROM sequence_steps "

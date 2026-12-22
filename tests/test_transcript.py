@@ -9,6 +9,7 @@ from conftest import (
 from dmtrigger.admin import word_add
 from dmtrigger.contacts import ContactError, set_consent
 from dmtrigger.erasure import erase_contact
+from dmtrigger.events import DirectText
 from dmtrigger.inbox import list_messages, list_threads, set_pause
 
 WORD = "\u0433\u0430\u0439\u0434"
@@ -179,3 +180,10 @@ def test_comments_and_presses_are_erased_with_the_person(env):
     feed(env, {**press, "late": 1})                # a delivery that was still on its way
     env.drain()
     assert list_threads(env.store) == []
+
+
+def test_a_number_from_a_phone_book_is_shown_and_counts_as_an_answer(env):
+    """Phones put invisible direction marks around a copied number; the message used to be missing in the inbox."""
+    env.engine.handle(DirectText("m-phone", USER, "\u202a+7 999 111-22-33\u202c", env.clock.t))
+    env.engine.handle(DirectText("m-long", USER, "a" * 5000, env.clock.t))
+    assert [m["text"] for m in messages(env)] == ["+7 999 111-22-33", "a" * 4096]

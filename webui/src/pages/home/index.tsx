@@ -2,7 +2,9 @@ import type { ReactNode } from 'react'
 import { ArrowRight, Check, MessageCircle, Workflow } from 'lucide-react'
 import { call } from '../../client'
 import { messages, plural, useCommon, useFormat, useMessages } from '../../i18n'
+import { useChannel } from '../../lib/channel'
 import { useErrorText, useResource } from '../../lib/data'
+import { useRole } from '../../lib/role'
 import { href } from '../../lib/router'
 import type { Flow, Run, Thread } from '../../types'
 import { Avatar, Button, Notice, PageHead, Skeleton } from '../../ui'
@@ -23,7 +25,7 @@ const M = messages({
     best: 'Your flows this week', allFlows: 'All flows', noFlows: 'Nobody has started a flow this week.',
     tapped: (n: number, of: number) => `${n} of ${of} tapped the button`, got: (n: number, of: number) => `${n} of ${of} got the message`, deleted: 'Deleted flow',
     startTitle: 'Three steps to the first answer', startText: 'After that the bot answers comments by itself.',
-    connect: 'Connect Instagram', connectText: 'So the bot sees comments and can write to people.', connectDo: 'Connect',
+    connect: 'Connect Instagram', connectText: 'So the bot sees comments and can write to people.', connectDm: 'So the bot sees messages and can answer people.', connectDo: 'Connect',
     publish: 'Publish your first flow', publishText: 'Choose a word. Whoever writes it in a comment gets your message.', publishDo: 'Create a flow',
     test: 'Comment on your own post', testText: 'Write the word from another account. The message should arrive within a minute.', done: 'Done',
   },
@@ -38,7 +40,7 @@ const M = messages({
     tapped: (n: number, of: number) => `${n} из ${of} ${plural(n, 'нажал', 'нажали', 'нажали')} на кнопку`,
     got: (n: number, of: number) => `${n} из ${of} ${plural(n, 'получил', 'получили', 'получили')} сообщение`, deleted: 'Удалённый сценарий',
     startTitle: 'Три шага до первого ответа', startText: 'После этого бот сам отвечает на комментарии.',
-    connect: 'Подключите Instagram', connectText: 'Тогда бот увидит комментарии и сможет писать людям.', connectDo: 'Подключить',
+    connect: 'Подключите Instagram', connectText: 'Тогда бот увидит комментарии и сможет писать людям.', connectDm: 'Тогда бот увидит сообщения и сможет отвечать людям.', connectDo: 'Подключить',
     publish: 'Опубликуйте первый сценарий', publishText: 'Выберите слово. Кто напишет его в комментарии, получит ваше сообщение.', publishDo: 'Создать сценарий',
     test: 'Напишите комментарий под своим постом', testText: 'Напишите это слово с другого аккаунта. Сообщение должно прийти в течение минуты.', done: 'Готово',
   },
@@ -105,10 +107,12 @@ function Section({ title, count, link, children }: { title: string; count?: numb
 
 function Checklist({ steps }: { steps: boolean[] }) {
   const t = useMessages(M)
+  const { has_comments } = useChannel()
+  const { canEdit, owner } = useRole()
   const next = steps.indexOf(false)
   const items = [
-    { title: t.connect, text: t.connectText, action: t.connectDo, to: href('settings') },
-    { title: t.publish, text: t.publishText, action: t.publishDo, to: href('flows') },
+    { title: t.connect, text: has_comments ? t.connectText : t.connectDm, action: t.connectDo, to: owner && href('settings') },
+    { title: t.publish, text: t.publishText, action: t.publishDo, to: canEdit && href('flows') },
     { title: t.test, text: t.testText },
   ]
   return (
@@ -132,6 +136,7 @@ const Rows = () => <div className="home__rows">{[0, 1, 2].map((row) => <div key=
 function Waiting({ threads, failed }: { threads?: Thread[]; failed: boolean }) {
   const t = useMessages(M)
   const format = useFormat()
+  const { window_hours } = useChannel()
   if (!threads) return failed ? null : <Rows />
   if (!threads.length) return <p className="home__none"><MessageCircle size={18} aria-hidden />{t.nobody}</p>
   const left = (until: number) => {
@@ -150,7 +155,7 @@ function Waiting({ threads, failed }: { threads?: Thread[]; failed: boolean }) {
               <Avatar name={name} />
               <span className="home__main"><strong className="truncate">{name}</strong><span className="truncate muted">{thread.last_message?.text || t.noText}</span></span>
               <span className="home__side"><span>{thread.last_message && format.ago(thread.last_message.created_at)}</span>
-                {until != null && <span data-soon={isSoon(until) || undefined}>{left(until)}</span>}</span>
+                {window_hours && until != null && <span data-soon={isSoon(until) || undefined}>{left(until)}</span>}</span>
             </a>
           </li>
         )

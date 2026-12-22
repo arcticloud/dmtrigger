@@ -128,6 +128,7 @@ CREATE TABLE IF NOT EXISTS account_state (key TEXT PRIMARY KEY, value TEXT NOT N
 """
 
 VERSION = TARGET_VERSION
+BUSY_S = 30.0
 
 
 class Store:
@@ -137,7 +138,7 @@ class Store:
         self._lock = threading.RLock()
         if self.path != ":memory:":                    # conversations inside: SQLite copies this mode to -wal and -shm
             os.close(os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600))
-        self._con = sqlite3.connect(self.path, isolation_level=None, check_same_thread=False, timeout=30)
+        self._con = sqlite3.connect(self.path, isolation_level=None, check_same_thread=False, timeout=BUSY_S)
         self._con.row_factory = sqlite3.Row
         # SQLite folds ASCII only; names and usernames are searched in any script.
         self._con.create_function("casefold", 1, casefold, deterministic=True)
@@ -159,9 +160,12 @@ class Store:
             raise
 
     @contextmanager
-    def tx(self) -> Iterator[sqlite3.Connection]:
-        with self._lock:
-            self._con.execute("BEGIN IMMEDIATE")
+    def tx(self, *, wait: float | None = None) -> Iterator[sqlite3.Connection]:
+        """``wait``: raise OperationalError when the database stays busy for that many seconds."""
+        if not self._lock.acquire(timeout=-1 if wait is None else wait):
+            raise sqlite3.OperationalError("database is busy")
+        try:
+            self._begin(wait)
             try:
                 yield self._con
             except BaseException:
@@ -169,6 +173,18 @@ class Store:
                 raise
             else:
                 self._con.execute("COMMIT")
+        finally:
+            self._lock.release()
+
+    def _begin(self, wait: float | None) -> None:
+        if wait is None:
+            self._con.execute("BEGIN IMMEDIATE")
+            return
+        self._con.execute(f"PRAGMA busy_timeout={int(wait * 1000)}")
+        try:
+            self._con.execute("BEGIN IMMEDIATE")
+        finally:
+            self._con.execute(f"PRAGMA busy_timeout={int(BUSY_S * 1000)}")
 
     def q(self, sql: str, args: tuple | dict = ()) -> list[sqlite3.Row]:
         with self._lock:

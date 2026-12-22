@@ -13,6 +13,7 @@ or mutates. Resume and schedule wake the worker after a committed change.
 """
 from __future__ import annotations
 
+from . import mailings
 from .api import APIError, Request, Response, Route, json_ok
 from .api_contacts import (
     DEFAULT_LIMIT,
@@ -50,6 +51,7 @@ _STATUS_BY_CODE = {
     "invalid_broadcast": 400,
     "not_found": 404,
     "conflict": 409,
+    mailings.CODE: 409,
 }
 
 

@@ -173,6 +173,7 @@ def test_route_table_exposes_exact_flow_routes():
         ("PUT", FLOW_PATH, "write"),
         ("DELETE", FLOW_PATH, "write"),
         ("GET", STATS_PATH, "read"),
+        ("GET", "/api/v1/flows/{flow_id}/variants/{node_id}", "read"),
         ("GET", VERSIONS_PATH, "read"),
         ("POST", PUBLISH_PATH, "write"),
         ("POST", "/api/v1/flows/{flow_id}/stop", "write"),
@@ -221,6 +222,7 @@ def test_loopback_create_get_edit_publish_history_delete(db):
             "active_version",
             "created_at",
             "updated_at",
+            "next_media",
         ]
         assert created == {
             "id": "gaid",
@@ -232,6 +234,7 @@ def test_loopback_create_get_edit_publish_history_delete(db):
             "active_version": None,
             "created_at": 1000.0,
             "updated_at": 1000.0,
+            "next_media": [],
         }
         status, headers, data = request(
             port, "GET", FLOWS_PATH + "/gaid", headers=auth(writer)
@@ -286,6 +289,7 @@ def test_loopback_create_get_edit_publish_history_delete(db):
             "active_version": 1,
             "created_at": 1000.0,
             "updated_at": 1020.0,
+            "next_media": [],
         }
         status, headers, data = request(
             port, "GET", FLOWS_PATH + "/gaid/versions", headers=auth(writer)
@@ -361,6 +365,7 @@ def test_loopback_create_get_edit_publish_history_delete(db):
             "active_version": 3,
             "created_at": 1000.0,
             "updated_at": 1040.0,
+            "next_media": [],
         }
 
         # Deterministic list order and bounded pagination, excluding deleted rows.
@@ -732,7 +737,7 @@ def test_validation_errors_map_statuses_and_preserve_pointer_details(db):
         err = assert_error(status, headers, data, 422, "invalid_flow", details=None)
         assert "/schema" in {item["path"] for item in err["details"]}
         status, headers, data = request(
-            port, "GET", FLOWS_PATH + "/gaid", headers=auth(reader)
+            port, "GET", FLOWS_PATH + "/gaid", headers=auth(writer)
         )
         assert api_ok(status, headers, data) == original
         status, headers, data = request(
@@ -782,7 +787,7 @@ def test_validation_errors_map_statuses_and_preserve_pointer_details(db):
         )
         assert_error(status, headers, data, 409, "already_exists")
         status, headers, data = request(
-            port, "GET", FLOWS_PATH + "/gaid", headers=auth(reader)
+            port, "GET", FLOWS_PATH + "/gaid", headers=auth(writer)
         )
         assert api_ok(status, headers, data) == original
 

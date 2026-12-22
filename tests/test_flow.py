@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from dmtrigger.channels.base import Result
 from dmtrigger import admin
 from dmtrigger.admin import AdminError
 
@@ -505,3 +506,124 @@ def test_home_caption_api_failure(env):
     env.run_for(10)
     assert admin.recent_flows(env.store) == []
     assert env.store.q("SELECT * FROM media_home") == [], "a failed lookup is not cached"
+
+
+REFUSALS = {
+    "refused": (400, {"error": {"code": 10, "error_subcode": 2534001}}),
+    "permanent": (400, {"error": {"code": 551}}),
+    "unconfirmed": (500, {"error": {"code": 1}}),
+}
+
+
+def _state(env):
+    return admin.recent_flows(env.store)[0]["state"]
+
+
+@pytest.mark.parametrize("refusal", REFUSALS)
+def test_refused_follow_prompt_leaves_the_greeting_button_alive(env, refusal):
+    add_word(env)
+    env.meta.follow = False
+    feed(env, comment_env("гайд"))
+    env.run_for(10)
+    payload = greet_payload(env)
+    env.meta.next_send = [REFUSALS[refusal]]
+    feed(env, postback_env(payload))
+    env.run_for(60)
+    assert _state(env) == "stale" and not env.meta.next_send
+    env.meta.follow = True
+    feed(env, postback_env(payload, mid="pb-again", ts=int(env.clock() * 1000)))
+    env.run_for(60)
+    assert _state(env) == "delivered"
+
+
+def test_button_of_a_prompt_that_came_after_all_works(env):
+    add_word(env)
+    env.meta.follow = False
+    feed(env, comment_env("гайд"))
+    env.run_for(10)
+    env.meta.next_send = [REFUSALS["unconfirmed"]]
+    feed(env, postback_env(greet_payload(env)))
+    env.run_for(60)
+    prompt = env.meta.posts()[-1][1]["message"]["attachment"]["payload"]["buttons"][0]["payload"]
+    assert ":r0:" in prompt
+    env.meta.follow = True
+    feed(env, postback_env(prompt, mid="pb-again", ts=int(env.clock() * 1000)))
+    env.run_for(60)
+    assert _state(env) == "delivered"
+
+
+@pytest.mark.parametrize("refusal", ["refused", "permanent"])
+def test_refused_material_comes_with_the_next_press(env, refusal):
+    add_word(env)
+    feed(env, comment_env("гайд"))
+    env.run_for(10)
+    payload = greet_payload(env)
+    env.meta.next_send = [REFUSALS[refusal]]
+    feed(env, postback_env(payload))
+    env.run_for(60)
+    assert _state(env) == "stale"
+    feed(env, postback_env(payload, mid="pb-again", ts=int(env.clock() * 1000)))
+    env.run_for(60)
+    assert _state(env) == "delivered"
+
+
+@pytest.mark.parametrize("kind, state", [("not_subscribed", "stale"), ("material", "unconfirmed")])
+def test_crash_while_answering_a_press(env, kind, state):
+    add_word(env)
+    env.meta.follow = kind == "material"
+    feed(env, comment_env("гайд"))
+    env.run_for(10)
+    feed(env, postback_env(greet_payload(env)))
+    for _ in range(600):
+        if env.store.q1("SELECT 1 FROM jobs WHERE kind=? AND status='pending'", (kind,)):
+            break
+        env.worker.tick()
+        env.clock.advance(.2)
+    with env.store.tx() as c:
+        assert c.execute("UPDATE jobs SET status='sending' WHERE kind=? AND status='pending'", (kind,)).rowcount == 1
+    env.worker.recover()
+    assert _state(env) == state
+
+
+def test_check_again_works_after_several_refused_prompts(env):
+    add_word(env)
+    env.meta.follow = False
+    feed(env, comment_env("гайд"))
+    env.run_for(10)
+    feed(env, postback_env(greet_payload(env)))
+    env.run_for(60)
+    prompt = env.meta.posts()[-1][1]["message"]["attachment"]["payload"]["buttons"][0]["payload"]
+    for n in range(3):
+        env.meta.next_send = [REFUSALS["refused"]]
+        feed(env, postback_env(prompt, mid=f"pb-{n}", ts=int(env.clock() * 1000)))
+        env.run_for(60)
+        assert _state(env) == "stale" and not env.meta.next_send
+    env.meta.follow = True
+    feed(env, postback_env(prompt.replace(":r0:", ":r9:"), mid="pb-forged", ts=int(env.clock() * 1000)))
+    env.run_for(60)
+    assert _state(env) == "stale"
+    feed(env, postback_env(prompt, mid="pb-last", ts=int(env.clock() * 1000)))
+    env.run_for(60)
+    assert _state(env) == "delivered"
+
+
+def test_crash_during_the_greeting_still_replies_under_the_comment(env):
+    add_word(env)
+    feed(env, comment_env("гайд"))
+    env.engine.process_inbox()
+    with env.store.tx() as c:
+        assert c.execute("UPDATE jobs SET status='sending' WHERE kind='greet_comment'").rowcount == 1
+    env.worker.recover()
+    assert _state(env) == "greet_unconfirmed"
+    env.worker.recover()
+    env.run_for(60)
+    assert [p[0].rsplit("/", 1)[1] for p in env.meta.posts()] == ["replies"]
+
+
+@pytest.mark.parametrize("meta, paused", [(True, True), (False, False)])
+def test_codes_of_meta_pause_only_the_channels_of_meta(env, meta, paused):
+    env.engine.graph.meta_codes = meta
+    with env.store.tx() as c:
+        for code in (4, 32, 190):                                # in other messengers they mean something else
+            env.engine._account_effects(c, {"id": 1, "kind": "send_dm"}, Result("permanent", 400, code), env.clock(), False)
+    assert bool(env.store.get_state("pause_all_until")) is bool(env.store.get_state("token_blocked")) is paused

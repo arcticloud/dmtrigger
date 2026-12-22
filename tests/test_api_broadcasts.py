@@ -36,6 +36,7 @@ _BROADCAST_KEYS = {
     "started_at",
     "finished_at",
     "stats",
+    "reason",
 }
 NO_STATS = {"recipients": 0, "delivered": 0, "failed": 0, "unconfirmed": 0, "pending": 0}
 
@@ -217,6 +218,7 @@ def test_loopback_create_get_list_and_update_draft(db):
             "started_at": None,
             "finished_at": None,
             "stats": NO_STATS,
+            "reason": None,
         }
         row = db.q1(
             "SELECT name, spec, status, created_at FROM broadcasts WHERE id = 1"
@@ -753,6 +755,7 @@ def test_loopback_schedule_freezes_snapshot_and_enqueues_one_fanout(db):
             "started_at": None,
             "finished_at": None,
             "stats": NO_STATS,
+            "reason": None,
         }
         jobs = db.q(
             "SELECT flow_id, run_id, contact_id, kind, due_at, deadline_at, "

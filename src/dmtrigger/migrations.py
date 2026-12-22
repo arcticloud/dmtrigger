@@ -206,8 +206,154 @@ CREATE TABLE IF NOT EXISTS messaging_profile_items (
 ADDED_COLUMNS = (
     ("sequence_subscriptions", "reason", "TEXT"),        # why a failed subscription ended
     ("broadcasts", "deleted_at", "REAL"),                # hidden; the id and its send marks stay taken
+    ("broadcasts", "reason", "TEXT"),                    # why the program itself cancelled a broadcast
     ("sequences", "deleted_at", "REAL"),                 # hidden; ended subscriptions still refer to the key
+    ("flow_runs", "run_group", "TEXT"),                  # random name given at a random split (variants.py)
+    ("events", "run_group", "TEXT"),                     # the same name; it stays when the person is forgotten
+    ("contacts", "bot_stopped_at", "REAL"),              # the person switched the bot off in the messenger
+    ("held_comments", "state", "TEXT"),                  # NULL waits; ended or failed: only a mark, never waits again
+    ("held_comments", "attempts", "INTEGER"),            # how often answering it failed
+    ("api_tokens", "shared", "INTEGER"),                 # 1: the key also opens the other panels of account.toml
+    ("api_tokens", "expires_at", "REAL"),                # NULL: until it is closed
+    ("api_tokens", "issuer", "TEXT"),                    # the account a sign-in came from (api_accounts.py)
+    ("api_tokens", "issuer_url", "TEXT"),                # the address of its panel
+    ("api_tokens", "issuer_key", "INTEGER"),             # the id of the key there; closing that one ends the sign-in
+    ("bookings", "cancelled_at", "REAL"),                # NULL: not cancelled, or by a version that did not store it
 )
+
+# Indexes on those columns.
+ADDED_INDEXES = """
+CREATE INDEX IF NOT EXISTS idx_events_run_group ON events(flow_id, type, node_id, button_id, run_group)
+ WHERE run_group IS NOT NULL;
+"""
+
+
+# New tables that need no data step either.
+ADDED_TABLES = """
+-- sign-ins from other panels that were used already (api_accounts.py)
+CREATE TABLE IF NOT EXISTS used_tickets (nonce TEXT PRIMARY KEY, expires_at REAL NOT NULL);
+-- keys of other accounts that were closed there, for as long as a ticket of theirs may still be on its way
+CREATE TABLE IF NOT EXISTS closed_elsewhere (
+ issuer_url TEXT NOT NULL, issuer_key INTEGER NOT NULL, at REAL NOT NULL, PRIMARY KEY (issuer_url, issuer_key)
+);
+-- people and button payloads whose own form does not fit the core (channels/refs.py)
+CREATE TABLE IF NOT EXISTS channel_contacts (
+ contact_id TEXT PRIMARY KEY, stable_id TEXT NOT NULL, address TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS channel_aliases (alias TEXT PRIMARY KEY, contact_id TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_channel_aliases_contact ON channel_aliases(contact_id);
+CREATE TABLE IF NOT EXISTS channel_payloads (token TEXT PRIMARY KEY, payload TEXT NOT NULL, at REAL NOT NULL);
+-- comment triggers that wait for the next post (next_media.py)
+CREATE TABLE IF NOT EXISTS trigger_media (
+ flow_id TEXT NOT NULL, trigger_id TEXT NOT NULL, since REAL NOT NULL, media_id TEXT, bound_at REAL,
+ counts_from REAL,              -- comments written before this do not count, by Meta's clock
+ PRIMARY KEY (flow_id, trigger_id)
+);
+-- comments that wait until it is known whether their post is the next one (flow.release_held)
+CREATE TABLE IF NOT EXISTS held_comments (
+ comment_id TEXT PRIMARY KEY, contact_id TEXT NOT NULL, event TEXT NOT NULL,
+ next_at REAL NOT NULL, created_at REAL NOT NULL
+);
+-- texts an operator picks in the inbox (saved_replies.py)
+CREATE TABLE IF NOT EXISTS saved_replies (
+ id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL, updated_at REAL NOT NULL
+);
+-- events sent to the owner's own services (event_hooks.py). Ids are never reused: a request in flight remembers them.
+-- generation grows with every new address and every off and on: what was tried before says nothing about the hook now
+CREATE TABLE IF NOT EXISTS event_hooks (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL, events TEXT NOT NULL, fields TEXT NOT NULL,
+ secret TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, off_reason TEXT, generation INTEGER NOT NULL DEFAULT 1,
+ cursor INTEGER NOT NULL,
+ created_at REAL NOT NULL, last_ok_at REAL, last_error TEXT, last_status INTEGER, last_error_at REAL,
+ failures INTEGER NOT NULL DEFAULT 0, dropped INTEGER NOT NULL DEFAULT 0,
+ trouble INTEGER NOT NULL DEFAULT 0, rest_until REAL NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS event_hook_deliveries (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, hook_id INTEGER NOT NULL, event_id INTEGER, public_id TEXT NOT NULL,
+ type TEXT NOT NULL, contact_id TEXT, status TEXT NOT NULL DEFAULT 'pending'
+ CHECK(status IN ('pending','delivered','failed')), attempts INTEGER NOT NULL DEFAULT 0, next_at REAL NOT NULL,
+ error TEXT, error_status INTEGER, created_at REAL NOT NULL, updated_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS event_hook_deliveries_test ON event_hook_deliveries(next_at)
+ WHERE type='test' AND status='pending';
+CREATE INDEX IF NOT EXISTS event_hook_deliveries_due ON event_hook_deliveries(hook_id,status,next_at,id);
+CREATE INDEX IF NOT EXISTS event_hook_deliveries_contact ON event_hook_deliveries(contact_id);
+-- winners of giveaways (draws.py); an erased person leaves an entry without contact_id
+CREATE TABLE IF NOT EXISTS draws (
+ id INTEGER PRIMARY KEY, tag_key TEXT NOT NULL, title TEXT, created_at REAL NOT NULL, winners_wanted INTEGER NOT NULL,
+ participants INTEGER NOT NULL, excluded INTEGER NOT NULL, list_hash TEXT NOT NULL, exclude_tag TEXT,
+ exclude_previous INTEGER NOT NULL, request_id TEXT, fingerprint TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_draws_request ON draws(request_id);
+CREATE TABLE IF NOT EXISTS draw_entries (
+ id INTEGER PRIMARY KEY, draw_id INTEGER NOT NULL, contact_id TEXT, place INTEGER
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_draw_entries_person ON draw_entries(draw_id, contact_id);
+CREATE INDEX IF NOT EXISTS idx_draw_entries_contact ON draw_entries(contact_id);
+-- link buttons of flow messages that lead through our own address (links.py); run_group is a random name shared by the
+-- links of one run: it still tells people apart in the statistics when contact_id and run_id are forgotten
+CREATE TABLE IF NOT EXISTS tracked_links (
+ token TEXT PRIMARY KEY, run_id INTEGER, node_id TEXT, button_id TEXT, url TEXT NOT NULL, contact_id TEXT,
+ flow_id TEXT, run_group TEXT, run_started_at REAL,
+ created_at REAL NOT NULL, first_click_at REAL, clicks INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_tracked_links_contact ON tracked_links(contact_id);
+CREATE INDEX IF NOT EXISTS idx_tracked_links_run ON tracked_links(run_id);
+-- spam under posts (moderation.py); without its text a row only keeps the comment from being found again
+CREATE TABLE IF NOT EXISTS hidden_comments (
+ id INTEGER PRIMARY KEY, comment_id TEXT NOT NULL UNIQUE, contact_id TEXT, media_id TEXT NOT NULL, text TEXT NOT NULL,
+ reason TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN
+ ('would_hide','queued','hidden','failed','restored','ignored')),
+ job_id INTEGER, created_at REAL NOT NULL, decided_at REAL
+);
+CREATE INDEX IF NOT EXISTS idx_hidden_comments_contact ON hidden_comments(contact_id);
+CREATE INDEX IF NOT EXISTS idx_hidden_comments_job ON hidden_comments(job_id);
+-- what is sold inside a conversation and the orders behind the buttons (payments.py). An order is created when the
+-- link is sent; amount, currency, payment_id and paid_at come from the signed notification of the payment service.
+-- One more payment through the same link is a row of its own: order_id names the order, run_id is empty
+CREATE TABLE IF NOT EXISTS payment_products (
+ id TEXT PRIMARY KEY, title TEXT NOT NULL, provider TEXT NOT NULL, link TEXT NOT NULL, tag TEXT NOT NULL,
+ amount TEXT, currency TEXT, updated_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS payments (
+ id TEXT PRIMARY KEY, product_id TEXT NOT NULL, provider TEXT NOT NULL, contact_id TEXT,
+ run_id INTEGER, flow_id TEXT, node_id TEXT, button_id TEXT,
+ status TEXT NOT NULL DEFAULT 'waiting' CHECK(status IN ('waiting','paid','review','again','sorted')),
+ amount TEXT, currency TEXT, payment_id TEXT, created_at REAL NOT NULL, paid_at REAL, order_id TEXT,
+ payment_hash TEXT              -- of provider and payment_id: tells a repetition after the retention took payment_id
+);
+CREATE INDEX IF NOT EXISTS idx_payments_step ON payments(run_id, node_id, button_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_hash ON payments(payment_hash);
+CREATE INDEX IF NOT EXISTS idx_payments_contact ON payments(contact_id, product_id);
+-- the chat on the owner's site (webchat.py): visitor is the contact id, the key itself is only in the browser
+CREATE TABLE IF NOT EXISTS web_sessions (
+ visitor TEXT PRIMARY KEY, key_hash TEXT NOT NULL UNIQUE, created_at REAL NOT NULL,
+ last_at REAL                   -- the last message of the visitor; NULL: opened the chat and wrote nothing
+);
+CREATE INDEX IF NOT EXISTS idx_web_sessions_created ON web_sessions(created_at);
+-- browsers remember the last id they have seen, so an id is never given twice
+CREATE TABLE IF NOT EXISTS web_messages (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, visitor TEXT NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL,
+ client_id TEXT, created_at REAL NOT NULL, UNIQUE (visitor, client_id)
+);
+CREATE INDEX IF NOT EXISTS idx_web_messages_visitor ON web_messages(visitor, id);
+-- the owner's texts AI answers are taken from (knowledge.py)
+CREATE TABLE IF NOT EXISTS knowledge (
+ id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL, updated_at REAL NOT NULL
+);
+-- booking a time (booking.py); an erased person leaves the time taken, `block` is a time the owner has closed
+CREATE TABLE IF NOT EXISTS booking_services (
+ id TEXT PRIMARY KEY, spec TEXT NOT NULL, created_at REAL NOT NULL, deleted_at REAL
+);
+CREATE TABLE IF NOT EXISTS bookings (
+ id INTEGER PRIMARY KEY, service_id TEXT NOT NULL REFERENCES booking_services(id), contact_id TEXT,
+ block INTEGER NOT NULL DEFAULT 0, starts_at INTEGER NOT NULL, ends_at INTEGER NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('pending','confirmed','cancelled','done')),
+ run_id INTEGER, created_at REAL NOT NULL, note TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_bookings_service ON bookings(service_id, ends_at);
+CREATE INDEX IF NOT EXISTS idx_bookings_contact ON bookings(contact_id);
+"""
 
 
 class MigrationError(RuntimeError):
@@ -251,10 +397,14 @@ def _migrate_2_to_3(conn: sqlite3.Connection) -> None:
         conn.execute(statement)
 
 
-def _add_columns(conn: sqlite3.Connection) -> None:
+def _add_missing(conn: sqlite3.Connection) -> None:
+    for statement in _split_sql(ADDED_TABLES):
+        conn.execute(statement)
     for table, column, kind in ADDED_COLUMNS:
         if column not in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+    for statement in _split_sql(ADDED_INDEXES):
+        conn.execute(statement)
 
 
 def _migrate_3_to_4(conn: sqlite3.Connection) -> None:
@@ -301,7 +451,7 @@ def migrate(conn: sqlite3.Connection) -> None:
 
     Takes its own BEGIN IMMEDIATE transaction. Rejects unknown future or
     malformed versions without touching the database. On the target version only a missing
-    entry of ADDED_COLUMNS is added.
+    table or column of ADDED_TABLES and ADDED_COLUMNS is added.
     """
     if conn.in_transaction:
         raise MigrationError("migrate() must not be called inside a transaction")
@@ -311,7 +461,7 @@ def migrate(conn: sqlite3.Connection) -> None:
         if version is None:
             version = "1"          # pre-versioned legacy file; meta table must exist
         if version == TARGET_VERSION:
-            _add_columns(conn)
+            _add_missing(conn)
             conn.execute("COMMIT")
             return
         if version not in SUPPORTED_VERSIONS:
@@ -319,7 +469,7 @@ def migrate(conn: sqlite3.Connection) -> None:
         while version != TARGET_VERSION:
             version, step = STEPS[version]
             step(conn)
-        _add_columns(conn)
+        _add_missing(conn)
         conn.execute(
             "INSERT INTO meta (key, value) VALUES ('schema', ?) "
             "ON CONFLICT(key) DO UPDATE SET value=excluded.value",

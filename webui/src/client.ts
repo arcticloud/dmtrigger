@@ -12,7 +12,9 @@
  * response body consumption.
  */
 
-export const API_BASE = '/api/v1'
+import { BASE } from './lib/base'
+
+export const API_BASE = `${BASE}api/v1`
 
 /** Validation detail row: `path` is a JSON Pointer into the submitted document. */
 export interface ErrorDetail {
@@ -105,7 +107,18 @@ export type CsvImportOptions = RawOptions
 
 const MAX_RAW_BYTES = 4 * 1024 * 1024
 
-const TOKEN_KEY = 'dmtrigger-key'
+/** Set when somebody signed out. What an unfinished request wrote after that goes too, before anything reads it. */
+const LEFT = 'dmtrigger-left'
+if (sessionStorage.getItem(LEFT) !== null) sessionStorage.clear()
+
+const TOKEN_KEY = `dmtrigger-key:${BASE}`
+/** Panels under one origin used to share this name. Whichever opens first in the tab takes the key; the others ask for theirs. */
+const SHARED_KEY = 'dmtrigger-key'
+const shared = sessionStorage.getItem(SHARED_KEY)
+if (shared !== null) {
+  sessionStorage.removeItem(SHARED_KEY)
+  if (sessionStorage.getItem(TOKEN_KEY) === null) sessionStorage.setItem(TOKEN_KEY, shared)
+}
 let authToken: string | null = sessionStorage.getItem(TOKEN_KEY)
 
 /** Set (or clear with null) the bearer token for subsequent calls in this tab. */
@@ -113,6 +126,15 @@ export function setToken(token: string | null): void {
   authToken = token === '' ? null : token
   if (authToken === null) sessionStorage.removeItem(TOKEN_KEY)
   else sessionStorage.setItem(TOKEN_KEY, authToken)
+}
+
+/** Signing out by hand: the next person at this tab finds no drafts, no unsent messages and nothing in memory. */
+export function forgetPerson(): void {
+  authToken = null
+  sessionStorage.clear()
+  sessionStorage.setItem(LEFT, '1')
+  window.history.replaceState(null, '', `${window.location.pathname}#/`)
+  window.location.reload()
 }
 
 /** Current bearer token, if set. */
@@ -319,6 +341,12 @@ export async function callPage<T>(path: string, options: Omit<CallOptions, 'body
   const total = (meta as { total?: unknown } | undefined)?.total
   if (!Array.isArray(data) || typeof total !== 'number') throw new MalformedResponseError(path, JSON.stringify(meta))
   return { rows: data as T[], total }
+}
+
+/** A list together with what `meta` says about it as a whole. */
+export async function callList<T, M>(path: string, options: Omit<CallOptions, 'body'> = {}): Promise<{ rows: T[]; meta: Partial<M> }> {
+  const { data, meta } = await fetchAnswer(path, options.query, { method: 'GET', headers: buildHeaders(options, false), signal: options.signal })
+  return { rows: data as T[], meta: (meta ?? {}) as Partial<M> }
 }
 
 /** Follows the event stream from now on. `onReady` is called once it listens: what happened before that must be loaded. */

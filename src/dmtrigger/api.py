@@ -23,7 +23,7 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import api_tokens
-from .api_tokens import authenticate
+from .api_tokens import identify
 from .http_limits import headers_done, limit_headers
 from .store import Store
 
@@ -36,6 +36,9 @@ MAX_JSON_DEPTH = 128
 WRITE_TIMEOUT = 10.0
 
 _SCOPE_NAMES = frozenset(api_tokens.SCOPES)
+# The only requests that are answered without a key: they bring a signed ticket or notice instead (api_accounts.py).
+NO_KEY = "none"
+_NO_KEY_ROUTES = frozenset((("POST", "/api/v1/accounts/enter"), ("POST", "/api/v1/accounts/closed")))
 _METHODS = frozenset(("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"))
 _PARAM_SEGMENT = re.compile(r"^\{([A-Za-z_][A-Za-z0-9_]*)\}$")
 _HEADER_NAME = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
@@ -168,6 +171,7 @@ class Request:
     method: str = ""
     path: str = ""
     shutdown_event: threading.Event | None = None
+    caller: dict[str, Any] | None = None        # the key that made the request (api_tokens.identify)
 
     def json(self) -> Any:
         if not self.body:
@@ -326,7 +330,7 @@ def _prepare_routes(routes: Any) -> tuple[_CompiledRoute, ...]:
         method = route.method.upper() if isinstance(route.method, str) else ""
         if method not in _METHODS or method == "OPTIONS":
             raise ValueError(f"unsupported route method: {route.method!r}")
-        if route.scope not in _SCOPE_NAMES:
+        if route.scope not in _SCOPE_NAMES and (route.scope != NO_KEY or (method, route.path) not in _NO_KEY_ROUTES):
             raise ValueError(f"unknown route scope: {route.scope!r}")
         if not callable(route.handler):
             raise ValueError("route handler must be callable")
@@ -826,8 +830,9 @@ class _Handler(BaseHTTPRequestHandler):
         match, route = chosen
         authorization = self.headers.get("Authorization")
         now = float(self.server.clock())
-        if not authenticate(self.server.store, authorization, route.scope, now=now):
-            if self._token_is_live(authorization):
+        caller = None if route.scope == NO_KEY else identify(self.server.store, authorization, route.scope, now=now)
+        if caller is None and route.scope != NO_KEY:
+            if self._token_is_live(authorization, now):
                 self._send_error_response(
                     403, "forbidden", "Insufficient scope",
                     cors_origin=cors_origin, has_origin=has_origin,
@@ -851,6 +856,7 @@ class _Handler(BaseHTTPRequestHandler):
             method=method,
             path=path,
             shutdown_event=self.server.shutdown_event,
+            caller=caller,
         )
         try:
             response = route.handler(request)
@@ -875,16 +881,16 @@ class _Handler(BaseHTTPRequestHandler):
             has_origin=has_origin,
         )
 
-    def _token_is_live(self, authorization: Any) -> bool:
+    def _token_is_live(self, authorization: Any, now: float) -> bool:
         """Distinguish a valid token lacking scope (403) without mutating last_used."""
         token = api_tokens._parse_bearer(authorization)
         if token is None:
             return False
         digest = api_tokens._token_hash(token)
         row = self.server.store.q1(
-            "SELECT scopes, revoked_at FROM api_tokens WHERE token_hash=?", (digest,)
+            "SELECT scopes, revoked_at, expires_at FROM api_tokens WHERE token_hash=?", (digest,)
         )
-        if row is None or row["revoked_at"] is not None:
+        if not api_tokens.is_live(row, now):
             return False
         return bool(api_tokens._load_scopes(row["scopes"]))
 

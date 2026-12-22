@@ -4,11 +4,11 @@
  * Local checks mirror src/dmtrigger/flow_spec.py so that most mistakes show while typing; the server stays the judge, and its
  * JSON pointers are translated into the same list.
  */
-import type { ErrorDetail, FlowSpec, Trigger } from '../../types'
+import type { BookingNodeSpec, ErrorDetail, FlowSpec, Trigger } from '../../types'
 import { triggerWords } from './describe'
 import {
   buttonsOf, cardsOf, circles, firstAnswers, isPublicReply, pieces, pressesOf, repliesOf, setPresses, setStep, sideReplies, textOf, textsOf, blockOf,
-  waitsForPress, freshId, type MessageStep, type Step,
+  waitsForPress, freshId, isBooked, LINK, linkButtons, PAYMENT, type MessageStep, type Step,
 } from './spec'
 import type { T } from './text'
 
@@ -23,7 +23,7 @@ export interface Problem {
   fix?: { label: string; apply: (spec: FlowSpec) => FlowSpec }
 }
 
-export const LIMIT = { bytes: 1000, buttons: 640, public: 2200, title: 20, card: 80, buttonCount: 3, replyCount: 13, cardCount: 10, actions: 20 }
+export const LIMIT = { bytes: 1000, listBytes: 700, buttons: 640, public: 2200, title: 20, card: 80, buttonCount: 3, replyCount: 13, cardCount: 10, actions: 20, instructions: 1000 }
 export const letters = (text: string) => [...text].length
 const bytes = (text: string) => new TextEncoder().encode(text).length
 
@@ -33,6 +33,14 @@ export function room(step: MessageStep): { left: number; bytes: boolean } {
   if (isPublicReply(step)) return { left: LIMIT.public - letters(text), bytes: false }
   if (buttonsOf(step).length) return { left: LIMIT.buttons - letters(text), bytes: false }
   return { left: LIMIT.bytes - bytes(text), bytes: true }
+}
+
+/** The number of a post from what a person typed or pasted. `own` is the address of the own posts, see Channel.post_link. */
+export function postNumber(text: string, own: string | null): { id: string } | { problem: 'number' | 'foreign' } {
+  const link = own === null ? null : /wall(-?\d+)_(\d+)/.exec(text)
+  if (link && !own!.endsWith(`wall${link[1]}_`)) return { problem: 'foreign' }
+  const id = link ? link[2] : text.replace(/\s/g, '')
+  return (own === null ? /^\d{5,30}$/ : /^\d{1,30}$/).test(id) ? { id } : { problem: 'number' }
 }
 
 export function goodUrl(url: string): boolean {
@@ -57,7 +65,7 @@ export function triggerProblem(trigger: Trigger, t: T): { text: string; level: P
     case 'ad_click': return (match.ref || match.ad_ids) && !match.ref?.length && !match.ad_ids?.length ? { text: t.pAd, level: 'publish' } : null
     // An empty word list would silently mean "answer everyone", so it has to be a deliberate choice.
     case 'comment_keyword': case 'live_comment': case 'dm_keyword': case 'story_reply': case 'story_mention': case 'welcome': case 'default_reply':
-      return match.whole_word && !triggerWords(trigger).length ? { text: t.pWord, level: 'publish' } : match.media_ids && !match.media_ids.length ? { text: trigger.type === 'live_comment' ? t.pLives : t.pPosts, level: 'publish' } : null
+      return match.whole_word && !triggerWords(trigger).length ? { text: t.pWord, level: 'publish' } : match.media_ids && (!match.media_ids.length || match.next_media) ? { text: trigger.type === 'live_comment' ? t.pLives : t.pPosts, level: 'publish' } : null
     default: return null
   }
 }
@@ -100,7 +108,8 @@ function stepProblems(id: string, step: Step, spec: FlowSpec, first: Set<string>
       const titles = [...buttons, ...repliesOf(step)].map((item) => item.title.trim())
       if (titles.some((title) => !title)) add(t.pButtonTitle, 'run')
       if (titles.some((title) => letters(title) > LIMIT.title)) add(t.pButtonLong, 'run')
-      if (buttons.some((button) => button.type === 'url' && !goodUrl(button.url))) add(t.pButtonUrl, 'run')
+      if (buttons.some((button) => button.type === 'url' && button.product === undefined && !goodUrl(button.url))) add(t.pButtonUrl, 'run')
+      if (buttons.some((button) => button.type === 'url' && button.product === '')) add(t.pProduct, 'run')
       if (first.has(id)) {
         const only = buttonsOf(step)
         const right = !cards.length && !image && !repliesOf(step).length && only.length === 1 && only[0].type === 'postback'
@@ -122,9 +131,28 @@ function stepProblems(id: string, step: Step, spec: FlowSpec, first: Set<string>
       if (first.has(id)) add(t.pFirstQuestion, 'run')
       for (const text of [step.text, step.retry_text ?? '']) if (bytes(text) > LIMIT.bytes) add(t.pTextBytes(Math.ceil((bytes(text) - LIMIT.bytes) * letters(text) / bytes(text))), 'run')
       return
+    case 'ai_answer': {
+      const wishes = step.instructions ?? ''
+      if (first.has(id)) add(t.pFirstAi, 'run')
+      if (letters(wishes) > LIMIT.instructions) add(t.pTextLong(letters(wishes) - LIMIT.instructions), 'run')
+      if (wishes.includes('{{')) add(t.pAiDetail, 'run')
+      return
+    }
+    case 'booking':
+      if (!step.manage && !step.service) add(t.pService, 'run')
+      if (first.has(id)) add(t.pFirstBooking, 'run')
+      for (const [text, most] of bookingTexts(step)) {
+        if (!text.trim()) { add(t.pBookingText, 'run'); break }
+        if (bytes(text) > most) { add(t.pTextBytes(Math.ceil((bytes(text) - most) * letters(text) / bytes(text))), 'run'); break }
+      }
+      return
     case 'condition':
       if (!step.branches.length || step.branches.some(({ when }) => !when.field || when.field === 'field.' || (!['exists', 'is_true', 'is_false'].includes(when.op) && (when.value === undefined || when.value === '')))) add(t.pCheck, 'publish')
       if (step.branches.some(({ when }) => !when.field || when.field === 'field.')) add(t.pField, 'run')
+      if (step.branches.some(({ when }) => when.field === LINK)) add(t.pLink, 'run')
+      if (step.branches.some(({ when }) => when.field === isBooked(''))) add(t.pService, 'run')
+      if (step.branches.some(({ when }) => when.field.startsWith(LINK) && when.field !== LINK && !linkButtons(spec).some(({ key }) => LINK + key === when.field))) add(t.pLinkGone, 'run')
+      if (step.branches.some(({ when }) => when.field === PAYMENT)) add(t.pProduct, 'run')
       return
     case 'delay':
       if (step.seconds !== undefined && (step.seconds < 0 || step.seconds > 604_800)) add(t.pDelay, 'run')
@@ -150,6 +178,11 @@ function stepProblems(id: string, step: Step, spec: FlowSpec, first: Set<string>
   }
 }
 
+/** The step adds the choices and a line of its own to the first texts, so they have less room. */
+export const bookingTexts = (step: BookingNodeSpec): [string, number][] => (step.manage
+  ? [[step.manage_text, LIMIT.listBytes], [step.cancelled_text, LIMIT.bytes], [step.none_text, LIMIT.listBytes]] as const
+  : [[step.day_text, LIMIT.listBytes], [step.time_text, LIMIT.listBytes], [step.confirmed_text, LIMIT.bytes], [step.pending_text, LIMIT.bytes], [step.none_text, LIMIT.listBytes]] as const).map(([text, most]) => [text ?? '', most])
+
 /** Server validation errors → the same list. `local` is used to avoid saying one thing twice. */
 export function serverProblems(details: ErrorDetail[], spec: FlowSpec, local: Problem[], t: T): Problem[] {
   const out: Problem[] = []
@@ -160,15 +193,20 @@ export function serverProblems(details: ErrorDetail[], spec: FlowSpec, local: Pr
     if (parts[0] === 'nodes' && Object.hasOwn(spec.nodes, parts[1] ?? '')) step = parts[1]
     else if (parts[0] === 'triggers') { step = spec.entry; trigger = spec.triggers[Number(parts[1])]?.id }
     const last = parts.at(-1) ?? ''
-    const text = /^first_reply: a question/.test(message) ? t.pFirstQuestion : /^first_reply/.test(message) ? t.pFirst
+    const text = /^first_reply: a question/.test(message) ? t.pFirstQuestion : /^first_reply: an AI/.test(message) ? t.pFirstAi : /^first_reply: a list of times/.test(message) ? t.pFirstBooking : /no AI model is set up/.test(message) ? t.pNoModel : /^first_reply/.test(message) ? t.pFirst
       : /unknown (node|trigger|action) type|block type must be|unsupported field path|unknown field/.test(message) ? t.pUnsupported
+      : /no such link button/.test(message) ? t.pLinkGone
+      : /product does not exist/.test(message) ? t.pProductGone : /choose a product/.test(message) ? t.pProduct
       : /unsupported template path/.test(message) ? t.pVariable
         : /cycle of immediate/.test(message) ? t.pCircle
-          : /sequence does not exist/.test(message) ? t.pSequenceGone : /flow does not exist/.test(message) ? t.pFlowGone
+          : /broadcasts and sequences are not possible/.test(message) ? t.pMailings
+          : /longer than \d+ characters/.test(message) ? t.pLabelLong(Number(/than (\d+)/.exec(message)![1]))
+          : /sequence does not exist/.test(message) ? t.pSequenceGone : /flow does not exist/.test(message) ? t.pFlowGone : /service does not exist/.test(message) ? t.pServiceGone : /choose the service/.test(message) ? t.pService
+          : /links do not fit/.test(message) ? t.pLinksLong
           : last === 'text' ? t.pText : last === 'title' ? parts.includes('buttons') || parts.includes('replies') ? t.pButtonTitle : t.pCardTitle : last === 'url' ? t.pButtonUrl : last === 'name' && !step ? t.pName
             : step ? t.pOther : t.pOtherFlow
     const known = local.some((problem) => problem.step === step && problem.trigger === trigger && text !== t.pUnsupported) || out.some((problem) => problem.step === step && problem.text === text)
-    if (!known) out.push({ step, trigger, text, level: text === t.pSequenceGone || text === t.pFlowGone ? 'publish' : 'run', detail: `${path || '/'}: ${message}` })
+    if (!known) out.push({ step, trigger, text, level: /longer than \d+ characters/.test(message) || [t.pSequenceGone, t.pFlowGone, t.pProductGone, t.pLinksLong, t.pMailings, t.pNoModel, t.pServiceGone].includes(text) ? 'publish' : 'run', detail: `${path || '/'}: ${message}` })
   }
   return out
 }

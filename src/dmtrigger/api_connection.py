@@ -11,8 +11,9 @@ _NO_STORE = {"Cache-Control": "no-store"}
 
 def _token_id(req: Request) -> int:
     """Id of the API token that made this request; the transport has already authenticated it."""
-    row = req.store.q1("SELECT id FROM api_tokens WHERE token_hash=? AND revoked_at IS NULL",
-                       (_token_hash(_parse_bearer(req.headers.get("Authorization")) or ""),))
+    row = req.store.q1("SELECT id FROM api_tokens WHERE token_hash=? AND revoked_at IS NULL "
+                       "AND (expires_at IS NULL OR expires_at>?)",
+                       (_token_hash(_parse_bearer(req.headers.get("Authorization")) or ""), req.now))
     if row is None:
         raise APIError(401, "unauthorized", "Authentication required")
     return row["id"]

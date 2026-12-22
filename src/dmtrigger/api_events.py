@@ -17,10 +17,11 @@ import threading
 import time
 from typing import Any
 
-from . import analytics
+from . import analytics, mailings
 from .api import APIError, Request, Response, Route, StreamResponse, json_ok
 from .api_contacts import DEFAULT_LIMIT, MAX_OFFSET, _parse_page_param, _reject_unknown_query
 from .api_observability import _parse_timestamp
+from .api_tokens import is_live
 from .contacts import ContactError, _check_id
 from .flow_dispatch import dispatch
 from .flow_runs import _canonical_json, _check_event_string
@@ -40,7 +41,8 @@ INT64_MAX = (1 << 63) - 1
 _CURSOR_RE = re.compile(r"[0-9]+")
 
 # Why a message failed, by the codes of the refused send (docs/meta-protocol.md, section 4).
-_OUTCOME_REASONS = {"token": "not_connected", "thread_refused": "thread_refused"}
+_OUTCOME_REASONS = {"token": "not_connected", "thread_refused": "thread_refused",
+                    "not_allowed": "user_unavailable", "too_long": "too_long"}
 _SUBCODE_REASONS = {
     2018028: "window_closed",
     2534022: "window_closed",
@@ -55,6 +57,11 @@ def event_routes() -> tuple[Route, ...]:
         Route("GET", "/api/v1/events", "read", _list_events),
         Route("POST", "/api/v1/events", "write", _create_external_event),
     )
+
+
+def _hidden_type(req: Request) -> str:
+    """Who has paid is not for a key that only looks, like the list of payments (api_payments.py)."""
+    return analytics.PAYMENT_PAID if (req.caller or {}).get("role", "viewer") == "viewer" else ""
 
 
 def _failure_reason(result: str) -> str:
@@ -110,7 +117,7 @@ def _list_events(req: Request) -> Response:
             analytics._check_range(since, until)
     except ContactError as exc:
         raise APIError(400, "invalid_query", str(exc)) from None
-    filters = [("id>?", after), ("type=?", event_type), ("at>=?", since), ("at<?", until)]
+    filters = [("id>?", after), ("type<>?", _hidden_type(req)), ("type=?", event_type), ("at>=?", since), ("at<?", until)]
     filters = [(clause, value) for clause, value in filters if value is not None]
     rows = req.store.q(
         "SELECT id, event_key, at, type, contact_id, flow_id, node_id, button_id, meta FROM events "
@@ -157,11 +164,13 @@ def _create_external_event(req: Request) -> Response:
             if exists is None:
                 raise APIError(404, "not_found", "Contact not found")
             event = {**identity, "id": event_id, "type": "external_event", "at": now}
-            runs = dispatch(c, event, now=now)
+            runs = dispatch(c, event, now=now, outside=True)
             analytics.record(c, "external_event", at=now, contact_id=contact_id, event_key=event_id,
                              meta={"fingerprint": fingerprint, "runs_started": runs})
     except ContactError as exc:
         raise APIError(422, "invalid_event", str(exc)) from None
+    except mailings.Refused as exc:                  # not recorded: the same event may come again later
+        raise APIError(409, exc.code, str(exc)) from None
     if runs:
         req.wake()
     return json_ok({"id": event_id, "runs_started": runs}, status=202)
@@ -235,11 +244,11 @@ def _start_cursor(req: Request) -> tuple[int, bool]:
     return int(req.store.q1("SELECT COALESCE(MAX(id), 0) FROM events")[0]), True
 
 
-def _fetch_events(store: Any, after_id: int, limit: int) -> list[dict[str, Any]]:
+def _fetch_events(store: Any, after_id: int, limit: int, hidden: str = "") -> list[dict[str, Any]]:
     rows = store.q(
         "SELECT id, at, type, contact_id, flow_id, node_id, button_id "
-        "FROM events WHERE id > ? ORDER BY id ASC LIMIT ?",
-        (after_id, int(limit)),
+        "FROM events WHERE id > ? AND type <> ? ORDER BY id ASC LIMIT ?",
+        (after_id, hidden, int(limit)),
     )
     return [
         {
@@ -275,6 +284,7 @@ def _event_frames(
     shutdown = req.shutdown_event or threading.Event()
     started = time.monotonic()
     deadline = started + max_lifetime
+    key_id = req.caller["id"]
     last_sent = started
     if announce:
         # an id without data fires no event, but a client that reconnects before the first event resumes from here
@@ -289,7 +299,11 @@ def _event_frames(
         while True:
             if shutdown.is_set() or time.monotonic() >= deadline:
                 return
-            records = _fetch_events(req.store, cursor, page_size)
+            records = _fetch_events(req.store, cursor, page_size, _hidden_type(req))
+            # The key was checked once, when the stream began. After the events, so that none newer than its end goes out.
+            key = req.store.q1("SELECT revoked_at, expires_at FROM api_tokens WHERE id=?", (key_id,))
+            if not is_live(key, req.now + time.monotonic() - started):
+                return
             if not records:
                 break
             for record in records:
