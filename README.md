@@ -68,8 +68,8 @@ Then open `http://127.0.0.1:8702`, enter the key and connect Instagram in Settin
 [The setup guide](docs/meta-setup.md) goes through every step, with the buttons to press in the Meta dashboard. Do not
 open port 8702 to the internet: the panel is meant for you only.
 
-If you would like somebody to do this for you, [open a request](../../issues/new?template=setup.yml). Setup is a paid
-service. The program itself stays free.
+If you would rather have it done for you, write to [nikpopovai@proton.me](mailto:nikpopovai@proton.me) or [open a request](../../issues/new?template=setup.yml).
+Setup costs $299. The software itself stays free.
 
 ## Before you rely on it
 
@@ -97,6 +97,6 @@ Instagram only for now. Other messengers are planned.
 
 [GNU AGPL-3.0](LICENSE). You may use, study and change DMtrigger, and sell services based on it. If other people use your
 changed version over a network, offer them its source code. If that does not suit your product, ask about a commercial
-licence in an [issue](../../issues/new?template=setup.yml).
+licence at [nikpopovai@proton.me](mailto:nikpopovai@proton.me).
 
 DMtrigger is not made by, connected to or endorsed by Meta, Instagram or ManyChat. Their names belong to their owners.

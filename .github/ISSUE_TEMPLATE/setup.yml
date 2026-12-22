@@ -6,9 +6,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        This page is public. Do not write passwords, access tokens, phone numbers or email addresses here. We agree on a private channel in the first answer.
+        This page is public. Do not write passwords, access tokens, phone numbers or email addresses here. To talk privately, write to nikpopovai@proton.me. Setup costs $299.
 
-        Эта страница видна всем. Не пишите здесь пароли, токены, телефон и почту. В первом ответе договоримся, где продолжить лично.
+        Эта страница видна всем. Не пишите здесь пароли, токены, телефон и почту. Лично можно написать на nikpopovai@proton.me. Настройка стоит $299.
   - type: textarea
     id: task
     attributes:
