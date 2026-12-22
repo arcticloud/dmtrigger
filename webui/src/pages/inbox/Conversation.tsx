@@ -8,6 +8,7 @@ import type { Contact, FailureReason, Message, MessageButton, MessageCard, Messa
 import { Avatar, Button, Empty, IconButton, Menu, Notice, Segmented, Skeleton, useFeedback, type MenuItem } from '../../ui'
 import { draft, isPaused, loadAll, newKey, useMedia, useNow, useOutbox, usePersonName, useProblem, useReasons, useTranscript, useWhen, type Outgoing } from './api'
 import { T } from './texts'
+import { pictureSrc } from '../../lib/picture'
 
 /** Instagram counts bytes, people count characters: 1000 bytes is 1000 latin or 500 cyrillic letters. */
 const REPLY_BYTES = 1000
@@ -199,7 +200,7 @@ function Card({ card }: { card: MessageCard }) {
   return (
     <div className="msg__card">
       {card.image_url && (failed ? <span className="msg__card-lost"><ImageOff size={20} strokeWidth={1.6} aria-hidden /></span>
-        : <img src={card.image_url} alt="" referrerPolicy="no-referrer" decoding="async" onError={() => setFailed(true)} />)}
+        : <img src={pictureSrc(card.image_url)} alt="" referrerPolicy="no-referrer" decoding="async" onError={() => setFailed(true)} />)}
       <div className="msg__card-text"><b>{card.title}</b>{card.subtitle && <p>{card.subtitle}</p>}</div>
       {!!card.buttons?.length && <Buttons items={card.buttons} />}
     </div>
@@ -220,8 +221,8 @@ function Picture({ url }: { url: string }) {
   const [failed, setFailed] = useState(false)
   if (!failed) {
     return (
-      <a className="picture" href={url} target="_blank" rel="noreferrer">
-        <img src={url} alt={t.picture} referrerPolicy="no-referrer" decoding="async" onError={() => setFailed(true)} />
+      <a className="picture" href={pictureSrc(url)} target="_blank" rel="noreferrer">
+        <img src={pictureSrc(url)} alt={t.picture} referrerPolicy="no-referrer" decoding="async" onError={() => setFailed(true)} />
       </a>
     )
   }

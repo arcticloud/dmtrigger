@@ -118,7 +118,7 @@ function ByNumber({ opened, onAdd }: { opened: boolean; onAdd: (id: string) => v
     <details className="extras" open={opened}><summary>{t.byNumber}<ChevronDown size={15} aria-hidden /></summary>
       <form className="posts__number" onSubmit={(event) => { event.preventDefault(); add() }}>
         <Field label={t.postNumber} hint={t.postIdsHint} error={wrong ? t.pPostNumber : null}>{(props) => (
-          <div><input {...props} ref={input} className="input" inputMode="numeric" value={text} placeholder="17918195224117851" onChange={(event) => { setText(event.target.value); setWrong(false) }} />
+          <div><input {...props} ref={input} className="input" inputMode="numeric" value={text} placeholder="17900000000000001" onChange={(event) => { setText(event.target.value); setWrong(false) }} />
             <Button type="submit" disabled={!text.trim()}>{common.add}</Button></div>)}</Field>
       </form>
     </details>

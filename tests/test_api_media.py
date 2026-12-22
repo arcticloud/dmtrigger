@@ -18,7 +18,7 @@ from dmtrigger.config import Account, Secrets
 from dmtrigger.meta import Graph
 from dmtrigger.store import Store
 
-IG, TOKEN = "17841470000000795", "EAAsecretToken123"
+IG, TOKEN = "17841411111111111", "EAAsecretToken123"
 POSTS = [
     {"id": "1", "caption": "Гайд 🙏", "media_type": "VIDEO", "media_product_type": "REELS", "media_url": "https://cdn/v.mp4",
      "thumbnail_url": "https://scontent.cdninstagram.com/a.jpg", "permalink": "https://www.instagram.com/reel/a/",

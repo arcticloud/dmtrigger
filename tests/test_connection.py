@@ -26,7 +26,7 @@ from dmtrigger.store import Store
 from dmtrigger.webhook import MAX_FORM, make_server
 from dmtrigger.worker import Worker
 
-IG = "17841470000000795"        # the id used by the webhook builders in conftest
+IG = "17841411111111111"        # the id used by the webhook builders in conftest
 APP_USER = "9912345678901234"
 SECRET, META_SECRET = "instagramAppSecret01", "metaAppSecret0000002"
 PUBLIC = "https://bot.example.com/hooks/ig"
@@ -80,7 +80,7 @@ def make(tmp_path):
 
     def build(*, token="", clock=None, meta=None, secrets=None, **account):
         clock, meta = clock or Clock(), meta or OAuthMeta()
-        values = dict(name="t", username="", ig_user_id="", app_id="990602627938098", login="instagram",
+        values = dict(name="t", username="", ig_user_id="", app_id="100000000000001", login="instagram",
                       graph_host="https://graph.instagram.com", public_url=PUBLIC, panel_url="",
                       state_dir=tmp_path, runtime_dir=tmp_path,
                       limits=Limits(sends_min_gap_s=0, reconcile_every_s=0))
@@ -144,7 +144,7 @@ def test_authorize_url_has_exactly_what_meta_documents(make):
     assert (url.scheme, url.netloc, url.path) == ("https", "www.instagram.com", "/oauth/authorize")
     state = query.pop("state")
     assert len(state) >= 40
-    assert query == {"client_id": "990602627938098", "redirect_uri": PUBLIC + "/connect/callback",
+    assert query == {"client_id": "100000000000001", "redirect_uri": PUBLIC + "/connect/callback",
                      "response_type": "code", "scope": ",".join(SCOPES)}
     assert state not in json.dumps(env.store.get_state("oauth_states"))       # only its digest is stored
 
@@ -178,7 +178,7 @@ def test_every_login_call_goes_where_meta_documents_it(make):
         ("POST", "api.instagram.com/oauth/access_token"), ("GET", "graph.instagram.com/access_token"),
         ("GET", "graph.instagram.com/v24.0/me"), ("POST", f"graph.instagram.com/v24.0/{IG}/subscribed_apps")]
     exchange, long, me, subscribe = [params for _, _, params, _ in env.meta.calls]
-    assert exchange == {"client_id": "990602627938098", "client_secret": SECRET, "code": "auth-code",
+    assert exchange == {"client_id": "100000000000001", "client_secret": SECRET, "code": "auth-code",
                         "grant_type": "authorization_code", "redirect_uri": PUBLIC + "/connect/callback"}
     assert long == {"grant_type": "ig_exchange_token", "client_secret": SECRET, "access_token": "short-token"}
     assert me == {"fields": "id,user_id,username"}

@@ -81,7 +81,7 @@ def _make_engine(tmp_path, route, clock, limits: Limits | None = None):
         name="test",
         username="studio.ai",
         ig_user_id=IG,
-        app_id="4000000000009629",
+        app_id="4000000000000001",
         state_dir=tmp_path,
         runtime_dir=tmp_path,
         limits=limits or Limits(),
@@ -130,7 +130,7 @@ def _write_account_toml(path, extra: str = "") -> None:
         'name = "test"\n'
         'username = "studio.ai"\n'
         f'ig_user_id = "{IG}"\n'
-        'app_id = "4000000000009629"\n'
+        'app_id = "4000000000000001"\n'
         "[limits]\n"
         + extra,
         encoding="utf-8",
@@ -189,7 +189,7 @@ def test_graph_media_comments_default_and_keyword_limit(tmp_path):
         name="test",
         username="studio.ai",
         ig_user_id=IG,
-        app_id="4000000000009629",
+        app_id="4000000000000001",
         state_dir=tmp_path,
         runtime_dir=tmp_path,
     )

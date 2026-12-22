@@ -12,6 +12,7 @@ import { actionIcon, colorOf, iconOf, KindIcon, triggerIcon } from './kinds'
 import { useRegistry } from './registry'
 import { isPublicReply, isUnknown, linksOf, partsOf, percentages, waitsForPress, type MessageStep, type Slot, type Step } from './spec'
 import { M } from './text'
+import { pictureSrc } from '../../lib/picture'
 
 export interface StepData extends Record<string, unknown> {
   id: string
@@ -216,7 +217,7 @@ function MessageCard({ data, step, port }: { data: StepData; step: MessageStep; 
 }
 
 export function Shot({ url, height }: { url?: string; height?: number }) {
-  return <div className="shot" style={{ height }}><Picture size={20} aria-hidden />{url && (goodUrl(url) || url.startsWith('data:image/svg+xml,')) && <img src={url} alt="" loading="lazy" draggable={false} referrerPolicy="no-referrer" onError={(event) => { event.currentTarget.hidden = true }} />}</div>
+  return <div className="shot" style={{ height }}><Picture size={20} aria-hidden />{url && (goodUrl(url) || url.startsWith('data:image/svg+xml,')) && <img src={pictureSrc(url)} alt="" loading="lazy" draggable={false} referrerPolicy="no-referrer" onError={(event) => { event.currentTarget.hidden = true }} />}</div>
 }
 
 function Stats({ step, stats }: { step: Step; stats: FlowNodeStats }) {

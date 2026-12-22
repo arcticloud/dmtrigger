@@ -8,7 +8,7 @@ for your Instagram account, and it runs on your own server. It uses the official
 It is a free, open source alternative to services like ManyChat. You do not pay per contact, and the contacts and
 conversations stay in a database on your server.
 
-![The flow builder](docs/images/builder.png)
+![The flow builder](docs/images/builder.webp)
 
 ## What it can do
 
@@ -30,7 +30,7 @@ The panel is in English and Russian, dark and light, and opens on a phone too. F
 
 | Inbox | Test phone |
 |---|---|
-| ![Inbox](docs/images/inbox.png) | ![Test phone](docs/images/test-phone.png) |
+| ![Inbox](docs/images/inbox.webp) | ![Test phone](docs/images/test-phone.webp) |
 
 ## Try it without Instagram
 

@@ -75,8 +75,8 @@ def _account_text(
     lines = [
         'name = "fixture"',
         'username = "fixture.ai"',
-        'ig_user_id = "17841470000000795"',
-        'app_id = "4000000000009629"',
+        'ig_user_id = "17841411111111111"',
+        'app_id = "4000000000000001"',
         f"listen_port = {listen_port}",
         "dry_run = true",
     ]

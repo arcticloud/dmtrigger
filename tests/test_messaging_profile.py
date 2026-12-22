@@ -299,12 +299,12 @@ def test_items_wait_for_an_account_and_follow_a_new_one(make):  # noqa: F811
 
     env.c.disconnect()
     env.clock.advance(601)
-    env.meta.user_id = "17841470374990000"
+    env.meta.user_id = "17841499999999999"
     save(env.store, EMPTY)
     env.drain()
     connect(env)                                        # another account: whatever it has is not ours to remove
     env.drain()
-    assert env.c.grant.ig_user_id == "17841470374990000"
+    assert env.c.grant.ig_user_id == "17841499999999999"
     assert len(graph_calls) == 4 and sync(env)["status"] == "applied"
 
 

@@ -9,8 +9,8 @@ from dmtrigger.meta import Graph
 from dmtrigger.store import Store
 from dmtrigger.worker import Worker
 
-IG = "17841470000000795"
-USER = "1600000000006367"
+IG = "17841411111111111"
+USER = "1600000000000007"
 
 
 def make_spec(key="gaid", word="гайд", tag="A"):
@@ -66,7 +66,7 @@ class FakeMeta:
 @pytest.fixture
 def env(tmp_path, request):
     clock = Clock()
-    acc = Account(name="test", username="studio.ai", ig_user_id=IG, app_id="4000000000009629",
+    acc = Account(name="test", username="studio.ai", ig_user_id=IG, app_id="4000000000000001",
                   state_dir=tmp_path, runtime_dir=tmp_path, limits=Limits(sends_min_gap_s=0, reconcile_every_s=0,
                                                     follow_gate=getattr(request, 'param', True)))
     sec = Secrets(access_token="EAAtoken", app_secret="s3cret", verify_token="vt")

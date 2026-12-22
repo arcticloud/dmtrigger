@@ -220,12 +220,12 @@ def demo_flows(lang: str) -> list[dict[str, Any]]:
             "start": {"type": "start", "next": "topic", "ui": {"x": 0, "y": 260}},
             "topic": {"type": "message", "blocks": [
                 {"type": "text", "text": t["topic"]},
-                {"type": "image", "url": "https://example.com/audit.jpg"},
+                {"type": "image", "url": "https://example.com/demo/audit.webp"},
                 {"type": "quick_replies", "replies": [
                     {"id": "profile", "title": site, "next": "email"},
                     {"id": "reels", "title": reels, "next": "offers"}]}], "ui": {"x": 360, "y": 220}},
             "offers": {"type": "message", "blocks": [{"type": "cards", "cards": [
-                {"title": title, "subtitle": subtitle, "image_url": f"https://example.com/offer-{i + 1}.jpg", "buttons": [
+                {"title": title, "subtitle": subtitle, "image_url": f"https://example.com/demo/offer-{i + 1}.webp", "buttons": [
                     {"id": f"offer_{i + 1}", "type": "postback", "title": button, "next": "email"},
                     {"id": f"example_{i + 1}", "type": "url", "title": t["offer_link"],
                      "url": f"https://example.com/offer-{i + 1}"}]}

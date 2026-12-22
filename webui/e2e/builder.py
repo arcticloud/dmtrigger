@@ -92,7 +92,7 @@ def choose_posts(person: Person) -> None:
     expect(posts).to_have_count(1)
     expect(posts).to_contain_text("one lamp and a phone")
     page.get_by_text("Add a post by its number").click()
-    page.get_by_label("Post number").fill("17918195224117851")
+    page.get_by_label("Post number").fill("17900000000000001")
     page.keyboard.press("Enter")
     expect(page.locator("dialog[open] .posts__count")).to_have_text("3 posts are chosen")
     page.get_by_role("button", name="Done").click()

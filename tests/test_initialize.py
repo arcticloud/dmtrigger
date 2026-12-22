@@ -13,7 +13,7 @@ from dmtrigger.meta import Graph
 from dmtrigger.config import Account, Secrets
 
 SECRET = "a1b2C3D4a1b2C3D4a1b2"
-FLAGS = ["--name", "mybrand", "--app-id", "990602627938098", "--public-url", "https://bot.example.com/hooks/ig/"]
+FLAGS = ["--name", "mybrand", "--app-id", "100000000000001", "--public-url", "https://bot.example.com/hooks/ig/"]
 
 
 @pytest.fixture(autouse=True)
@@ -50,7 +50,7 @@ def test_flags_write_settings_the_server_accepts(tmp_path, capsys, docker):
 
 def test_questions_repeat_until_the_answer_is_valid(tmp_path, monkeypatch, capsys):
     from dmtrigger import initialize
-    answers = iter(["My Brand", "mybrand", "", "abc", "990602627938098", "http://bot.example.com",
+    answers = iter(["My Brand", "mybrand", "", "abc", "100000000000001", "http://bot.example.com",
                     "https://bot.example.com"])
     args = cli.argparse.Namespace(dir=str(tmp_path), name=None, username=None, app_id=None, app_secret=None,
                                   app_secret_file=None, public_url=None, panel_url=None, dry_run=True, docker=False,
@@ -81,8 +81,8 @@ def test_bad_values_write_nothing(tmp_path, flags):
 
 
 # ---- account.toml ----
-BASE = 'name = "a"\napp_id = "990602627938098"\n'
-FACEBOOK = BASE + 'username = "x"\nig_user_id = "17841470000000795"\n'
+BASE = 'name = "a"\napp_id = "100000000000001"\n'
+FACEBOOK = BASE + 'username = "x"\nig_user_id = "17841411111111111"\n'
 
 
 def load(tmp_path, text):
@@ -120,7 +120,7 @@ def test_only_instagram_login_may_start_without_a_token(tmp_path):
 
 # ---- Graph calls per login ----
 @pytest.mark.parametrize("login, host, health", [
-    ("facebook", "https://graph.facebook.com", "/17841470000000795?fields=id"),
+    ("facebook", "https://graph.facebook.com", "/17841411111111111?fields=id"),
     ("instagram", "https://graph.instagram.com", "/me?fields=user_id"),
 ])
 def test_graph_uses_the_host_and_nodes_of_the_login(login, host, health):
@@ -129,7 +129,7 @@ def test_graph_uses_the_host_and_nodes_of_the_login(login, host, health):
     def transport(method, url, headers, body):
         calls.append((method, url))
         return 200, {}, b"{}"
-    ig = "17841470000000795"
+    ig = "17841411111111111"
     graph = Graph(Account("a", "u", ig, "1", login=login, graph_host=host), Secrets("tok", "s", "v"), transport)
     graph.token_health()
     graph.dm_text("7", "x")
@@ -152,7 +152,7 @@ def test_check_meta_uses_the_connected_token(tmp_path, monkeypatch, capsys):
     assert init(tmp_path, *FLAGS, "--app-secret", SECRET) == 0
     (tmp_path / "state").mkdir()
     (tmp_path / "state" / "connection.json").write_text(json.dumps({
-        "access_token": "stored", "ig_user_id": "17841470000000795", "username": "u", "user_ids": [], "scopes": [],
+        "access_token": "stored", "ig_user_id": "17841411111111111", "username": "u", "user_ids": [], "scopes": [],
         "issued_at": 1, "expires_at": 2, "connected_at": 1, "subscribed_at": None}), encoding="utf-8")
     seen = []
 
@@ -178,7 +178,7 @@ def test_service_starts_without_a_token_and_works_after_connecting(tmp_path, mon
 
     def fixture(*args, **kwargs):
         paths = original(*args, **kwargs)
-        text = paths.account_path.read_text(encoding="utf-8").replace('ig_user_id = "17841470000000795"\n', "")
+        text = paths.account_path.read_text(encoding="utf-8").replace('ig_user_id = "17841411111111111"\n', "")
         text = text.replace("listen_port", 'login = "instagram"\npublic_url = "https://bot.example.com"\nlisten_port', 1)
         paths.account_path.write_text(text, encoding="utf-8")
         (paths.secrets_dir / "access_token").unlink()
@@ -203,7 +203,7 @@ def test_service_starts_without_a_token_and_works_after_connecting(tmp_path, mon
                                               f"/connect/callback?code=auth-code&state={state_of(url)}")
         assert (status, headers["location"]) == (302, "/#/settings?connected=1")
         data = call("GET", "")[1]["data"]
-        assert (data["connected"], data["ig_user_id"], data["username"]) == (True, "17841470000000795", "fixture.ai")
+        assert (data["connected"], data["ig_user_id"], data["username"]) == (True, "17841411111111111", "fixture.ai")
 
         event = json.dumps(comment_env("hello")).encode()
         signature = "sha256=" + hmac.new(b"fixture-app-secret", event, hashlib.sha256).hexdigest()
