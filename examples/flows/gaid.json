@@ -1,0 +1,117 @@
+{
+  "schema": 1,
+  "id": "gaid",
+  "name": "Гайд по кнопке",
+  "entry": "start",
+  "variables": {},
+  "triggers": [
+    {
+      "id": "comment",
+      "type": "comment_keyword",
+      "match": {
+        "whole_word": ["гайд"],
+        "first_comment_per_user_per_post": true
+      }
+    },
+    {
+      "id": "dm",
+      "type": "dm_keyword",
+      "match": {
+        "whole_word": ["гайд"],
+        "cooldown_s": 600
+      }
+    }
+  ],
+  "nodes": {
+    "start": {
+      "type": "start",
+      "next": "pick",
+      "ui": {"x": 0, "y": 0}
+    },
+    "pick": {
+      "type": "randomizer",
+      "variants": [
+        {"weight": 7, "next": "greet_a"},
+        {"weight": 7, "next": "greet_b"},
+        {"weight": 6, "next": "greet_c"}
+      ],
+      "ui": {"x": 260, "y": 0}
+    },
+    "greet_a": {
+      "type": "message",
+      "blocks": [
+        {"type": "text", "text": "Привет, @{{contact.username}}! Это гайд по кнопке, жми «Получить»."},
+        {"type": "buttons", "buttons": [
+          {"id": "get", "type": "postback", "title": "Получить", "next": "press_a"}
+        ]}
+      ],
+      "next": "reply_comment",
+      "ui": {"x": 520, "y": -140}
+    },
+    "greet_b": {
+      "type": "message",
+      "blocks": [
+        {"type": "text", "text": "Здорово, @{{contact.username}}! Гайд готов, нажми кнопку ниже."},
+        {"type": "buttons", "buttons": [
+          {"id": "get", "type": "postback", "title": "Получить", "next": "press_b"}
+        ]}
+      ],
+      "next": "reply_comment",
+      "ui": {"x": 520, "y": 0}
+    },
+    "greet_c": {
+      "type": "message",
+      "blocks": [
+        {"type": "text", "text": "О, @{{contact.username}}, привет! Забирай гайд по кнопке."},
+        {"type": "buttons", "buttons": [
+          {"id": "get", "type": "postback", "title": "Получить", "next": "press_c"}
+        ]}
+      ],
+      "next": "reply_comment",
+      "ui": {"x": 520, "y": 140}
+    },
+    "reply_comment": {
+      "type": "message",
+      "delivery": "comment_reply",
+      "when": {"source": "comment"},
+      "blocks": [
+        {"type": "text", "text": "Отправил в директ. Не пришло, напиши мне туда «гайд»"}
+      ],
+      "next": "end",
+      "ui": {"x": 780, "y": -260}
+    },
+    "press_a": {
+      "type": "delay",
+      "seconds": 5,
+      "next": "material",
+      "ui": {"x": 780, "y": -80}
+    },
+    "press_b": {
+      "type": "delay",
+      "seconds": 10,
+      "next": "material",
+      "ui": {"x": 780, "y": 60}
+    },
+    "press_c": {
+      "type": "delay",
+      "seconds": 15,
+      "next": "material",
+      "ui": {"x": 780, "y": 200}
+    },
+    "material": {
+      "type": "message",
+      "blocks": [
+        {"type": "text", "text": "Вот гайд: короткая версия, как забрать материал и не потерять."},
+        {"type": "buttons", "buttons": [
+          {"id": "open", "type": "url", "title": "Открыть", "url": "https://example.com/guide"}
+        ]}
+      ],
+      "next": "end",
+      "ui": {"x": 1040, "y": 60}
+    },
+    "end": {
+      "type": "end",
+      "ui": {"x": 1300, "y": 0}
+    }
+  }
+}

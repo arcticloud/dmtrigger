@@ -1,0 +1,5969 @@
+openapi: 3.0.3
+info:
+  title: dmtrigger Instagram control API
+  version: 1.0.0
+  description: Single-account API. Field validation and lifecycle semantics are specified
+    in the FlowSpec and MVP contract. All timestamps are Unix seconds.
+security:
+- bearerAuth: []
+paths:
+  /health:
+    get:
+      operationId: liveness
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                required:
+                - ok
+        '503':
+          $ref: '#/components/responses/Error'
+      security: []
+  /metrics:
+    get:
+      operationId: metrics
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            text/plain:
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/health:
+    get:
+      operationId: detailedHealth
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Health'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/flows:
+    get:
+      operationId: listFlows
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/FlowItem'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
+      - in: query
+        name: offset
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+    post:
+      operationId: createFlow
+      description: Stores a draft. It may be unfinished, see `issues` in the answer; a broken document is refused with 422.
+      x-required-scope: write
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Flow'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FlowSpec'
+  /api/v1/flows/{flow_id}:
+    get:
+      operationId: getFlow
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Flow'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: flow_id
+        required: true
+        schema:
+          type: string
+    put:
+      operationId: updateFlow
+      description: Replaces the draft. It may be unfinished, see `issues` in the answer; a broken document is refused with
+        422. With `If-Match` the answer is 409 `conflict` when the draft has changed since that revision.
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Flow'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: flow_id
+        required: true
+        schema:
+          type: string
+      - in: header
+        name: If-Match
+        required: false
+        description: The `revision` this change was based on. Without it the draft is replaced whatever it is now.
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FlowSpec'
+    delete:
+      operationId: deleteFlow
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      deleted:
+                        type: boolean
+                    required:
+                    - deleted
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: flow_id
+        required: true
+        schema:
+          type: string
+  /api/v1/flows/{flow_id}/stats:
+    get:
+      operationId: flowStats
+      description: Totals of one flow and the same numbers per node for a period.
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/FlowStats'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: flow_id
+        required: true
+        schema:
+          type: string
+      - in: query
+        name: from
+        required: false
+        description: Unix seconds, inclusive. Defaults to 7 days before `to`.
+        schema:
+          type: number
+      - in: query
+        name: to
+        required: false
+        description: Unix seconds, exclusive. Defaults to now.
+        schema:
+          type: number
+  /api/v1/flows/{flow_id}/versions:
+    get:
+      operationId: listVersions
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Version'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: flow_id
+        required: true
+        schema:
+          type: string
+  /api/v1/flows/{flow_id}/publish:
+    post:
+      operationId: publishFlow
+      description: Makes the draft the active version. An unfinished draft is refused with 422 and the full list of problems.
+      x-required-scope: write
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Version'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: flow_id
+        required: true
+        schema:
+          type: string
+  /api/v1/flows/{flow_id}/stop:
+    post:
+      operationId: stopFlow
+      description: Nothing new starts this flow until it is published again. Runs already going finish on the version they
+        began with. Repeating the call changes nothing.
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Flow'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: flow_id
+        required: true
+        schema:
+          type: string
+  /api/v1/flows/{flow_id}/simulate:
+    post:
+      operationId: simulateFlow
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Simulation'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: flow_id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SimulationInput'
+  /api/v1/flows/simulate:
+    post:
+      operationId: simulateDraft
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Simulation'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                spec:
+                  $ref: '#/components/schemas/FlowSpec'
+                inputs:
+                  $ref: '#/components/schemas/SimulationInput'
+              required:
+              - spec
+  /api/v1/media:
+    get:
+      operationId: listMedia
+      description: Recent posts and reels of the connected account, newest first, for choosing the posts of a comment
+        trigger. Pages are kept in memory for a minute. Errors are 409 `not_connected` or `token_rejected`, 502
+        `meta_unavailable` or `meta_error`, and 503 `meta_rate_limited`.
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Media'
+                      next:
+                        type: string
+                        nullable: true
+                        description: Pass it as `after` to get the next page. Null on the last page.
+                    required:
+                    - items
+                    - next
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 50
+          default: 30
+      - in: query
+        name: after
+        required: false
+        schema:
+          type: string
+  /api/v1/contacts:
+    get:
+      operationId: listContacts
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Contact'
+                  meta:
+                    type: object
+                    properties:
+                      total:
+                        type: integer
+                        description: How many contacts match the filters, on all pages.
+                    required:
+                    - total
+                required:
+                - ok
+                - data
+                - meta
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
+      - in: query
+        name: offset
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+      - in: query
+        name: q
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: segment
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: tag
+        required: false
+        description: One tag key, or several separated by commas; a contact must have all of them.
+        schema:
+          type: string
+      - in: query
+        name: optin
+        required: false
+        schema:
+          type: string
+          enum:
+          - in
+          - out
+          - unknown
+      - in: query
+        name: fields
+        required: false
+        description: 'JSON object of custom field values, all of which must match, as in the filters of a segment:
+          {"city": "Rome", "score": 5}.'
+        schema:
+          type: string
+      - in: query
+        name: sort
+        required: false
+        description: |-
+          Without it contacts are ordered by id. name is the first name or, without one, the username, in any
+          letter case. created is when the contact first appeared. Contacts without the value come last in both
+          directions.
+        schema:
+          type: string
+          enum:
+          - last_activity
+          - name
+          - created
+      - in: query
+        name: order
+        required: false
+        description: Only together with sort. By default last_activity and created start from the newest, name from A.
+        schema:
+          type: string
+          enum:
+          - asc
+          - desc
+    post:
+      operationId: createContact
+      x-required-scope: write
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Contact'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id:
+                  type: string
+                username:
+                  type: string
+                  nullable: true
+                first_name:
+                  type: string
+                  nullable: true
+                email:
+                  type: string
+                  nullable: true
+                optin:
+                  type: string
+                  enum:
+                  - in
+                  - out
+              required:
+              - id
+  /api/v1/contacts/{contact_id}:
+    get:
+      operationId: getContact
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Contact'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: contact_id
+        required: true
+        schema:
+          type: string
+    patch:
+      operationId: updateContact
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Contact'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: contact_id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ContactInput'
+    delete:
+      operationId: deleteContact
+      description: |-
+        Without erase the profile is redacted, sending is suppressed and the linked history stays.
+        With erase=true the person's profile, consent, tags, fields, thread, messages, notes, runs and
+        subscriptions are deleted, pending jobs are cancelled and webhook bodies are cleaned. Events, jobs and
+        send logs keep only what the aggregate numbers need, without the contact id, texts or metadata. A
+        SHA-256 hash of the id remains so that late deliveries are ignored and an earlier STOP still applies if
+        the person writes again; apart from that the person starts from zero. Also works after a plain delete.
+        deleted is false when nothing was stored.
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      deleted:
+                        type: boolean
+                    required:
+                    - deleted
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: contact_id
+        required: true
+        schema:
+          type: string
+      - in: query
+        name: erase
+        required: false
+        schema:
+          type: boolean
+          default: false
+  /api/v1/contacts/{contact_id}/tags:
+    post:
+      operationId: addContactTag
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Contact'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: contact_id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tag:
+                  type: string
+              required:
+              - tag
+  /api/v1/contacts/{contact_id}/tags/{tag_key}:
+    delete:
+      operationId: removeContactTag
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Contact'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: contact_id
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: tag_key
+        required: true
+        schema:
+          type: string
+  /api/v1/contacts/{contact_id}/fields/{field_key}:
+    put:
+      operationId: setContactField
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Contact'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: contact_id
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: field_key
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                value: {}
+              required:
+              - value
+    delete:
+      operationId: unsetContactField
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Contact'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: contact_id
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: field_key
+        required: true
+        schema:
+          type: string
+  /api/v1/contacts/{contact_id}/send:
+    post:
+      operationId: sendToContact
+      x-required-scope: write
+      responses:
+        '202':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      job_id:
+                        type: integer
+                      run_id:
+                        type: integer
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: contact_id
+        required: true
+        schema:
+          type: string
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 100
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+              - $ref: '#/components/schemas/OutboundText'
+              - type: object
+                properties:
+                  flow_id:
+                    type: string
+                required:
+                - flow_id
+  /api/v1/contacts/export:
+    get:
+      operationId: exportContacts
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            text/csv:
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: query
+        name: segment
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: q
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: tag
+        required: false
+        description: One tag key, or several separated by commas; a contact must have all of them.
+        schema:
+          type: string
+      - in: query
+        name: optin
+        required: false
+        schema:
+          type: string
+          enum:
+          - in
+          - out
+          - unknown
+      - in: query
+        name: fields
+        required: false
+        description: 'JSON object of custom field values, all of which must match, as in the filters of a segment:
+          {"city": "Rome", "score": 5}.'
+        schema:
+          type: string
+  /api/v1/contacts/import:
+    post:
+      operationId: importContacts
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      created:
+                        type: integer
+                      updated:
+                        type: integer
+                      skipped_consent:
+                        type: array
+                        description: Ids of rows with optin=in for people who are opted out. They stay opted out;
+                          everything else in the row is imported.
+                        items:
+                          type: string
+                    required:
+                    - created
+                    - updated
+                    - skipped_consent
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          text/csv:
+            schema:
+              type: string
+  /api/v1/tags:
+    get:
+      operationId: listTags
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Tag'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
+      - in: query
+        name: offset
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+    post:
+      operationId: createTag
+      x-required-scope: write
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Tag'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Tag'
+  /api/v1/tags/{tag_key}:
+    put:
+      operationId: updateTag
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Tag'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: tag_key
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Tag'
+    delete:
+      operationId: deleteTag
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      deleted:
+                        type: boolean
+                    required:
+                    - deleted
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: tag_key
+        required: true
+        schema:
+          type: string
+  /api/v1/fields:
+    get:
+      operationId: listFields
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Field'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
+      - in: query
+        name: offset
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+    post:
+      operationId: createField
+      x-required-scope: write
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Field'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Field'
+  /api/v1/fields/{field_key}:
+    put:
+      operationId: updateField
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Field'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: field_key
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Field'
+    delete:
+      operationId: deleteField
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      deleted:
+                        type: boolean
+                    required:
+                    - deleted
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: field_key
+        required: true
+        schema:
+          type: string
+  /api/v1/segments:
+    get:
+      operationId: listSegments
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Segment'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
+      - in: query
+        name: offset
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+    post:
+      operationId: createSegment
+      x-required-scope: write
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Segment'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Segment'
+  /api/v1/segments/{segment_key}:
+    put:
+      operationId: updateSegment
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Segment'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: segment_key
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Segment'
+    delete:
+      operationId: deleteSegment
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      deleted:
+                        type: boolean
+                    required:
+                    - deleted
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: segment_key
+        required: true
+        schema:
+          type: string
+  /api/v1/events:
+    get:
+      operationId: listEvents
+      description: Events in ascending id order.
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Event'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
+      - in: query
+        name: offset
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+      - in: query
+        name: after
+        required: false
+        schema:
+          type: integer
+      - in: query
+        name: type
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: from
+        required: false
+        description: Unix time, inclusive. Without it there is no lower bound.
+        schema:
+          type: number
+      - in: query
+        name: to
+        required: false
+        description: Unix time, exclusive. Without it there is no upper bound.
+        schema:
+          type: number
+    post:
+      operationId: createExternalEvent
+      x-required-scope: write
+      responses:
+        '202':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      runs_started:
+                        type: integer
+                    required:
+                    - id
+                    - runs_started
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExternalEvent'
+  /api/v1/events/stream:
+    get:
+      operationId: streamEvents
+      x-required-scope: read
+      description: >-
+        Without Last-Event-ID and after the stream starts at the current end. Its first frame then holds only
+        the id to resume from, without data. Every stream is closed after about a minute, reconnect with the last id.
+      responses:
+        '200':
+          description: Success
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: header
+        name: Last-Event-ID
+        required: false
+        description: Resume after this event. Wins over the after parameter.
+        schema:
+          type: integer
+      - in: query
+        name: after
+        required: false
+        description: Start after this event id, 0 replays everything.
+        schema:
+          type: integer
+          minimum: 0
+  /api/v1/runs:
+    get:
+      operationId: listRuns
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Run'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
+      - in: query
+        name: offset
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+      - in: query
+        name: flow_id
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: contact_id
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: state
+        required: false
+        schema:
+          type: string
+          enum:
+          - running
+          - waiting
+          - delayed
+          - paused
+          - done
+          - failed
+          - cancelled
+  /api/v1/runs/{run_id}:
+    get:
+      operationId: getRun
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Run'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: run_id
+        required: true
+        schema:
+          type: integer
+  /api/v1/inbox/threads:
+    get:
+      operationId: listThreads
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ThreadItem'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
+      - in: query
+        name: offset
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+      - in: query
+        name: status
+        required: false
+        schema:
+          type: string
+          enum:
+          - open
+          - closed
+          - snoozed
+      - in: query
+        name: q
+        required: false
+        description: Case-insensitive substring of the username or first name. A leading @ is ignored, an
+          empty value filters nothing.
+        schema:
+          type: string
+          maxLength: 120
+      - in: query
+        name: needs_reply
+        required: false
+        description: Keep only threads whose needs_reply has this value.
+        schema:
+          type: boolean
+      - in: query
+        name: contact_id
+        required: false
+        description: The thread of one contact; an empty list when there is none.
+        schema:
+          type: string
+    post:
+      operationId: createThread
+      x-required-scope: write
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/ThreadItem'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                contact_id:
+                  type: string
+              required:
+              - contact_id
+  /api/v1/inbox/threads/{thread_id}:
+    get:
+      operationId: getThread
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/ThreadItem'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: thread_id
+        required: true
+        schema:
+          type: integer
+    patch:
+      operationId: updateThread
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/ThreadItem'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: thread_id
+        required: true
+        schema:
+          type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  enum:
+                  - open
+                  - closed
+                  - snoozed
+                assignee:
+                  type: string
+                  nullable: true
+  /api/v1/inbox/threads/{thread_id}/messages:
+    get:
+      operationId: listMessages
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Message'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: thread_id
+        required: true
+        schema:
+          type: integer
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
+      - in: query
+        name: offset
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+      - in: query
+        name: after
+        required: false
+        description: Only messages with a greater id.
+        schema:
+          type: integer
+      - in: query
+        name: before
+        required: false
+        description: Only messages with a smaller id. With order=desc it pages back from the newest message.
+        schema:
+          type: integer
+      - in: query
+        name: order
+        required: false
+        description: Order by message id.
+        schema:
+          type: string
+          enum:
+          - asc
+          - desc
+          default: asc
+    post:
+      operationId: replyToThread
+      x-required-scope: write
+      responses:
+        '202':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Message'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: thread_id
+        required: true
+        schema:
+          type: integer
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 100
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                text:
+                  type: string
+              required:
+              - text
+  /api/v1/inbox/threads/{thread_id}/pause:
+    post:
+      operationId: pauseThread
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/ThreadItem'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: thread_id
+        required: true
+        schema:
+          type: integer
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                until:
+                  type: number
+                  nullable: true
+  /api/v1/inbox/threads/{thread_id}/resume:
+    post:
+      operationId: resumeThread
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/ThreadItem'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: thread_id
+        required: true
+        schema:
+          type: integer
+  /api/v1/inbox/threads/{thread_id}/notes:
+    get:
+      operationId: listThreadNotes
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Note'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: thread_id
+        required: true
+        schema:
+          type: integer
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
+      - in: query
+        name: offset
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+    post:
+      operationId: addThreadNote
+      x-required-scope: write
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Note'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: thread_id
+        required: true
+        schema:
+          type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                body:
+                  type: string
+              required:
+              - body
+  /api/v1/sequences:
+    get:
+      operationId: listSequences
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Sequence'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
+      - in: query
+        name: offset
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+    post:
+      operationId: createSequence
+      x-required-scope: write
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Sequence'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Sequence'
+  /api/v1/sequences/{sequence_key}:
+    get:
+      operationId: getSequence
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Sequence'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: sequence_key
+        required: true
+        schema:
+          type: string
+    put:
+      operationId: updateSequence
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Sequence'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: sequence_key
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Sequence'
+    delete:
+      operationId: deleteSequence
+      description: |-
+        Deletes a sequence; its key can be used again. Answers 409 used_by_flow while published flows add people to it
+        or remove them from it (details name every flow), and 409 has_people while people are inside, unless stop is
+        true. A message that is already on its way to Instagram is not called back.
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      deleted:
+                        type: boolean
+                    required:
+                    - deleted
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: sequence_key
+        required: true
+        schema:
+          type: string
+      - in: query
+        name: stop
+        description: Stop the people who are inside. Without it a sequence with people is not deleted.
+        schema:
+          type: boolean
+          default: false
+  /api/v1/sequences/{sequence_key}/dry-run:
+    post:
+      operationId: simulateSequence
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      eligible:
+                        type: boolean
+                      steps:
+                        type: array
+                        description: The messages with the variables filled in for this contact.
+                        items:
+                          $ref: '#/components/schemas/Step'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: sequence_key
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                contact_id:
+                  type: string
+              required:
+              - contact_id
+  /api/v1/contacts/{contact_id}/sequences:
+    get:
+      operationId: listContactSequences
+      x-required-scope: read
+      description: Sequences the person is or was in, active ones first, then the newest.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ContactSubscription'
+                required:
+                - ok
+                - data
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: contact_id
+        required: true
+        schema:
+          type: string
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
+      - in: query
+        name: offset
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+  /api/v1/contacts/{contact_id}/sequences/{sequence_key}:
+    post:
+      operationId: subscribeSequence
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Subscription'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: contact_id
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: sequence_key
+        required: true
+        schema:
+          type: string
+    delete:
+      operationId: unsubscribeSequence
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      deleted:
+                        type: boolean
+                    required:
+                    - deleted
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: contact_id
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: sequence_key
+        required: true
+        schema:
+          type: string
+  /api/v1/broadcasts:
+    get:
+      operationId: listBroadcasts
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Broadcast'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
+      - in: query
+        name: offset
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+    post:
+      operationId: createBroadcast
+      x-required-scope: write
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Broadcast'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BroadcastInput'
+  /api/v1/broadcasts/{broadcast_id}:
+    get:
+      operationId: getBroadcast
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Broadcast'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: broadcast_id
+        required: true
+        schema:
+          type: integer
+    put:
+      operationId: updateBroadcast
+      description: |-
+        Replaces a broadcast that has not started: a draft, a scheduled one or a paused one with started_at null. A
+        scheduled one keeps its time, and its segment is read again. Answers 409 once sending has started.
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Broadcast'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: broadcast_id
+        required: true
+        schema:
+          type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BroadcastInput'
+    delete:
+      operationId: deleteBroadcast
+      description: |-
+        Removes a draft or a broadcast that is done, cancelled or failed. Answers 409 while it is scheduled, running or
+        paused: cancel it first. Delivered messages, the send log and statistics stay.
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      deleted:
+                        type: boolean
+                    required:
+                    - deleted
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: broadcast_id
+        required: true
+        schema:
+          type: integer
+  /api/v1/broadcasts/{broadcast_id}/dry-run:
+    post:
+      operationId: simulateBroadcast
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      matched:
+                        type: integer
+                      eligible:
+                        type: integer
+                      excluded:
+                        type: integer
+                    required:
+                    - matched
+                    - eligible
+                    - excluded
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: broadcast_id
+        required: true
+        schema:
+          type: integer
+  /api/v1/broadcasts/{broadcast_id}/schedule:
+    post:
+      operationId: scheduleBroadcast
+      description: Plans a draft, or moves a broadcast that has not started to another time. A paused one stays paused.
+      x-required-scope: write
+      responses:
+        '202':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Broadcast'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: broadcast_id
+        required: true
+        schema:
+          type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                at:
+                  type: number
+              required:
+              - at
+  /api/v1/broadcasts/{broadcast_id}/pause:
+    post:
+      operationId: pauseBroadcast
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Broadcast'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: broadcast_id
+        required: true
+        schema:
+          type: integer
+  /api/v1/broadcasts/{broadcast_id}/resume:
+    post:
+      operationId: resumeBroadcast
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Broadcast'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: broadcast_id
+        required: true
+        schema:
+          type: integer
+  /api/v1/broadcasts/{broadcast_id}/cancel:
+    post:
+      operationId: cancelBroadcast
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Broadcast'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: broadcast_id
+        required: true
+        schema:
+          type: integer
+  /api/v1/analytics/overview:
+    get:
+      operationId: analyticsOverview
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Overview'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: query
+        name: from
+        required: false
+        description: Unix seconds, inclusive. Defaults to 7 days before `to`.
+        schema:
+          type: number
+      - in: query
+        name: to
+        required: false
+        description: Unix seconds, exclusive. Defaults to now.
+        schema:
+          type: number
+  /api/v1/analytics/timeseries:
+    get:
+      operationId: analyticsTimeseries
+      description: Counters per local day or hour, empty buckets included.
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: array
+                    maxItems: 400
+                    items:
+                      $ref: '#/components/schemas/TimeBucket'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: query
+        name: from
+        required: false
+        description: Unix seconds, inclusive. Defaults to 7 days before `to`.
+        schema:
+          type: number
+      - in: query
+        name: to
+        required: false
+        description: Unix seconds, exclusive. Defaults to now.
+        schema:
+          type: number
+      - in: query
+        name: bucket
+        required: false
+        schema:
+          type: string
+          enum:
+          - day
+          - hour
+          default: day
+      - in: query
+        name: tz_offset_min
+        required: false
+        description: Minutes to add to UTC to get local time, 180 for Moscow. This is the opposite sign of
+          JavaScript getTimezoneOffset(). One fixed offset is used for the whole period.
+        schema:
+          type: integer
+          minimum: -720
+          maximum: 840
+          default: 0
+  /api/v1/tokens:
+    get:
+      operationId: listTokens
+      x-required-scope: admin
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Token'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: createToken
+      x-required-scope: admin
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      token:
+                        type: string
+                      record:
+                        $ref: '#/components/schemas/Token'
+                    required:
+                    - token
+                    - record
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                scopes:
+                  type: array
+                  items:
+                    type: string
+                    enum:
+                    - read
+                    - write
+                    - admin
+              required:
+              - name
+              - scopes
+  /api/v1/tokens/{token_id}:
+    delete:
+      operationId: revokeToken
+      x-required-scope: admin
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      deleted:
+                        type: boolean
+                    required:
+                    - deleted
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: token_id
+        required: true
+        schema:
+          type: integer
+  /api/v1/messaging-profile:
+    get:
+      operationId: getMessagingProfile
+      x-required-scope: read
+      description: Conversation starters, the menu in the chat, and whether Instagram shows them already.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/MessagingProfile'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      operationId: putMessagingProfile
+      x-required-scope: write
+      description: Replaces the starters and the menu. Saving is local and does not wait for Meta; the worker sends the items
+        afterwards and sync tells the result. Send the id of an item back to keep it, because open chats go on showing old
+        items for a while. An empty list removes what this service has set and leaves items of other tools alone. Answers 422
+        invalid_messaging_profile with a JSON Pointer in every detail.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessagingProfileInput'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/MessagingProfile'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/connection:
+    get:
+      operationId: getConnection
+      x-required-scope: read
+      description: State of the Instagram connection. Never contains the token.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Connection'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      operationId: disconnectAccount
+      x-required-scope: admin
+      description: Forgets the access token and stops the workers from sending. Contacts, flows and history stay. Answers 409
+        login_not_supported when the account uses a Facebook Login token from the credentials directory.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Connection'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/connection/start:
+    post:
+      operationId: startConnection
+      x-required-scope: admin
+      description: Starts Business Login for Instagram. Open authorize_url in a browser. The link works once, for 10 minutes,
+        while the API token that asked for it is valid. Instagram returns the browser to GET /connect/callback on the
+        public webhook listener, which redirects to the panel with /#/settings?connected=1 or
+        /#/settings?connect_error=CODE. CODE is access_denied, missing_permissions, account_mismatch,
+        previous_account_data, meta_error, meta_unavailable or internal_error. Answers 409 app_not_configured or
+        login_not_supported. When previous_username in the answer is set, the database holds contacts, conversations
+        and statistics of that account. Signing in to the same account keeps them. Signing in to a different one ends
+        with previous_account_data and changes nothing, unless the login was started with erase_previous=true. Then
+        all of it is erased for good; flows, words, tags, fields, segments, sequences and broadcast texts stay.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                erase_previous:
+                  type: boolean
+                  default: false
+                  description: Agree to erase the data of the previous account if a different one signs in.
+              additionalProperties: false
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      authorize_url:
+                        type: string
+                        format: uri
+                      previous_username:
+                        type: string
+                        nullable: true
+                        description: The account whose data is erased if a different one signs in and erase_previous is
+                          true; null when there is no such data.
+                      erase_previous:
+                        type: boolean
+                    required:
+                    - authorize_url
+                    - previous_username
+                    - erase_previous
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/connection/refresh:
+    post:
+      operationId: refreshConnection
+      x-required-scope: admin
+      description: Extends the access token now. Answers 409 not_connected, token_expired, token_too_new (Meta refreshes a
+        token only once it is 24 hours old), account_mismatch or login_not_supported, and 502 meta_error or
+        meta_unavailable when Meta refuses or cannot be reached.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Connection'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '502':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  schemas:
+    Error:
+      type: object
+      properties:
+        ok:
+          type: boolean
+          enum:
+          - false
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            details:
+              type: array
+              items:
+                type: object
+                properties:
+                  path:
+                    type: string
+                  message:
+                    type: string
+                required:
+                - path
+                - message
+          required:
+          - code
+          - message
+          - details
+      required:
+      - ok
+      - error
+    FlowSpec:
+      type: object
+      properties:
+        schema:
+          type: integer
+          enum:
+          - 1
+        id:
+          type: string
+        name:
+          type: string
+        entry:
+          type: string
+        variables:
+          type: object
+          additionalProperties: true
+        triggers:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              type:
+                type: string
+                enum:
+                - comment_keyword
+                - dm_keyword
+                - postback
+                - welcome
+                - default_reply
+                - story_reply
+                - story_mention
+                - external_event
+                - tag_added
+                - field_changed
+                - live_comment
+                - ref_link
+                - ad_click
+              match:
+                $ref: '#/components/schemas/TriggerMatch'
+            required:
+            - id
+            - type
+        nodes:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/FlowNode'
+      required:
+      - schema
+      - id
+      - name
+      - entry
+      - triggers
+      - nodes
+    Flow:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        draft:
+          $ref: '#/components/schemas/FlowSpec'
+        revision:
+          type: string
+          description: Opaque name of the draft's content, for `If-Match`. Publishing and stopping do not change it.
+        issues:
+          type: array
+          description: What is unfinished in the draft. Publishing is refused while there is a blocking issue.
+          items:
+            $ref: '#/components/schemas/FlowIssue'
+        status:
+          type: string
+          enum:
+          - draft
+          - live
+          - stopped
+        active_version:
+          type: integer
+          nullable: true
+          description: Null before the first publication and after a stop.
+        created_at:
+          type: number
+        updated_at:
+          type: number
+      required:
+      - id
+      - name
+      - draft
+      - revision
+      - issues
+      - status
+      - active_version
+      - created_at
+      - updated_at
+    Media:
+      type: object
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+          enum:
+          - image
+          - video
+          - carousel
+          - reel
+        caption:
+          type: string
+        thumbnail_url:
+          type: string
+          nullable: true
+          description: A temporary address on Meta's CDN; do not store it.
+        permalink:
+          type: string
+          nullable: true
+        timestamp:
+          type: number
+          nullable: true
+      required:
+      - id
+      - type
+      - caption
+      - thumbnail_url
+      - permalink
+      - timestamp
+    FlowIssue:
+      type: object
+      properties:
+        path:
+          type: string
+          description: JSON Pointer into the draft.
+        message:
+          type: string
+        blocking:
+          type: boolean
+          description: False for a remark that does not stop publishing, such as a flow without triggers.
+      required:
+      - path
+      - message
+      - blocking
+    FlowTotals:
+      type: object
+      description: errors counts failed, expired and unconfirmed messages and failed runs.
+      properties:
+        runs:
+          type: integer
+        delivered:
+          type: integer
+        clicks:
+          type: integer
+        errors:
+          type: integer
+      required:
+      - runs
+      - delivered
+      - clicks
+      - errors
+    FlowItem:
+      description: Item of the flow list.
+      allOf:
+      - $ref: '#/components/schemas/Flow'
+      - type: object
+        properties:
+          stats:
+            description: The last 7 days.
+            allOf:
+            - $ref: '#/components/schemas/FlowTotals'
+        required:
+        - stats
+    FlowStats:
+      allOf:
+      - $ref: '#/components/schemas/FlowTotals'
+      - type: object
+        properties:
+          nodes:
+            type: object
+            description: Keyed by node id. Nodes without events in the period are absent.
+            additionalProperties:
+              type: object
+              properties:
+                visits:
+                  type: integer
+                delivered:
+                  type: integer
+                clicks:
+                  type: integer
+                errors:
+                  type: integer
+                buttons:
+                  type: object
+                  description: Clicks keyed by button id.
+                  additionalProperties:
+                    type: integer
+              required:
+              - visits
+              - delivered
+              - clicks
+              - errors
+              - buttons
+        required:
+        - nodes
+    TimeBucket:
+      type: object
+      properties:
+        at:
+          type: integer
+          description: Start of the bucket, Unix seconds. The first one may be earlier than `from`, but only
+            events of the period are counted.
+        runs:
+          type: integer
+        delivered:
+          type: integer
+        clicks:
+          type: integer
+        errors:
+          type: integer
+        new_contacts:
+          type: integer
+          description: Contacts seen for the first time. Contacts older than this counter use their earliest
+            stored activity.
+      required:
+      - at
+      - runs
+      - delivered
+      - clicks
+      - errors
+      - new_contacts
+    Version:
+      type: object
+      properties:
+        flow_id:
+          type: string
+        version:
+          type: integer
+        spec:
+          $ref: '#/components/schemas/FlowSpec'
+        created_at:
+          type: number
+      required:
+      - flow_id
+      - version
+      - spec
+      - created_at
+    SimulationInput:
+      type: object
+      properties:
+        contact:
+          type: object
+          additionalProperties: true
+        fields:
+          type: object
+          additionalProperties: true
+        event:
+          type: object
+          description: type is dm (the default), comment, live_comment, postback, story_reply, story_mention, external_event,
+            tag_added, field_changed, welcome, default_reply, ref_link, ad_click, starter or menu. text, media_id, ref and
+            ad_id fill message.text, trigger.media_id, trigger.ref and trigger.ad_id.
+          additionalProperties: true
+        seed:
+          type: integer
+        now:
+          type: number
+        presses:
+          type: array
+          items:
+            type: string
+        answers:
+          type: array
+          description: Typed answers for question nodes, in order. Null means no answer until the timeout.
+          items:
+            type: string
+            nullable: true
+    Simulation:
+      type: object
+      properties:
+        state:
+          type: string
+          enum:
+          - running
+          - waiting
+          - delayed
+          - paused
+          - done
+          - failed
+          - cancelled
+        trace:
+          type: array
+          items:
+            type: object
+            properties:
+              node_id:
+                type: string
+              type:
+                type: string
+              at:
+                type: number
+              state:
+                type: string
+                enum:
+                - running
+                - waiting
+                - delayed
+                - paused
+                - done
+                - failed
+                - cancelled
+            required:
+            - node_id
+            - type
+            - at
+            - state
+        messages:
+          type: array
+          items:
+            type: object
+            properties:
+              node_id:
+                type: string
+              at:
+                type: number
+              delivery:
+                type: string
+              text:
+                type: string
+              buttons:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: true
+              image:
+                type: string
+                format: uri
+              quick_replies:
+                type: array
+                items:
+                  $ref: '#/components/schemas/QuickReply'
+              cards:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Card'
+            required:
+            - node_id
+            - at
+            - delivery
+            - text
+            - buttons
+      required:
+      - state
+      - trace
+      - messages
+    ContactInput:
+      type: object
+      properties:
+        username:
+          type: string
+          nullable: true
+        first_name:
+          type: string
+          nullable: true
+        email:
+          type: string
+          nullable: true
+        optin:
+          type: string
+          enum:
+          - in
+          - out
+    Contact:
+      type: object
+      properties:
+        id:
+          type: string
+        username:
+          type: string
+          nullable: true
+        first_name:
+          type: string
+          nullable: true
+        email:
+          type: string
+          nullable: true
+        last_user_action_at:
+          type: number
+          nullable: true
+        optin:
+          type: string
+          enum:
+          - in
+          - out
+          - unknown
+        tags:
+          type: array
+          items:
+            type: string
+        fields:
+          type: object
+          additionalProperties: true
+      required:
+      - id
+      - optin
+      - tags
+      - fields
+    Tag:
+      type: object
+      properties:
+        key:
+          type: string
+        name:
+          type: string
+      required:
+      - key
+      - name
+    Field:
+      type: object
+      properties:
+        key:
+          type: string
+        name:
+          type: string
+        type:
+          type: string
+          enum:
+          - text
+          - number
+          - bool
+          - date
+          - enum
+        options:
+          type: array
+          items:
+            type: string
+      required:
+      - key
+      - name
+      - type
+    Filters:
+      type: object
+      properties:
+        q:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+        optin:
+          type: string
+          enum:
+          - in
+          - out
+          - unknown
+        fields:
+          type: object
+          additionalProperties: true
+    Segment:
+      type: object
+      properties:
+        key:
+          type: string
+        name:
+          type: string
+        filters:
+          $ref: '#/components/schemas/Filters'
+      required:
+      - key
+      - name
+      - filters
+    ExternalEvent:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        contact_id:
+          type: string
+        data:
+          type: object
+          additionalProperties: true
+      required:
+      - id
+      - name
+      - contact_id
+    Event:
+      type: object
+      properties:
+        id:
+          type: integer
+        at:
+          type: number
+        type:
+          type: string
+        contact_id:
+          type: string
+          nullable: true
+        flow_id:
+          type: string
+          nullable: true
+        node_id:
+          type: string
+          nullable: true
+        button_id:
+          type: string
+          nullable: true
+        meta:
+          type: object
+          additionalProperties: true
+          properties:
+            reason:
+              type: string
+              description: >-
+                Only in message_failed, when the cause is recorded. not_connected means the access token was
+                rejected, thread_refused that Instagram refused the conversation, other_app that another app holds
+                it, not_sent that the message never left after several tries, rejected any other refusal by Meta.
+              enum:
+              - window_closed
+              - user_unavailable
+              - comment_not_eligible
+              - other_app
+              - no_permission
+              - not_connected
+              - thread_refused
+              - rejected
+              - not_sent
+              - internal_error
+      required:
+      - id
+      - at
+      - type
+      - meta
+    Run:
+      type: object
+      properties:
+        id:
+          type: integer
+        flow_id:
+          type: string
+        flow_name:
+          type: string
+          description: The name the flow has now, also when the flow was deleted.
+        flow_version:
+          type: integer
+        contact_id:
+          type: string
+        state:
+          type: string
+          enum:
+          - running
+          - waiting
+          - delayed
+          - paused
+          - done
+          - failed
+          - cancelled
+        current_node:
+          type: string
+          nullable: true
+        steps:
+          type: integer
+        next_due_at:
+          type: number
+          nullable: true
+        error:
+          type: string
+          nullable: true
+        created_at:
+          type: number
+        updated_at:
+          type: number
+      required:
+      - id
+      - flow_id
+      - flow_name
+      - flow_version
+      - contact_id
+      - state
+      - created_at
+      - updated_at
+    Thread:
+      type: object
+      properties:
+        id:
+          type: integer
+        contact_id:
+          type: string
+        status:
+          type: string
+          enum:
+          - open
+          - closed
+          - snoozed
+        assignee:
+          type: string
+          nullable: true
+        automation_paused_until:
+          type: number
+          nullable: true
+        automation_paused_forever:
+          type: boolean
+        created_at:
+          type: number
+        updated_at:
+          type: number
+      required:
+      - id
+      - contact_id
+      - status
+    ThreadItem:
+      description: A thread as every inbox route returns it. The list puts the newest updated_at first.
+      allOf:
+      - $ref: '#/components/schemas/Thread'
+      - type: object
+        properties:
+          contact:
+            type: object
+            description: Names are null and tags are empty for a deleted contact.
+            properties:
+              id:
+                type: string
+              username:
+                type: string
+                nullable: true
+              first_name:
+                type: string
+                nullable: true
+              tags:
+                type: array
+                items:
+                  type: string
+            required:
+            - id
+            - username
+            - first_name
+            - tags
+          last_message:
+            type: object
+            nullable: true
+            properties:
+              type:
+                type: string
+                enum:
+                - text
+                - image
+                - cards
+                - comment
+                - press
+              direction:
+                type: string
+                enum:
+                - in
+                - out
+              author_type:
+                type: string
+                enum:
+                - contact
+                - automation
+                - agent
+              text:
+                type: string
+              created_at:
+                type: number
+              status:
+                type: string
+            required:
+            - type
+            - direction
+            - author_type
+            - text
+            - created_at
+            - status
+          window_closes_at:
+            type: number
+            nullable: true
+            description: Last user action plus 24 hours; null when the person has never acted. It may be in
+              the past. The server stops sending 5 minutes earlier.
+          needs_reply:
+            type: boolean
+            description: |-
+              True while a DM of the person waits for an answer. Two things close the wait: a manual reply sent after
+              it (unless that reply failed, expired or was cancelled), or automation that took this very DM. A DM is
+              taken when a flow run started from it, when a waiting question consumed it, or when it started a legacy
+              code word. Broadcasts, sequences and runs caused by something else close nothing. Comments, presses and
+              STOP never wait. Always false for deleted and opted-out contacts, because they cannot be answered.
+              Independent of the thread status.
+        required:
+        - contact
+        - last_message
+        - window_closes_at
+        - needs_reply
+    Message:
+      type: object
+      properties:
+        id:
+          type: integer
+        thread_id:
+          type: integer
+        direction:
+          type: string
+          enum:
+          - in
+          - out
+        author_type:
+          type: string
+          enum:
+          - contact
+          - automation
+          - agent
+        status:
+          type: string
+          enum:
+          - received
+          - queued
+          - delivered
+          - failed
+          - expired
+          - cancelled
+          - unconfirmed
+        type:
+          type: string
+          enum:
+          - text
+          - image
+          - cards
+          - comment
+          - press
+          description: |-
+            comment is the comment that started a flow (direction in) or a public reply to a comment (direction
+            out). press is a pressed button or quick reply. Neither needs a reply, and a comment does not open the
+            24-hour window.
+        text:
+          type: string
+          description: Title of the pressed button for a press, the picture address for an image, card titles for cards.
+        created_at:
+          type: number
+        media_id:
+          type: string
+          description: Post under which an inbound comment was written.
+        image_url:
+          type: string
+          description: Only for image.
+        buttons:
+          type: array
+          description: Only for a text sent with buttons.
+          items:
+            $ref: '#/components/schemas/MessageButton'
+        quick_replies:
+          type: array
+          description: Titles; only for a text sent with quick replies.
+          items:
+            type: string
+        cards:
+          type: array
+          description: Only for cards.
+          items:
+            type: object
+            properties:
+              title:
+                type: string
+              subtitle:
+                type: string
+              image_url:
+                type: string
+              buttons:
+                type: array
+                items:
+                  $ref: '#/components/schemas/MessageButton'
+            required:
+            - title
+      required:
+      - id
+      - thread_id
+      - direction
+      - author_type
+      - status
+      - type
+      - text
+    MessageButton:
+      type: object
+      properties:
+        title:
+          type: string
+        url:
+          type: string
+          description: Absent for a button that continues the flow.
+      required:
+      - title
+    Note:
+      type: object
+      properties:
+        id:
+          type: integer
+        thread_id:
+          type: integer
+        body:
+          type: string
+        created_at:
+          type: number
+      required:
+      - id
+      - thread_id
+      - body
+      - created_at
+    OutboundText:
+      type: object
+      properties:
+        text:
+          type: string
+          description: |-
+            May contain the variables of a flow message, for example {{contact.first_name}}, {{contact.username}} or
+            {{field.city}}; an unknown name is rejected. They are filled in for every person when the message is
+            queued, and a missing value becomes an empty text. The limits (1000 UTF-8 bytes, 640 characters with
+            buttons) are checked again then: a message that is empty or too long for a person fails for that person.
+        buttons:
+          type: array
+          items:
+            type: object
+            properties:
+              title:
+                type: string
+              url:
+                type: string
+            required:
+            - title
+            - url
+      required:
+      - text
+    Step:
+      type: object
+      properties:
+        delay_s:
+          type: integer
+        message:
+          $ref: '#/components/schemas/OutboundText'
+      required:
+      - delay_s
+      - message
+    Sequence:
+      type: object
+      properties:
+        key:
+          type: string
+        name:
+          type: string
+        active:
+          type: boolean
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/Step'
+        active_subscribers:
+          type: integer
+          readOnly: true
+          description: People who are in the sequence now. Ignored in an update.
+      required:
+      - key
+      - name
+      - steps
+    Subscription:
+      type: object
+      properties:
+        id:
+          type: integer
+        sequence_key:
+          type: string
+        contact_id:
+          type: string
+        state:
+          type: string
+          enum:
+          - active
+          - done
+          - cancelled
+          - failed
+          description: cancelled means removed or opted out. failed means that a step could not be delivered; nothing
+            more is sent, and the person can be subscribed again.
+        next_step:
+          type: integer
+        next_due_at:
+          type: number
+          nullable: true
+        reason:
+          type: string
+          nullable: true
+          description: |-
+            Set when state is failed. window_closed: 24 hours since the last message of the person were over.
+            rejected: Meta refused the message. unconfirmed: Meta did not say whether it arrived, so it is not sent
+            again. not_connected: Meta no longer accepted the access token. opted_out: the person was deleted or
+            wrote STOP. sequence_off: the sequence was turned off or deleted. not_sent: any other failure.
+          enum:
+          - window_closed
+          - rejected
+          - unconfirmed
+          - not_connected
+          - opted_out
+          - sequence_off
+          - not_sent
+          - null
+      required:
+      - id
+      - sequence_key
+      - contact_id
+      - state
+      - next_step
+    ContactSubscription:
+      allOf:
+      - $ref: '#/components/schemas/Subscription'
+      - type: object
+        properties:
+          sequence_name:
+            type: string
+          created_at:
+            type: number
+        required:
+        - sequence_name
+        - created_at
+    BroadcastInput:
+      type: object
+      properties:
+        name:
+          type: string
+        message:
+          $ref: '#/components/schemas/OutboundText'
+        segment:
+          type: string
+          nullable: true
+        filters:
+          $ref: '#/components/schemas/Filters'
+      required:
+      - name
+      - message
+    Broadcast:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        status:
+          type: string
+          enum:
+          - draft
+          - scheduled
+          - running
+          - paused
+          - done
+          - cancelled
+          - failed
+        spec:
+          $ref: '#/components/schemas/BroadcastInput'
+        scheduled_at:
+          type: number
+          nullable: true
+        started_at:
+          type: number
+          nullable: true
+        finished_at:
+          type: number
+          nullable: true
+        stats:
+          type: object
+          description: Recipients queued so far by outcome. failed includes sends whose 24-hour window closed,
+            pending includes the one being sent. Cancelled sends are counted only in recipients.
+          properties:
+            recipients:
+              type: integer
+            delivered:
+              type: integer
+            failed:
+              type: integer
+            unconfirmed:
+              type: integer
+            pending:
+              type: integer
+          required:
+          - recipients
+          - delivered
+          - failed
+          - unconfirmed
+          - pending
+      required:
+      - id
+      - name
+      - status
+    Token:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        scopes:
+          type: array
+          items:
+            type: string
+            enum:
+            - read
+            - write
+            - admin
+        created_at:
+          type: number
+        last_used_at:
+          type: number
+          nullable: true
+        revoked_at:
+          type: number
+          nullable: true
+      required:
+      - id
+      - name
+      - scopes
+      - created_at
+    MessagingProfileInput:
+      type: object
+      properties:
+        starters:
+          type: array
+          maxItems: 4
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                description: Id of an existing item; absent for a new one.
+              question:
+                type: string
+                maxLength: 80
+              flow_id:
+                type: string
+            required:
+            - question
+            - flow_id
+            additionalProperties: false
+        menu:
+          type: array
+          maxItems: 5
+          items:
+            type: object
+            description: Exactly one of flow_id (type flow) and url (type url).
+            properties:
+              id:
+                type: string
+              type:
+                type: string
+                enum:
+                - flow
+                - url
+              title:
+                type: string
+                maxLength: 30
+              flow_id:
+                type: string
+              url:
+                type: string
+                format: uri
+                description: HTTPS address without credentials.
+            required:
+            - type
+            - title
+            additionalProperties: false
+      required:
+      - starters
+      - menu
+      additionalProperties: false
+    MessagingProfile:
+      type: object
+      properties:
+        starters:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConversationStarter'
+        menu:
+          type: array
+          items:
+            $ref: '#/components/schemas/MenuItem'
+        sync:
+          type: object
+          properties:
+            status:
+              type: string
+              enum:
+              - not_set
+              - pending
+              - applied
+              - failed
+              description: not_set until the first save. pending is retried by itself. failed waits for the next save or login.
+            error:
+              type: object
+              nullable: true
+              properties:
+                code:
+                  type: string
+                  enum:
+                  - not_connected
+                  - token_rejected
+                  - rate_limited
+                  - meta_unavailable
+                  - missing_permission
+                  - rejected_by_meta
+                message:
+                  type: string
+              required:
+              - code
+              - message
+            meta_code:
+              type: integer
+              nullable: true
+              description: Meta's numeric error code. Meta's text is never kept.
+            attempts:
+              type: integer
+            applied_at:
+              type: number
+              nullable: true
+            next_attempt_at:
+              type: number
+              nullable: true
+            dry_run:
+              type: boolean
+              description: The items were applied in dry-run mode or in the demo, so Meta never saw them.
+          required:
+          - status
+          - error
+          - meta_code
+          - attempts
+          - applied_at
+          - next_attempt_at
+          - dry_run
+      required:
+      - starters
+      - menu
+      - sync
+    ConversationStarter:
+      type: object
+      properties:
+        id:
+          type: string
+        question:
+          type: string
+        flow_id:
+          type: string
+        flow_status:
+          type: string
+          enum:
+          - active
+          - stopped
+          - missing
+          description: A tap on an item with a stopped or missing flow counts as typed text.
+      required:
+      - id
+      - question
+      - flow_id
+      - flow_status
+    MenuItem:
+      type: object
+      description: flow_id and flow_status for type flow, url for type url.
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+          enum:
+          - flow
+          - url
+        title:
+          type: string
+        flow_id:
+          type: string
+        flow_status:
+          type: string
+          enum:
+          - active
+          - stopped
+          - missing
+          description: A tap on an item with a stopped or missing flow counts as typed text.
+        url:
+          type: string
+      required:
+      - id
+      - type
+      - title
+    Connection:
+      type: object
+      properties:
+        connected:
+          type: boolean
+          description: True when an account is connected and its token is usable.
+        login:
+          type: string
+          enum:
+          - instagram
+          - facebook
+        username:
+          type: string
+          nullable: true
+        ig_user_id:
+          type: string
+          nullable: true
+        previous_username:
+          type: string
+          nullable: true
+          description: Set while the database holds data of an account that is not the connected one, also after a
+            disconnect. Connecting a different account needs erase_previous=true in POST /connection/start.
+        token_expires_at:
+          type: number
+          nullable: true
+        scopes:
+          type: array
+          items:
+            type: string
+        webhook:
+          type: object
+          properties:
+            callback_url:
+              type: string
+              nullable: true
+            verified_at:
+              type: number
+              nullable: true
+            last_event_at:
+              type: number
+              nullable: true
+            fields:
+              type: array
+              nullable: true
+              description: The webhook fields that Meta accepted for this account; null when unknown, for example with a
+                Facebook Login token.
+              items:
+                type: string
+          required:
+          - callback_url
+          - verified_at
+          - last_event_at
+        dry_run:
+          type: boolean
+        app_configured:
+          type: boolean
+        problems:
+          type: array
+          items:
+            type: object
+            properties:
+              code:
+                type: string
+                enum:
+                - app_not_configured
+                - not_connected
+                - token_file_invalid
+                - token_rejected
+                - token_expired
+                - token_expiring
+                - token_refresh_failed
+                - token_expiry_unknown
+                - previous_account_data
+                - webhook_not_subscribed
+                - webhook_not_verified
+                - webhook_bad_signature
+              message:
+                type: string
+            required:
+            - code
+            - message
+      required:
+      - connected
+      - login
+      - username
+      - ig_user_id
+      - previous_username
+      - token_expires_at
+      - scopes
+      - webhook
+      - dry_run
+      - app_configured
+      - problems
+    Health:
+      type: object
+      properties:
+        token_blocked:
+          type: boolean
+        pause_all_until:
+          type: number
+        pause_private_until:
+          type: number
+        jobs:
+          type: object
+          additionalProperties:
+            type: integer
+        last_webhook_at:
+          type: number
+          nullable: true
+      required:
+      - token_blocked
+      - pause_all_until
+      - pause_private_until
+      - jobs
+    Overview:
+      type: object
+      properties:
+        runs:
+          type: integer
+        delivered:
+          type: integer
+        errors:
+          type: integer
+        clicks:
+          type: integer
+        ctr:
+          type: number
+        funnel:
+          type: array
+          items:
+            type: object
+            properties:
+              flow_id:
+                type: string
+              node_id:
+                type: string
+                nullable: true
+              visits:
+                type: integer
+              delivered:
+                type: integer
+              clicks:
+                type: integer
+              errors:
+                type: integer
+            required:
+            - flow_id
+            - node_id
+            - visits
+            - delivered
+            - clicks
+            - errors
+      required:
+      - runs
+      - delivered
+      - errors
+      - clicks
+      - ctr
+      - funnel
+    TriggerMatch:
+      type: object
+      properties:
+        whole_word:
+          type: array
+          items:
+            type: string
+        contains:
+          type: array
+          items:
+            type: string
+        equals:
+          type: array
+          items:
+            type: string
+        starts_with:
+          type: array
+          items:
+            type: string
+        exclude:
+          type: array
+          items:
+            type: string
+        not_contains:
+          type: array
+          items:
+            type: string
+        media_ids:
+          type: array
+          items:
+            type: string
+        first_comment_per_user_per_post:
+          type: boolean
+        cooldown_s:
+          type: integer
+          minimum: 0
+          maximum: 604800
+        payload:
+          type: string
+        name:
+          type: string
+        tag:
+          type: string
+        field:
+          type: string
+        ref:
+          type: array
+          maxItems: 100
+          description: ref_link and ad_click. Case-sensitive; an absent or empty list matches any link or ad.
+          items:
+            type: string
+            pattern: ^[A-Za-z0-9_=-]{1,2083}$
+        ad_ids:
+          type: array
+          maxItems: 100
+          description: ad_click only.
+          items:
+            type: string
+            pattern: ^[0-9]{1,40}$
+    FlowNode:
+      oneOf:
+      - type: object
+        properties:
+          type:
+            type: string
+            enum:
+            - start
+          ui:
+            type: object
+            properties:
+              x:
+                type: number
+              y:
+                type: number
+            required:
+            - x
+            - y
+          next:
+            type: string
+        required:
+        - type
+        - next
+        additionalProperties: false
+      - type: object
+        properties:
+          type:
+            type: string
+            enum:
+            - end
+          ui:
+            type: object
+            properties:
+              x:
+                type: number
+              y:
+                type: number
+            required:
+            - x
+            - y
+        required:
+        - type
+        additionalProperties: false
+      - type: object
+        properties:
+          type:
+            type: string
+            enum:
+            - message
+          ui:
+            type: object
+            properties:
+              x:
+                type: number
+              y:
+                type: number
+            required:
+            - x
+            - y
+          blocks:
+            type: array
+            items:
+              oneOf:
+              - $ref: '#/components/schemas/TextBlock'
+              - $ref: '#/components/schemas/ButtonsBlock'
+              - $ref: '#/components/schemas/ImageBlock'
+              - $ref: '#/components/schemas/QuickRepliesBlock'
+              - $ref: '#/components/schemas/CardsBlock'
+          channel:
+            type: string
+            enum:
+            - instagram
+          delivery:
+            type: string
+            enum:
+            - auto
+            - comment_reply
+          next:
+            type: string
+          when:
+            type: object
+            properties:
+              source:
+                type: string
+                enum:
+                - comment
+                - dm
+            required:
+            - source
+        required:
+        - type
+        - blocks
+        additionalProperties: false
+      - type: object
+        properties:
+          type:
+            type: string
+            enum:
+            - condition
+          ui:
+            type: object
+            properties:
+              x:
+                type: number
+              y:
+                type: number
+            required:
+            - x
+            - y
+          branches:
+            type: array
+            items:
+              type: object
+              properties:
+                when:
+                  $ref: '#/components/schemas/Predicate'
+                next:
+                  type: string
+              required:
+              - when
+              - next
+          else:
+            type: string
+        required:
+        - type
+        - branches
+        - else
+        additionalProperties: false
+      - type: object
+        properties:
+          type:
+            type: string
+            enum:
+            - randomizer
+          ui:
+            type: object
+            properties:
+              x:
+                type: number
+              y:
+                type: number
+            required:
+            - x
+            - y
+          variants:
+            type: array
+            items:
+              type: object
+              properties:
+                weight:
+                  type: integer
+                  minimum: 1
+                next:
+                  type: string
+              required:
+              - weight
+              - next
+        required:
+        - type
+        - variants
+        additionalProperties: false
+      - type: object
+        properties:
+          type:
+            type: string
+            enum:
+            - delay
+          ui:
+            type: object
+            properties:
+              x:
+                type: number
+              y:
+                type: number
+            required:
+            - x
+            - y
+          next:
+            type: string
+          seconds:
+            type: integer
+            minimum: 0
+            maximum: 604800
+          until:
+            type: string
+            format: date-time
+        required:
+        - type
+        - next
+        additionalProperties: false
+      - type: object
+        properties:
+          type:
+            type: string
+            enum:
+            - action
+          ui:
+            type: object
+            properties:
+              x:
+                type: number
+              y:
+                type: number
+            required:
+            - x
+            - y
+          actions:
+            type: array
+            items:
+              $ref: '#/components/schemas/Action'
+            minItems: 1
+            maxItems: 20
+          next:
+            type: string
+        required:
+        - type
+        - actions
+        - next
+        additionalProperties: false
+      - type: object
+        properties:
+          type:
+            type: string
+            enum:
+            - goto
+          ui:
+            type: object
+            properties:
+              x:
+                type: number
+              y:
+                type: number
+            required:
+            - x
+            - y
+          target:
+            type: string
+        required:
+        - type
+        - target
+        additionalProperties: false
+      - type: object
+        properties:
+          type:
+            type: string
+            enum:
+            - question
+          ui:
+            type: object
+            properties:
+              x:
+                type: number
+              y:
+                type: number
+            required:
+            - x
+            - y
+          text:
+            type: string
+            minLength: 1
+            description: At most 1000 UTF-8 bytes.
+          save_to:
+            type: string
+            description: contact.email, contact.first_name or field.<key>
+          format:
+            type: string
+            enum:
+            - text
+            - email
+            - phone
+            - number
+          retry_text:
+            type: string
+            minLength: 1
+          max_retries:
+            type: integer
+            minimum: 0
+            maximum: 5
+            default: 2
+          timeout_s:
+            type: integer
+            minimum: 60
+            maximum: 86400
+            default: 82800
+          next:
+            type: string
+          else:
+            type: string
+        required:
+        - type
+        - text
+        - save_to
+        - format
+        - next
+        additionalProperties: false
+    Action:
+      oneOf:
+      - type: object
+        properties:
+          type:
+            type: string
+            enum:
+            - add_tag
+          tag:
+            type: string
+        required:
+        - type
+        - tag
+        additionalProperties: false
+      - type: object
+        properties:
+          type:
+            type: string
+            enum:
+            - remove_tag
+          tag:
+            type: string
+        required:
+        - type
+        - tag
+        additionalProperties: false
+      - type: object
+        properties:
+          type:
+            type: string
+            enum:
+            - set_field
+          field:
+            type: string
+          value: {}
+        required:
+        - type
+        - field
+        - value
+        additionalProperties: false
+      - type: object
+        properties:
+          type:
+            type: string
+            enum:
+            - unset_field
+          field:
+            type: string
+        required:
+        - type
+        - field
+        additionalProperties: false
+      - type: object
+        properties:
+          type:
+            type: string
+            enum:
+            - set_optin
+        required:
+        - type
+        additionalProperties: false
+      - type: object
+        properties:
+          type:
+            type: string
+            enum:
+            - set_optout
+        required:
+        - type
+        additionalProperties: false
+      - type: object
+        properties:
+          type:
+            type: string
+            enum:
+            - start_flow
+          flow_id:
+            type: string
+        required:
+        - type
+        - flow_id
+        additionalProperties: false
+      - type: object
+        properties:
+          type:
+            type: string
+            enum:
+            - subscribe_sequence
+          sequence:
+            type: string
+        required:
+        - type
+        - sequence
+        additionalProperties: false
+      - type: object
+        properties:
+          type:
+            type: string
+            enum:
+            - unsubscribe_sequence
+          sequence:
+            type: string
+        required:
+        - type
+        - sequence
+        additionalProperties: false
+      - type: object
+        properties:
+          type:
+            type: string
+            enum:
+            - http_request
+          url:
+            type: string
+            format: uri
+          method:
+            type: string
+            enum:
+            - GET
+            - POST
+          body: {}
+          response_map:
+            type: object
+            additionalProperties:
+              type: array
+              items:
+                type: string
+        required:
+        - type
+        - url
+        - method
+        additionalProperties: false
+      - type: object
+        properties:
+          type:
+            type: string
+            enum:
+            - notify_admin
+          text:
+            type: string
+        required:
+        - type
+        - text
+        additionalProperties: false
+      - type: object
+        properties:
+          type:
+            type: string
+            enum:
+            - pause_automation
+          seconds:
+            type: integer
+            minimum: 1
+        required:
+        - type
+        additionalProperties: false
+      - type: object
+        properties:
+          type:
+            type: string
+            enum:
+            - resume_automation
+        required:
+        - type
+        additionalProperties: false
+      - type: object
+        properties:
+          type:
+            type: string
+            enum:
+            - assign_thread
+          assignee:
+            type: string
+            nullable: true
+        required:
+        - type
+        - assignee
+        additionalProperties: false
+      - type: object
+        properties:
+          type:
+            type: string
+            enum:
+            - set_thread_status
+          status:
+            type: string
+            enum:
+            - open
+            - closed
+            - snoozed
+        required:
+        - type
+        - status
+        additionalProperties: false
+    TextBlock:
+      type: object
+      properties:
+        type:
+          type: string
+          enum:
+          - text
+        text:
+          type: string
+          minLength: 1
+          maxLength: 2200
+      required:
+      - type
+      - text
+    ButtonsBlock:
+      type: object
+      properties:
+        type:
+          type: string
+          enum:
+          - buttons
+        buttons:
+          type: array
+          items:
+            $ref: '#/components/schemas/Button'
+          minItems: 1
+          maxItems: 3
+      required:
+      - type
+      - buttons
+    ImageBlock:
+      type: object
+      properties:
+        type:
+          type: string
+          enum:
+          - image
+        url:
+          type: string
+          format: uri
+      required:
+      - type
+      - url
+    QuickRepliesBlock:
+      type: object
+      properties:
+        type:
+          type: string
+          enum:
+          - quick_replies
+        replies:
+          type: array
+          items:
+            $ref: '#/components/schemas/QuickReply'
+          minItems: 1
+          maxItems: 13
+      required:
+      - type
+      - replies
+    QuickReply:
+      type: object
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+          minLength: 1
+          maxLength: 20
+        next:
+          type: string
+      required:
+      - id
+      - title
+      - next
+    CardsBlock:
+      type: object
+      properties:
+        type:
+          type: string
+          enum:
+          - cards
+        cards:
+          type: array
+          items:
+            $ref: '#/components/schemas/Card'
+          minItems: 1
+          maxItems: 10
+      required:
+      - type
+      - cards
+    Card:
+      type: object
+      description: Needs a subtitle, an image or a button besides its title.
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 80
+        subtitle:
+          type: string
+          minLength: 1
+          maxLength: 80
+        image_url:
+          type: string
+          format: uri
+        buttons:
+          type: array
+          items:
+            $ref: '#/components/schemas/Button'
+          maxItems: 3
+      required:
+      - title
+    Button:
+      oneOf:
+      - type: object
+        properties:
+          id:
+            type: string
+          type:
+            type: string
+            enum:
+            - url
+          title:
+            type: string
+            minLength: 1
+            maxLength: 20
+          url:
+            type: string
+            format: uri
+        required:
+        - id
+        - type
+        - title
+        - url
+      - type: object
+        properties:
+          id:
+            type: string
+          type:
+            type: string
+            enum:
+            - postback
+          title:
+            type: string
+            minLength: 1
+            maxLength: 20
+          next:
+            type: string
+        required:
+        - id
+        - type
+        - title
+        - next
+    Predicate:
+      type: object
+      properties:
+        field:
+          type: string
+        op:
+          type: string
+          enum:
+          - eq
+          - neq
+          - gt
+          - gte
+          - lt
+          - lte
+          - contains
+          - in
+          - not_in
+          - exists
+          - is_true
+          - is_false
+        value: {}
+      required:
+      - field
+      - op
+  responses:
+    Error:
+      description: Request failed
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'

@@ -1,0 +1,894 @@
+"""The Instagram connection: Business Login for Instagram, the stored token, its refresh, and Meta's callbacks.
+
+One object per instance. The API starts a login and reads the status, the public listener finishes the login and takes
+Meta's deauthorize and data-deletion callbacks, the worker keeps the token alive and runs the queued Meta requests.
+The connected token lives in ``connection.json`` in the state directory (0600, replaced atomically). It is used instead
+of the token from the credentials directory for as long as the file exists.
+
+Meta's facts with links: docs/meta-protocol.md, section 7. Meta's token endpoints take the secret and the token as
+parameters, so URLs, bodies and exception texts of these calls are never logged or returned: only error codes are.
+"""
+from __future__ import annotations
+
+import base64
+import binascii
+import hashlib
+import hmac
+import json
+import logging
+import os
+import re
+import secrets as pysecrets
+import threading
+import time
+import urllib.parse
+from dataclasses import asdict, dataclass, field, replace
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import alerts
+from .config import Account, Secrets
+from .contacts import ContactError
+from .delivery import enqueue
+from .erasure import erase_account, erase_contact, forget_older, has_account_data
+from .meta import Transport, check_token, fingerprint, urllib_transport
+from .store import Store
+
+log = logging.getLogger("dmtrigger.connection")
+
+AUTHORIZE_URL = "https://www.instagram.com/oauth/authorize"
+CODE_URL = "https://api.instagram.com/oauth/access_token"
+LONG_LIVED_URL = "https://graph.instagram.com/access_token"
+REFRESH_URL = "https://graph.instagram.com/refresh_access_token"
+SCOPES = ("instagram_business_basic", "instagram_business_manage_messages", "instagram_business_manage_comments")
+BASE_WEBHOOK_FIELDS = ("comments", "live_comments", "messages", "messaging_postbacks")
+WEBHOOK_FIELDS = (*BASE_WEBHOOK_FIELDS, "messaging_referral")
+
+CALLBACK_PATH = "/connect/callback"
+DEAUTHORIZE_PATH = "/meta/deauthorize"
+DELETION_PATH = "/meta/data-deletion"
+DELETION_STATUS_PATH = "/meta/deletion-status"
+WEBHOOK_PATH = "/webhook"
+
+DAY = 86400.0
+STATE_TTL = 600
+MAX_STATES = 10
+REFRESH_MIN_AGE = DAY               # Meta refuses to refresh a younger token
+REFRESH_BELOW = 20 * DAY
+EXPIRY_ALERT_BELOW = 7 * DAY
+REFRESH_RETRY = 6 * 3600
+RETRY_LOOKUP = 600
+ERASE_BATCH = 25
+# Whether the person did anything since the login at :before. Someone who only commented has no last_user_action_at.
+ACTIVE_SINCE = (
+    "(coalesce(last_user_action_at, 0) >= :before"
+    " OR EXISTS (SELECT 1 FROM contact_arrivals a WHERE a.contact_id = igsid AND a.at >= :before)"
+    " OR EXISTS (SELECT 1 FROM comment_claims m WHERE m.igsid = contacts.igsid AND m.created_at >= :before)"
+    " OR EXISTS (SELECT 1 FROM flows f WHERE f.igsid = contacts.igsid AND f.created_at >= :before)"
+    " OR EXISTS (SELECT 1 FROM flow_runs r WHERE r.contact_id = igsid AND r.created_at >= :before)"
+    " OR EXISTS (SELECT 1 FROM inbox i WHERE i.processed_at IS NULL AND i.received_at >= :before"
+    " AND instr(i.body, CAST(contacts.igsid AS BLOB))))"
+)
+REQUEST_ATTEMPTS = 10
+
+_ID = re.compile(r"[0-9]{5,25}")
+_USER_ID = re.compile(r"[0-9]{1,25}")
+_CODE = re.compile(r"[0-9a-f]{32}")
+_STATE = re.compile(r"[A-Za-z0-9_-]{20,100}")
+
+PROBLEMS = {
+    "app_not_configured": "Set public_url in account.toml: Meta needs an HTTPS address for the login and webhooks.",
+    "not_connected": "No Instagram account is connected.",
+    "token_file_invalid": "The stored connection cannot be read. Connect the account again.",
+    "token_rejected": "Meta rejected the access token. Connect the account again.",
+    "token_expired": "The access token has expired. Connect the account again.",
+    "token_expiring": "The access token expires in less than 7 days.",
+    "token_refresh_failed": "The last attempt to refresh the access token failed.",
+    "token_expiry_unknown": "This token was not issued through the panel, so its expiry is unknown. "
+                            "Refresh it once to have it renewed automatically.",
+    "previous_account_data": "The access token belongs to another account than the stored contacts. Connect the account in "
+                             "the panel and confirm that the data of the previous one is erased.",
+    "webhook_not_subscribed": "Meta did not confirm the webhook subscription for this account. It is retried hourly.",
+    "webhook_not_verified": "Meta has not verified the webhook address yet. Enter it in the Meta dashboard.",
+    "webhook_bad_signature": "A webhook arrived with a signature that matches no configured app secret.",
+}
+
+
+class ConnectError(Exception):
+    """A safe code and message for the operator; never carries Meta's text, a URL or a token."""
+
+    def __init__(self, status: int, code: str, message: str):
+        super().__init__(message)
+        self.status = status
+        self.code = code
+        self.message = message
+
+
+@dataclass(frozen=True)
+class Reply:
+    status: int
+    body: bytes = b""
+    content_type: str = "text/plain; charset=utf-8"
+    location: str | None = None
+
+
+@dataclass(frozen=True)
+class Grant:
+    """One access token and what is known about it."""
+    access_token: str = field(repr=False)
+    ig_user_id: str = ""
+    username: str = ""
+    user_ids: tuple[str, ...] = ()      # every id Meta uses for the account owner, app-scoped ones included
+    scopes: tuple[str, ...] = ()
+    issued_at: float | None = None
+    expires_at: float | None = None
+    connected_at: float | None = None
+    subscribed_at: float | None = None
+    stored: bool = True                 # False: the token comes from the credentials directory
+
+
+# ---------------------------------------------------------------------------------------------------- token file
+def write_private(path: Path, data: bytes) -> None:
+    """Replace a file atomically; it is never readable by others, not even while it is being written."""
+    tmp = path.with_name(f".{path.name}.{pysecrets.token_hex(6)}")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    _sync_dir(path.parent)
+
+
+def _sync_dir(path: Path) -> None:
+    if os.name == "nt":
+        return
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def token_path(account: Account) -> Path:
+    return account.state_dir / "connection.json"
+
+
+def load_grant(path: Path) -> Grant | None:
+    """The stored connection, None when there is none. Raises ValueError when the file is damaged."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    try:
+        grant = Grant(
+            access_token=check_token(raw["access_token"]), ig_user_id=raw["ig_user_id"], username=raw["username"],
+            user_ids=tuple(raw["user_ids"]), scopes=tuple(raw["scopes"]),
+            issued_at=float(raw["issued_at"]), expires_at=float(raw["expires_at"]),
+            connected_at=float(raw["connected_at"]),
+            subscribed_at=None if raw["subscribed_at"] is None else float(raw["subscribed_at"]))
+    except (KeyError, TypeError, AttributeError, ValueError):
+        raise ValueError("damaged connection file") from None
+    if not grant.access_token or not _ID.fullmatch(grant.ig_user_id):
+        raise ValueError("damaged connection file")
+    return grant
+
+
+def effective(account: Account, secrets: Secrets) -> tuple[Account, Secrets]:
+    """Account and secrets with the stored connection applied, for one-off commands without a database."""
+    if account.login == "instagram":
+        grant = load_grant(token_path(account))
+        if grant is not None:
+            return (replace(account, ig_user_id=grant.ig_user_id, username=grant.username),
+                    replace(secrets, access_token=grant.access_token))
+    return account, secrets
+
+
+# ---------------------------------------------------------------------------------------------------- signed_request
+def _b64url(value: str) -> bytes:
+    return base64.b64decode(value + "=" * (-len(value) % 4), altchars=b"-_", validate=True)
+
+
+def parse_signed_request(value: object, secrets: tuple[str, ...]) -> dict | None:
+    """Verified payload of Meta's signed_request, or None. The payload is decoded only after the signature matched."""
+    if not isinstance(value, str) or not value.isascii() or value.count(".") != 1:
+        return None
+    encoded_signature, payload = value.split(".")
+    try:
+        signature = _b64url(encoded_signature)
+    except (binascii.Error, ValueError):
+        return None
+    valid = False
+    for secret in secrets:
+        valid |= hmac.compare_digest(hmac.new(secret.encode(), payload.encode(), hashlib.sha256).digest(), signature)
+    if not valid:
+        return None
+    try:
+        data = json.loads(_b64url(payload).decode("utf-8"))
+    except (binascii.Error, ValueError, RecursionError):
+        return None
+    if not isinstance(data, dict) or str(data.get("algorithm", "")).upper() != "HMAC-SHA256":
+        return None
+    return data
+
+
+class Connection:
+    def __init__(self, account: Account, secrets: Secrets, db: Store, *, clock=time.time,
+                 transport: Transport | None = None, wake=lambda: None):
+        self.acc = account                  # as configured; the engine carries the connected account
+        self.login = account.login
+        self.db = db
+        self.clock = clock
+        self.wake = wake
+        self._secrets = secrets
+        self._http_transport = transport or urllib_transport
+        self._path = token_path(account)
+        self._op = threading.RLock()        # one login, refresh or disconnect at a time
+        self._engine = None
+        self._damaged = False
+        self._foreign = False               # the token in the credentials directory is of another account
+        self._bad_signature = False
+        self._next_lookup = 0.0
+        self._next_subscribe = 0.0
+        self._grant = self._load()
+
+    def attach(self, engine) -> None:
+        """Bind the running engine: the current grant is applied now and after every change."""
+        self._engine = engine
+        self._apply(self._grant)
+        if self._grant is not None and self._grant.ig_user_id and self._data_account() is None:
+            self._own_data(self._grant)     # a database from before this was recorded
+
+    @property
+    def grant(self) -> Grant | None:
+        return self._grant
+
+    # ------------------------------------------------------------------ state
+    def _load(self) -> Grant | None:
+        if self.login == "instagram":
+            try:
+                grant = load_grant(self._path)
+            except (OSError, ValueError):
+                log.error("the stored connection cannot be read; connect the account again")
+                self._damaged = True        # fail closed: silently using another token would be worse
+                return None
+            if grant is not None:
+                return grant
+        token = self._secrets.access_token
+        if not token or self.db.get_state("connection_ignored_fp") == fingerprint(token):
+            return None
+        known = self.db.get_state("connection_identity") or {}
+        if known.get("fp") != fingerprint(token):
+            known = {}
+        return Grant(token, ig_user_id=self.acc.ig_user_id or known.get("ig_user_id", ""),
+                     username=self.acc.username or known.get("username", ""),
+                     user_ids=tuple(known.get("user_ids") or ([self.acc.ig_user_id] if self.acc.ig_user_id else ())),
+                     stored=False)
+
+    def _apply(self, grant: Grant | None) -> None:
+        self._grant = grant
+        if self._engine is None:
+            return
+        if grant is None:
+            self._engine.graph.use("", "")
+            self._engine.use_account("", "")
+        else:
+            self._engine.use_account(grant.ig_user_id, grant.username)
+            self._engine.graph.use(grant.access_token, grant.ig_user_id)
+
+    def _store(self, grant: Grant, *, renewed: bool = False) -> None:
+        """Persist first, then switch the running engine to it. ``renewed``: Meta has just vouched for this token."""
+        body = asdict(grant)
+        del body["stored"]
+        write_private(self._path, json.dumps(body).encode("utf-8"))
+        self._damaged = self._foreign = False
+        self._own_data(grant)
+        self._apply(grant)
+        if renewed:                             # Meta may return the same token string, so do not compare
+            with self.db.tx() as c:
+                Store.set_state(c, "token_blocked", False)
+                Store.set_state(c, "token_fp", fingerprint(grant.access_token))
+                Store.set_state(c, "connection_refresh", None)
+        self.wake()
+
+    # ------------------------------------------------------------------ whose data is stored
+    def _data_account(self) -> dict | None:
+        """The account that the stored contacts belong to; it stays known after a disconnect."""
+        former = self.db.get_state("connection_former_ids")
+        return self.db.get_state("data_account") or (
+            {"ig_user_id": former[0], "username": ""} if former else None)
+
+    def _own_data(self, grant: Grant) -> None:
+        owner = self._data_account()
+        if owner is not None and owner["ig_user_id"] != grant.ig_user_id and has_account_data(self.db):
+            return                          # settings were changed by hand: the status goes on naming the other account
+        with self.db.tx() as c:
+            Store.set_state(c, "data_account", {"ig_user_id": grant.ig_user_id, "username": grant.username})
+
+    def previous_username(self) -> str | None:
+        """Set while the database holds data of an account that is not the connected one."""
+        owner = self._data_account()
+        if owner is None or (self._grant is not None and self._grant.ig_user_id == owner["ig_user_id"]):
+            return None
+        return (owner["username"] or owner["ig_user_id"]) if has_account_data(self.db) else None
+
+    def _take_over_data(self, ig_user_id: str, *, erase: bool = False) -> None:
+        """People's ids are valid for one account only, so the data of two accounts must never mix."""
+        owner = self._data_account()
+        if owner is None or owner["ig_user_id"] == ig_user_id:
+            return
+        if not erase and has_account_data(self.db):
+            raise ConnectError(409, "previous_account_data", "The stored contacts belong to a different account")
+        erase_account(self.db, now=self.clock())
+        log.info("the data of the previous account was erased")
+
+    # ------------------------------------------------------------------ calls to Meta
+    def _call(self, method: str, url: str, *, params: dict | None = None, form: dict | None = None,
+              token: str | None = None) -> dict:
+        headers, body = {}, None
+        if params:
+            url += "?" + urllib.parse.urlencode(params)
+        if form is not None:
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+            body = urllib.parse.urlencode(form).encode("ascii")
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        try:
+            status, _, raw = self._http_transport(method, url, headers, body)
+            payload = json.loads(raw.decode("utf-8")) if raw else {}
+        except ValueError:
+            raise ConnectError(502, "meta_error", "Meta sent an answer that is not JSON") from None
+        except Exception as exc:                # type only: the text can carry the URL with the secret
+            log.warning("Meta could not be reached: %s", type(exc).__name__)
+            raise ConnectError(502, "meta_unavailable", "Meta could not be reached") from None
+        if not isinstance(payload, dict):
+            raise ConnectError(502, "meta_error", "Meta sent an unexpected answer")
+        error = payload.get("error")
+        if not 200 <= status < 300 or error or "error_type" in payload:
+            code = error.get("code") if isinstance(error, dict) else payload.get("code")
+            code = code if type(code) is int else status
+            log.warning("Meta refused a connection request (code %d)", code)
+            raise ConnectError(502, "meta_error", f"Meta refused the request (code {code})")
+        # The documentation shows {"data": [{...}]} for the code exchange and /me; a flat object is accepted as well.
+        data = payload.get("data")
+        if isinstance(data, list) and len(data) == 1 and isinstance(data[0], dict):
+            return data[0]
+        return payload
+
+    def _token_from(self, payload: dict) -> str:
+        token = payload.get("access_token")
+        try:
+            if isinstance(token, str) and check_token(token):
+                return token
+        except ValueError:
+            pass
+        raise ConnectError(502, "meta_error", "Meta sent no usable access token")
+
+    def _expiry_from(self, payload: dict, now: float) -> float:
+        seconds = payload.get("expires_in")
+        if type(seconds) is not int or not 0 < seconds <= 400 * DAY:
+            raise ConnectError(502, "meta_error", "Meta sent no usable token lifetime")
+        return now + seconds
+
+    def _me(self, token: str) -> tuple[str, str, tuple[str, ...]]:
+        data = self._call("GET", f"{self.acc.graph_host}/{self.acc.graph_version}/me",
+                          params={"fields": "id,user_id,username"}, token=token)
+        ig_user_id, username = str(data.get("user_id") or ""), data.get("username")
+        if not _ID.fullmatch(ig_user_id) or not isinstance(username, str):
+            raise ConnectError(502, "meta_error", "Meta did not identify the account")
+        return ig_user_id, username, _ids(ig_user_id, data.get("id"))
+
+    def _subscribe(self, grant: Grant) -> Grant:
+        """Turn on webhooks for this account. A failure leaves the account connected and is retried by the worker.
+
+        Only opening an existing chat through a link needs the last field. When Meta refuses the list, the account
+        gets the fields that everything else works with.
+        """
+        for fields in (WEBHOOK_FIELDS, BASE_WEBHOOK_FIELDS):
+            try:
+                answer = self._call(
+                    "POST", f"{self.acc.graph_host}/{self.acc.graph_version}/{grant.ig_user_id}/subscribed_apps",
+                    params={"subscribed_fields": ",".join(fields)}, token=grant.access_token)
+            except ConnectError as exc:
+                if exc.code != "meta_error":
+                    break                       # Meta was not reached, which says nothing about the fields
+                continue
+            if answer.get("success") is not True:
+                break
+            with self.db.tx() as c:
+                Store.set_state(c, "connection_webhook_fields",
+                                {"connected_at": grant.connected_at, "fields": fields})
+            return replace(grant, subscribed_at=self.clock())
+        return grant
+
+    def _webhook_fields(self, grant: Grant | None) -> list[str] | None:
+        """The fields Meta accepted for this login; None when unknown."""
+        known = self.db.get_state("connection_webhook_fields")
+        return known["fields"] if grant and known and known["connected_at"] == grant.connected_at else None
+
+    # ------------------------------------------------------------------ login
+    @property
+    def redirect_uri(self) -> str:
+        return self.acc.public_url + CALLBACK_PATH
+
+    @property
+    def app_configured(self) -> bool:
+        return bool(self.acc.app_id and self._secrets.app_secret and (self.login == "facebook" or self.acc.public_url))
+
+    def _require_instagram(self) -> None:
+        if self.login != "instagram":
+            raise ConnectError(409, "login_not_supported",
+                               "This account uses a Facebook Login token from the credentials directory. "
+                               "Replace or remove the token there and restart the service.")
+
+    def start(self, token_id: int, *, erase_previous: bool = False) -> str:
+        """URL of Meta's consent screen. Its state is usable once, for 10 minutes, for the API token that asked.
+
+        ``erase_previous`` is the operator's consent to erase the data of another account if one signs in.
+        """
+        self._require_instagram()
+        if not self.app_configured:
+            raise ConnectError(409, "app_not_configured", PROBLEMS["app_not_configured"])
+        state = pysecrets.token_urlsafe(32)
+        now = self.clock()
+        with self.db.tx() as c:
+            states = {k: v for k, v in (self.db.get_state("oauth_states") or {}).items()
+                      if v["expires_at"] > now and v["token_id"] != token_id}
+            states[_digest(state)] = {"expires_at": now + STATE_TTL, "token_id": token_id,
+                                       "erase_previous": erase_previous}
+            newest = sorted(states.items(), key=lambda kv: kv[1]["expires_at"])[-MAX_STATES:]
+            Store.set_state(c, "oauth_states", dict(newest))
+        return AUTHORIZE_URL + "?" + urllib.parse.urlencode({
+            "client_id": self.acc.app_id, "redirect_uri": self.redirect_uri, "response_type": "code",
+            "scope": ",".join(SCOPES), "state": state})
+
+    def _consume_state(self, state: object) -> dict | None:
+        """What the login was started with, once per state, while it is fresh and the API token that asked for it is still a live admin token."""
+        if not isinstance(state, str) or not _STATE.fullmatch(state):
+            return None
+        with self.db.tx() as c:
+            states = self.db.get_state("oauth_states") or {}
+            entry = states.pop(_digest(state), None)
+            if entry is None:
+                return None
+            Store.set_state(c, "oauth_states", states)
+            row = c.execute("SELECT scopes FROM api_tokens WHERE id=? AND revoked_at IS NULL",
+                            (entry["token_id"],)).fetchone()
+        valid = entry["expires_at"] > self.clock() and row is not None and "admin" in json.loads(row["scopes"])
+        return entry if valid else None
+
+    def callback(self, query: dict[str, str]) -> Reply:
+        """The browser comes back from Instagram. Nothing is sent to Meta before the state has been accepted."""
+        if self.login != "instagram":
+            return Reply(404)
+        started = self._consume_state(query.get("state"))
+        if started is None:
+            return Reply(400, b"This login link is not valid any more. Open the panel and connect the account again.\n")
+        if "error" in query or "code" not in query:
+            return self._to_panel("connect_error=access_denied")
+        code = query["code"].removesuffix("#_")
+        try:
+            if not code.isascii() or not code.isprintable() or not 1 <= len(code) <= 2048:
+                raise ConnectError(400, "meta_error", "bad code")
+            with self._op:
+                self._connect(code, erase_previous=started.get("erase_previous") is True)
+        except ConnectError as exc:
+            log.warning("connecting the account failed: %s", exc.code)
+            return self._to_panel(f"connect_error={exc.code}")
+        except Exception as exc:
+            log.error("connecting the account failed: %s", type(exc).__name__)
+            return self._to_panel("connect_error=internal_error")
+        return self._to_panel("connected=1")
+
+    def _to_panel(self, result: str) -> Reply:
+        # Only configuration decides where the browser goes; nothing from the request is used.
+        return Reply(302, location=f"{self.acc.panel_url}/#/settings?{result}")
+
+    def _connect(self, code: str, *, erase_previous: bool) -> None:
+        now = self.clock()
+        short = self._call("POST", CODE_URL, form={
+            "client_id": self.acc.app_id, "client_secret": self._secrets.app_secret,
+            "grant_type": "authorization_code", "redirect_uri": self.redirect_uri, "code": code})
+        scopes = _scopes(short.get("permissions"))
+        if scopes and not set(SCOPES) <= set(scopes):
+            raise ConnectError(409, "missing_permissions", "Not every requested permission was granted")
+        long = self._call("GET", LONG_LIVED_URL, params={
+            "grant_type": "ig_exchange_token", "client_secret": self._secrets.app_secret,
+            "access_token": self._token_from(short)})
+        token, expires_at = self._token_from(long), self._expiry_from(long, now)
+        ig_user_id, username, ids = self._me(token)
+        self._check_owner(ig_user_id, username)
+        self._take_over_data(ig_user_id, erase=erase_previous)
+        grant = Grant(token, ig_user_id, username, _ids(*ids, short.get("user_id")), scopes, now, expires_at, now)
+        self._store(grant, renewed=True)
+        log.info("Instagram account connected")
+        subscribed = self._subscribe(grant)
+        if subscribed is not grant:
+            self._store(subscribed)
+
+    def _check_owner(self, ig_user_id: str, username: str) -> None:
+        """Only the expected account may be attached: the configured or current one, else the configured handle.
+
+        Another account can be connected after DELETE /connection, unless account.toml names one. What happens to the
+        data of the previous account is up to ``_take_over_data``.
+        """
+        stored = self._grant.ig_user_id if self._grant is not None else ""
+        expected = self.acc.ig_user_id or stored
+        if expected:
+            matches = expected == ig_user_id
+        else:
+            matches = not self.acc.username or self.acc.username.casefold() == username.casefold()
+        if not matches:
+            raise ConnectError(409, "account_mismatch", "A different Instagram account was signed in")
+
+    # ------------------------------------------------------------------ refresh and disconnect
+    def refresh(self) -> None:
+        """Extend the token for another 60 days now."""
+        self._require_instagram()
+        with self._op:
+            grant, now = self._grant, self.clock()
+            if grant is None:
+                raise ConnectError(409, "not_connected", PROBLEMS["not_connected"])
+            if grant.expires_at is not None and grant.expires_at <= now:
+                raise ConnectError(409, "token_expired", PROBLEMS["token_expired"])
+            if grant.issued_at is not None and now - grant.issued_at < REFRESH_MIN_AGE:
+                raise ConnectError(409, "token_too_new", "Meta refreshes a token only once it is 24 hours old")
+            try:
+                payload = self._call("GET", REFRESH_URL, params={
+                    "grant_type": "ig_refresh_token", "access_token": grant.access_token})
+                token, expires_at = self._token_from(payload), self._expiry_from(payload, now)
+                if not grant.ig_user_id or not grant.stored:
+                    ig_user_id, username, ids = self._me(token)
+                    self._check_owner(ig_user_id, username)
+                    self._take_over_data(ig_user_id)
+                    grant = replace(grant, ig_user_id=ig_user_id, username=username, user_ids=ids)
+            except ConnectError as exc:
+                with self.db.tx() as c:
+                    Store.set_state(c, "connection_refresh", {"failed_at": now, "code": exc.code})
+                    alerts.emit(c, "token_refresh_failed", now=now, cooldown=int(DAY))
+                raise
+            grant = replace(grant, access_token=token, issued_at=now, expires_at=expires_at, stored=True,
+                            connected_at=grant.connected_at or now)
+            self._store(grant, renewed=True)
+            if grant.subscribed_at is None:
+                subscribed = self._subscribe(grant)
+                if subscribed is not grant:
+                    self._store(subscribed)
+            log.info("access token refreshed")
+
+    def disconnect(self) -> None:
+        """Forget the token. A token in the credentials directory stays there but is not used until it is replaced."""
+        self._require_instagram()
+        self._drop()
+
+    def _drop(self) -> None:
+        with self._op:
+            self._path.unlink(missing_ok=True)
+            _sync_dir(self._path.parent)
+            self._damaged = self._foreign = False
+            former = self._grant
+            self._apply(None)
+            with self.db.tx() as c:
+                if former is not None:          # a data deletion request usually follows the deauthorization
+                    Store.set_state(c, "connection_former_ids", _ids(former.ig_user_id, *former.user_ids))
+                Store.set_state(c, "connection_ignored_fp", fingerprint(self._secrets.access_token))
+                Store.set_state(c, "token_blocked", False)
+                c.execute("DELETE FROM account_state WHERE key IN "
+                          "('connection_identity', 'connection_refresh', 'oauth_states')")
+                c.execute("DELETE FROM inbox WHERE processed_at IS NULL")
+            log.info("Instagram account disconnected")
+
+    # ------------------------------------------------------------------ worker side
+    def maintain(self) -> None:
+        """Called by the worker about once a minute; most calls only compare timestamps."""
+        if self.login != "instagram" or not self._op.acquire(blocking=False):
+            return                              # a login or a manual refresh is running
+        try:
+            grant, now = self._grant, self.clock()
+            if grant is None:
+                return
+            if not grant.stored:
+                self._identify(grant, now)
+                return
+            # An account connected by an older version still lacks the newer fields: it is subscribed once more.
+            if (grant.subscribed_at is None or self._webhook_fields(grant) is None) and now >= self._next_subscribe:
+                self._next_subscribe = now + 3600
+                subscribed = self._subscribe(grant)
+                if subscribed is not grant:
+                    self._store(subscribed)
+                    grant = subscribed
+            left = grant.expires_at - now
+            failed = self.db.get_state("connection_refresh") or {}
+            if (0 < left < REFRESH_BELOW and now - grant.issued_at > REFRESH_MIN_AGE
+                    and now - failed.get("failed_at", 0) >= REFRESH_RETRY):
+                try:
+                    self.refresh()
+                    return
+                except ConnectError as exc:
+                    log.warning("token refresh failed: %s", exc.code)
+            if left < EXPIRY_ALERT_BELOW:
+                with self.db.tx() as c:
+                    alerts.emit(c, "token_expiring", now=now, cooldown=int(DAY))
+        finally:
+            self._op.release()
+
+    def _identify(self, grant: Grant, now: float) -> None:
+        """Learn whose token the credentials directory holds: the ids for webhooks and for Meta's callbacks."""
+        fp = fingerprint(grant.access_token)
+        if (self.db.get_state("connection_identity") or {}).get("fp") == fp or now < self._next_lookup:
+            return
+        self._next_lookup = now + RETRY_LOOKUP
+        try:
+            ig_user_id, username, ids = self._me(grant.access_token)
+            self._check_owner(ig_user_id, username)
+            self._take_over_data(ig_user_id)
+        except ConnectError as exc:
+            self._foreign = exc.code == "previous_account_data"
+            log.warning("could not look up the connected account: %s", exc.code)
+            return
+        with self.db.tx() as c:
+            Store.set_state(c, "connection_identity",
+                            {"fp": fp, "ig_user_id": ig_user_id, "username": username, "user_ids": ids})
+        self._foreign = False
+        self._own_data(replace(grant, ig_user_id=ig_user_id, username=username))
+        self._apply(replace(grant, ig_user_id=ig_user_id, username=username, user_ids=ids))
+
+    # ------------------------------------------------------------------ Meta callbacks
+    def _signed(self, body: bytes) -> dict | None:
+        try:
+            form = urllib.parse.parse_qs(body.decode("ascii"), max_num_fields=10)
+        except ValueError:
+            return None
+        data = parse_signed_request(form.get("signed_request", [None])[0], self._secrets.signing_secrets)
+        if data is None:
+            log.warning("a Meta callback with a bad signature was rejected")
+            return None
+        user_id = data.get("user_id")
+        user_id = str(user_id) if type(user_id) in (str, int) else ""
+        issued_at = data.get("issued_at")
+        # Only the signed part identifies a request: the form around it can be changed by whoever resends it.
+        digest = hashlib.sha256(form["signed_request"][0].split(".")[1].encode()).hexdigest()
+        return {"digest": digest, "user_id": user_id if _USER_ID.fullmatch(user_id) else "",
+                "issued_at": issued_at if type(issued_at) in (int, float) else None}
+
+    def deauthorize(self, body: bytes) -> Reply:
+        """The owner removed the app from the account: Meta already revoked the token, the worker forgets it."""
+        data = self._signed(body)
+        if data is None or not data["user_id"]:
+            return Reply(403 if data is None else 400)
+        self._queue("deauthorize", data.pop("digest"), data)
+        return _json_reply({"ok": True})
+
+    def data_deletion(self, body: bytes) -> Reply:
+        if not self.acc.public_url:
+            log.error("a data deletion request needs public_url in account.toml")
+            return Reply(503)
+        data = self._signed(body)
+        if data is None or not data["user_id"]:
+            return Reply(403 if data is None else 400)
+        # Derived from the signed request, so a repeated delivery gets the same code and cannot be guessed.
+        code = hmac.new(self._secrets.app_secret.encode(), b"dmtrigger-deletion:" + data.pop("digest").encode(),
+                        hashlib.sha256).hexdigest()[:32]
+        self._queue("data_deletion", code, data)
+        return _json_reply({"url": f"{self.acc.public_url}{DELETION_STATUS_PATH}?code={code}",
+                            "confirmation_code": code})
+
+    def _queue(self, op: str, key: str, data: dict) -> None:
+        now, dedupe_key = self.clock(), f"meta:{op}:{key}"
+        with self.db.tx() as c:
+            if c.execute("SELECT 1 FROM jobs WHERE dedupe_key=?", (dedupe_key,)).fetchone():
+                return
+            enqueue(c, "meta_request", contact_id=None, dedupe_key=dedupe_key, due_at=now, now=now,
+                    params={"op": op, "key": key, **data})
+            if op == "data_deletion":
+                Store.set_state(c, f"meta_deletion:{key}", {"status": "pending", "requested_at": now})
+        self.wake()
+
+    def deletion_status(self, query: dict[str, str]) -> Reply:
+        code = query.get("code", "")
+        record = self.db.get_state(f"meta_deletion:{code}") if _CODE.fullmatch(code) else None
+        if record is None:
+            return Reply(404, b"There is no data deletion request with this code.\n")
+        text = {"pending": "Status: in progress. The data is being deleted.",
+                "done": "Status: completed. The data this service held for this request has been deleted.",
+                "not_found": "Status: completed. This service holds no data under the id in this request. If you have "
+                             "written to the account and want that erased, please message the account.",
+                "failed": "Status: delayed. The deletion hit an error and the operator of this service has been "
+                          "notified to complete it."}[record["status"]]
+        lines = [f"Data deletion request {code}", text, f"Received: {_utc(record['requested_at'])}"]
+        if record.get("finished_at"):
+            lines.append(f"Finished: {_utc(record['finished_at'])}")
+        return Reply(200, ("\n".join(lines) + "\n").encode("utf-8"))
+
+    def run_request(self) -> bool:
+        """Worker: one step of one queued Meta request. Every step can be repeated after a crash."""
+        now = self.clock()
+        job = self.db.q1("SELECT id, params, attempts FROM jobs WHERE kind='meta_request' AND status='pending' "
+                         "AND due_at<=? ORDER BY id LIMIT 1", (now,))
+        if job is None:
+            return False
+        params = json.loads(job["params"])
+        try:
+            if params["op"] == "deauthorize":
+                self._run_deauthorize(params, now)
+                result = "done"
+            else:
+                result = self._run_deletion(job["id"], params, now)
+        except Exception as exc:
+            log.error("Meta request %s failed: %s", job["id"], type(exc).__name__)
+            final = job["attempts"] + 1 >= REQUEST_ATTEMPTS
+            with self.db.tx() as c:
+                c.execute("UPDATE jobs SET attempts=attempts+1, due_at=?, status=?, result='exception', updated_at=? "
+                          "WHERE id=?", (now + 60 * 2 ** job["attempts"], "failed" if final else "pending", now, job["id"]))
+                if final:
+                    if params["op"] == "data_deletion":
+                        self._finish_deletion(c, params["key"], "failed", now)
+                    alerts.emit(c, "meta_request_failed", now=now)
+            return True
+        if result:
+            with self.db.tx() as c:             # the person's id is not kept once the work is done
+                c.execute("UPDATE jobs SET status='done', params='{}', result=NULL, updated_at=? WHERE id=?",
+                          (now, job["id"]))
+                if params["op"] == "data_deletion":
+                    self._finish_deletion(c, params["key"], result, now)
+        return True
+
+    def _finish_deletion(self, c, code: str, status: str, now: float) -> None:
+        record = self.db.get_state(f"meta_deletion:{code}") or {"requested_at": now}
+        Store.set_state(c, f"meta_deletion:{code}", {**record, "status": status, "finished_at": now})
+
+    def _is_owner(self, user_id: str) -> bool:
+        return self._grant is not None and user_id in (*self._grant.user_ids, self._grant.ig_user_id)
+
+    def _before_login(self, params: dict) -> bool:
+        connected_at, issued_at = self._grant.connected_at, params["issued_at"]
+        return bool(connected_at and issued_at and issued_at < connected_at - 60)
+
+    def _run_deauthorize(self, params: dict, now: float) -> None:
+        if not self._is_owner(params["user_id"]):
+            log.warning("Meta reported a deauthorization for an account that is not connected here")
+            return
+        if self._before_login(params):
+            return                              # late delivery: the owner has connected again since
+        self._drop()
+        with self.db.tx() as c:
+            alerts.emit(c, "meta_deauthorized", now=now)
+
+    def _run_deletion(self, job_id: int, params: dict, now: float) -> str | None:
+        """Someone who wrote to the account: that contact. The account owner: everything received for the account.
+
+        Returns the final status, or None while contacts are left for the next step.
+        """
+        if "after" not in params:
+            user_id = params["user_id"]
+            owner = self._is_owner(user_id)
+            connected = owner and not self._before_login(params)
+            if not owner and user_id not in (self.db.get_state("connection_former_ids") or ()):
+                return "done" if erase_contact(self.db, user_id, now=now) else "not_found"
+            # When this or another account has been connected since, only what is older than that connection is the owner's.
+            params = {**params, "after": ""}
+            if connected:
+                params["drop"] = self._grant.connected_at
+            with self.db.tx() as c:             # remembered before the connection, which proves ownership, is gone
+                c.execute("UPDATE jobs SET params=? WHERE id=?", (json.dumps(params), job_id))
+                if connected:
+                    alerts.emit(c, "meta_deauthorized", now=now)
+        grant = self._grant
+        if grant is not None and "drop" in params and params["drop"] == grant.connected_at:
+            self._drop()                        # also when an earlier attempt failed right before this
+            grant = None
+        if params.get("before") is None:        # the login may also have happened since the previous step
+            params["before"] = (grant.connected_at or params["issued_at"]) if grant else None
+        before = params["before"]
+        rows = self.db.q(f"SELECT igsid, :before IS NOT NULL AND {ACTIVE_SINCE} AS active FROM contacts "
+                         "WHERE igsid > :after ORDER BY igsid LIMIT :batch",
+                         {"before": before, "after": params["after"], "batch": ERASE_BATCH})
+        for row in rows:
+            try:
+                if row["active"]:
+                    forget_older(self.db, before, igsid=row["igsid"])
+                else:
+                    erase_contact(self.db, row["igsid"], now=now if before is None else before)
+            except ContactError:
+                log.error("a contact with a malformed id was skipped during deletion")
+        if rows:
+            params["after"] = rows[-1]["igsid"]
+            with self.db.tx() as c:
+                c.execute("UPDATE jobs SET params=? WHERE id=?", (json.dumps(params), job_id))
+            return None
+        with self.db.tx() as c:
+            c.execute("DELETE FROM inbox WHERE ? IS NULL OR received_at<?", (before, before))
+            c.execute("DELETE FROM account_state WHERE key='connection_former_ids'")
+            if self._grant is None:
+                c.execute("DELETE FROM account_state WHERE key='data_account'")
+        return "done"
+
+    # ------------------------------------------------------------------ status
+    def webhook_verified(self) -> None:
+        with self.db.tx() as c:
+            Store.set_state(c, "webhook_verified_at", self.clock())
+
+    def webhook_bad_signature(self) -> None:
+        self._bad_signature = True              # in memory: anybody can send garbage to a public address
+
+    def status(self) -> dict:
+        grant, now = self._grant, self.clock()
+        state = self.db.get_state
+        verified_at, last_event_at = state("webhook_verified_at"), state("webhook_last_event_at")
+        if last_event_at is None:
+            last_event_at = self.db.q1("SELECT MAX(received_at) t FROM inbox")["t"]
+        expires_at = grant.expires_at if grant else None
+        expired = expires_at is not None and expires_at <= now
+        blocked = bool(state("token_blocked"))
+        found = {
+            "app_not_configured": not self.app_configured,
+            "token_file_invalid": self._damaged,
+            "not_connected": grant is None and not self._damaged,
+            "token_rejected": grant is not None and blocked,
+            "token_expired": expired,
+            "token_expiring": expires_at is not None and 0 < expires_at - now < EXPIRY_ALERT_BELOW,
+            "token_refresh_failed": grant is not None and bool(state("connection_refresh")),
+            "token_expiry_unknown": self.login == "instagram" and grant is not None and not grant.stored,
+            "previous_account_data": self._foreign,
+            "webhook_not_subscribed": grant is not None and grant.stored and grant.subscribed_at is None,
+            "webhook_not_verified": self.login == "instagram" and verified_at is None and last_event_at is None,
+            "webhook_bad_signature": self._bad_signature and last_event_at is None,
+        }
+        return {
+            "connected": grant is not None and bool(grant.ig_user_id) and not blocked and not expired,
+            "login": self.login,
+            "username": (grant.username or None) if grant else None,
+            "ig_user_id": (grant.ig_user_id or None) if grant else None,
+            "previous_username": self.previous_username(),
+            "token_expires_at": expires_at,
+            "scopes": list(grant.scopes) if grant else [],
+            "webhook": {
+                "callback_url": self.acc.public_url + WEBHOOK_PATH if self.acc.public_url else None,
+                "verified_at": verified_at,
+                "last_event_at": last_event_at,
+                "fields": self._webhook_fields(grant),
+            },
+            "dry_run": self.acc.dry_run,
+            "app_configured": self.app_configured,
+            "problems": [{"code": code, "message": PROBLEMS[code]} for code, on in found.items() if on],
+        }
+
+    # ------------------------------------------------------------------ public listener
+    def local_path(self, path: str) -> str:
+        """Path below public_url, whether or not the reverse proxy strips the prefix."""
+        prefix = urllib.parse.urlsplit(self.acc.public_url).path
+        return path[len(prefix):] if prefix and path.startswith(prefix + "/") else path
+
+    def public_get(self, path: str, query: dict[str, str]) -> Reply | None:
+        handler = {CALLBACK_PATH: self.callback, DELETION_STATUS_PATH: self.deletion_status}.get(self.local_path(path))
+        return handler(query) if handler else None
+
+    def public_post(self, path: str):
+        """Handler for one of Meta's form callbacks, None for an ordinary webhook."""
+        return {DEAUTHORIZE_PATH: self.deauthorize, DELETION_PATH: self.data_deletion}.get(self.local_path(path))
+
+
+def _digest(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def _ids(*values: object) -> tuple[str, ...]:
+    found = [str(v) for v in values if type(v) in (str, int) and _USER_ID.fullmatch(str(v))]
+    return tuple(dict.fromkeys(found))
+
+
+def _scopes(value: object) -> tuple[str, ...]:
+    items = value.split(",") if isinstance(value, str) else value if isinstance(value, list) else []
+    return tuple(s.strip() for s in items if isinstance(s, str) and re.fullmatch(r"\s*[a-z_]{1,64}\s*", s))
+
+
+def _utc(at: float) -> str:
+    return datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def _json_reply(payload: dict) -> Reply:
+    return Reply(200, json.dumps(payload).encode("utf-8"), "application/json")

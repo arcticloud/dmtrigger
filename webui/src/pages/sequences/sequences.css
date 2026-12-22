@@ -1,0 +1,53 @@
+@import '../../ui/compose.css';
+.chain { display: flex; align-items: center; gap: 20px; padding: 16px 20px; }
+.chain + .chain { border-top: 1px solid var(--line); }
+.chain > a { flex: 1; min-width: 0; display: grid; gap: 1px; text-decoration: none; border-radius: var(--r-s); }
+.chain > a strong { font-weight: 600; }
+.chain > a:hover strong { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-strong); }
+.chain > a span { font-size: 13px; color: var(--text-2); }
+.chain__state { display: inline-block;  font-size: 13px; color: var(--text-2); }
+
+.sequence__alert { margin: -8px 0 22px; }
+.timeline { --axis: 15px; position: relative; display: grid; }
+.timeline > li { position: relative; padding-left: 50px; }
+.timeline > li::before { content: ''; position: absolute; left: var(--axis); top: 0; bottom: 0; width: 2px; background: var(--line-strong); }
+.timeline > li:first-child::before { top: 16px; }
+.timeline > li:last-child::before { bottom: 50%; }
+.timeline__dot { position: absolute; left: 11px; top: 50%; translate: 0 -50%; width: 10px; height: 10px; border-radius: 50%; background: var(--delay); box-shadow: 0 0 0 4px var(--bg); }
+.timeline__start .timeline__dot { left: 0; display: grid; place-items: center; width: 32px; height: 32px; background: color-mix(in srgb, var(--trigger) 20%, var(--bg)); color: var(--trigger); }
+.timeline__start { display: flex; align-items: center; min-height: 32px; }
+.timeline__pause { padding-block: 16px; }
+.timeline__add { display: flex; align-items: center; gap: 14px; padding-top: 18px; flex-wrap: wrap; }
+.timeline__add .timeline__dot { top: calc(50% + 9px); background: var(--end); }
+.timeline__add::before { height: calc(50% + 9px); bottom: auto !important; }
+.pause { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pause .input { width: 72px; min-height: 34px; padding-block: 5px; }
+.pause select.input { width: 118px; }
+.step { display: grid; gap: 12px; padding: 12px 18px 18px; }
+.step > header { display: flex; align-items: center; gap: 2px; margin-right: -8px; }
+.step h2 { flex: 1; font-size: 15px; font-weight: 600; }
+
+.sources { display: grid; justify-items: start; gap: 8px; margin-top: 18px; padding-top: 20px; border-top: 1px solid var(--line); }
+.sources h2 { font-size: 15px; font-weight: 600; }
+.sources h3 { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 14px; font-weight: 550; }
+.sources h3 svg { color: var(--text-3); }
+.sources p { color: var(--text-2); font-size: 13px; }
+
+.people { display: grid; gap: 2px; min-height: 260px; max-height: 380px; align-content: start; margin: 0 -10px; overflow-y: auto; }
+.people__item { padding: 7px 10px; border: 0; border-radius: var(--r-m); background: none; text-align: left; }
+.people__item:hover { background: var(--surface-2); }
+.verdict__who { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.verdict__title { font-size: 15px; font-weight: 600; }
+.verdict { margin-top: 10px; }
+.verdict li { display: grid; grid-template-columns: 124px minmax(0, 1fr); gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); }
+.verdict li > span:first-child { color: var(--text-2); }
+.verdict li > span:last-child { display: grid; min-width: 0; }
+.verdict small { font-size: 12.5px; color: var(--warn); }
+.verdict__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+@media (max-width: 760px) {
+  .chain { flex-wrap: wrap; gap: 12px; padding: 14px 16px; }
+  .chain > a { flex-basis: 100%; }
+  .timeline > li { padding-left: 40px; }
+  .step { padding: 10px 14px 16px; }
+}

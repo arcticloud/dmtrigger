@@ -1,0 +1,50 @@
+services:
+  dmtrigger:
+    build: .
+    image: dmtrigger
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    pids_limit: 256
+    mem_limit: 512m
+    tmpfs:
+      - /tmp
+      - /run/dmtrigger:uid=10001,gid=10001,mode=0700
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: '5'}
+    ports:
+      - '127.0.0.1:8701:8701'
+      - '127.0.0.1:8702:8702'
+    environment:
+      STATE_DIRECTORY: /var/lib/dmtrigger
+      RUNTIME_DIRECTORY: /run/dmtrigger
+    volumes:
+      - type: bind
+        source: ./account.toml
+        target: /etc/dmtrigger/account.toml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./credentials
+        target: /etc/dmtrigger/secrets
+        read_only: true
+        bind:
+          create_host_path: false
+      - dmtrigger-state:/var/lib/dmtrigger
+
+  # docker compose run --rm init    writes account.toml and credentials/ next to this file
+  init:
+    build: .
+    image: dmtrigger
+    profiles: [setup]
+    user: '0:0'
+    network_mode: none
+    command: [init, --docker, --dir, /setup]
+    volumes:
+      - .:/setup
+
+volumes:
+  dmtrigger-state:

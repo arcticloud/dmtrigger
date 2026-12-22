@@ -1,0 +1,11 @@
+# One file per Instagram account. No secrets here: they live in /etc/dmtrigger/secrets/<name>/.
+# "dmtrigger init" writes this file for you.
+name = "example"
+login = "instagram"
+app_id = "1234567890123456"
+public_url = "https://bot.example.com"
+listen_port = 8701
+dry_run = true
+
+[control]
+port = 8702

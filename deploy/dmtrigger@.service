@@ -1,0 +1,57 @@
+[Unit]
+Description=dmtrigger Instagram code words for %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# every account runs as its own throw-away user with its own state, runtime dir and credentials
+DynamicUser=yes
+StateDirectory=dmtrigger/%i
+StateDirectoryMode=0700
+RuntimeDirectory=dmtrigger/%i
+RuntimeDirectoryMode=0711
+# let the video bot (user reels) reach admin.sock: traverse-only runtime dir + group-shared socket
+SupplementaryGroups=reels
+Environment=DMTRIGGER_ADMIN_GROUP=reels
+LoadCredential=access_token:/etc/dmtrigger/secrets/%i/access_token
+LoadCredential=app_secret:/etc/dmtrigger/secrets/%i/app_secret
+LoadCredential=verify_token:/etc/dmtrigger/secrets/%i/verify_token
+ExecStart=/usr/bin/python3 -I /opt/dmtrigger/bin/dmtrigger-run serve --account /etc/dmtrigger/%i.toml
+Restart=always
+RestartSec=5
+
+# hardening
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+# chgrp of the admin socket to DMTRIGGER_ADMIN_GROUP (@chown sits inside @privileged)
+SystemCallFilter=chown fchown fchownat lchown
+UMask=0077
+MemoryMax=256M
+# control API (64) + webhook (32) connections, worker and stream threads
+TasksMax=128
+
+[Install]
+WantedBy=multi-user.target

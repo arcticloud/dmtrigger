@@ -1,0 +1,68 @@
+# Security
+
+## How to report a problem
+
+Open the **Security** tab of this repository on GitHub and choose **Report a vulnerability**, or go straight to
+[the private form](../../security/advisories/new). Only the maintainers can read the report. Please do not open a public
+issue for a problem that could be used against running servers.
+
+Write which version or commit you used, what an attacker can do, and how to repeat it. A failing test or a short script
+helps most. Test on your own server with your own Instagram account, and remove tokens, message texts and other people's
+ids from the report.
+
+We publish the fix together with an advisory and name you in it if you want that.
+
+## Supported versions
+
+| Version | Security fixes |
+|---|---|
+| The latest release and the `main` branch | Yes |
+| Older releases | No, please update |
+
+## What DMtrigger defends against
+
+DMtrigger has two network listeners. Port 8701 receives webhooks and callbacks from Meta and is reachable from the internet.
+Port 8702 serves the panel and its API and is meant for the operator.
+
+| Who | What they may do | What DMtrigger does about the rest |
+|---|---|---|
+| Anybody on the internet | Reach port 8701 through the HTTPS proxy | A webhook or a form without a valid Meta signature is rejected before its content is parsed. Request size, header time and the number of connections are limited. |
+| A person who writes or comments on Instagram | Send any text and tap buttons | A button works only for the person who received it. One person can start at most 30 automatic flow runs an hour, and a flow stops after 20 messages without an answer. STOP and a human takeover are checked again right before each message. |
+| A website open in the operator's browser | Nothing | The API needs a bearer token and does not use cookies. Other origins are refused unless they are listed in the settings, and the panel cannot be put into a frame. |
+| Somebody with an API token | What the scope of the token allows: `read`, `write` or `admin` | Tokens are stored as hashes and can be revoked one by one. |
+| The author of a flow | Send messages, and make HTTPS requests to the hosts in `http_hosts` | Every other host is refused, and so are private addresses and redirects. |
+
+These parties are trusted completely:
+
+- root and the user that runs the service, because they can read the database and the credentials;
+- everybody who can open the admin socket, because it can create an `admin` token without a password;
+- Meta, and your HTTPS proxy, which sees all requests in clear text.
+
+The database is not encrypted. [PRIVACY.md](PRIVACY.md) lists what it contains.
+
+## How to run it safely
+
+1. **Put an HTTPS proxy in front of port 8701.** Both ports listen on `127.0.0.1` by default. Keep that setting and let
+   Caddy, nginx or a similar server handle TLS. [docs/meta-setup.md](docs/meta-setup.md) has a working Caddy example.
+2. **Keep the panel off the public internet.** Open it through an SSH tunnel and then visit <http://127.0.0.1:8702>:
+
+   ```
+   ssh -L 8702:127.0.0.1:8702 you@your-server
+   ```
+
+   A VPN such as WireGuard or Tailscale works as well. If the panel must have a public address, serve it over HTTPS and
+   add a login of its own in the proxy, for example Authelia, Cloudflare Access or client certificates. HTTP basic
+   authentication does not work here, because the panel already uses the `Authorization` header for its token.
+3. **Give every program its own token with the smallest scope.** A dashboard needs `read`. Revoke tokens that nobody
+   uses. The panel keeps its token in the browser tab until the tab is closed, so do not sign in on a shared computer.
+4. **Protect the credentials.** `credentials/` and the state directory should be readable only by the user of the
+   service. `dmtrigger init` and the systemd unit set this up. Never commit these files. If the app secret leaks, reset it in
+   the Meta dashboard, because whoever has it can forge webhooks and deletion requests.
+5. **Treat the admin socket like the root password of DMtrigger.** Everybody who can open it has full control and can create
+   `admin` tokens. This is intended, because the first token has to come from somewhere. On systemd the socket is open
+   to root, to the service and to the group in `DMTRIGGER_ADMIN_GROUP`. Add only people and programs that you trust with
+   everything, or remove that line from the unit if you do not need the group.
+6. **Keep `http_hosts` short** and list only servers that you control or trust.
+7. **Use the supplied Docker or systemd files.** They run DMtrigger without root, with a read-only file system and with limits
+   for memory and processes.
+8. **Encrypt backups and update regularly.** A backup contains private conversations and the access token.

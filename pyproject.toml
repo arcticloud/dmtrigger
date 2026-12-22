@@ -1,0 +1,24 @@
+[project]
+name = "dmtrigger"
+version = "0.1.0"
+description = "Self-hosted Instagram comment-keyword -> DM bot, one instance per account"
+license = { text = "AGPL-3.0-only" }
+requires-python = ">=3.12"
+dependencies = []          # runtime is stdlib only: smallest supply chain for the security review
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+dmtrigger = "dmtrigger.cli:main"
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

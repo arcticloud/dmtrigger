@@ -1,0 +1,11 @@
+.chart__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.chart__head h3 { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
+.chart__key { width: 10px; height: 10px; border-radius: 3px; }
+.chart__plot { position: relative; }
+.chart__plot svg { display: block; border-radius: var(--r-s); touch-action: pan-y; }
+.chart__plot text { font: 450 12px var(--font); fill: var(--text-3); font-variant-numeric: tabular-nums; }
+.chart__none { position: absolute; inset: 0 0 28px; display: grid; place-items: center; color: var(--text-3); pointer-events: none; }
+.chart__tip { position: absolute; display: grid; padding: 7px 11px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow-2); white-space: nowrap; translate: -50% 0; pointer-events: none; font-size: 12.5px; color: var(--text-2); }
+.chart__tip strong { font-size: 16px; font-weight: 620; color: var(--text); }
+.chart__table { max-height: 300px; overflow-y: auto; }
+.chart__table th { position: sticky; top: 0; background: var(--surface); }

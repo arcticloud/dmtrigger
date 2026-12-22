@@ -1,0 +1,273 @@
+"""Real erasure of one person (``DELETE /contacts/{id}?erase=true``, Meta data deletion).
+
+Profile, consent, tags, fields, thread, messages, notes, runs and subscriptions are
+deleted. Rows that carry aggregate numbers (events, jobs, sends, legacy flows, arrivals)
+stay without anything that points at the person. Deleting them would also let SQLite give
+their ids to new rows while a send in flight or an event stream still holds the old id.
+
+``erased_contacts`` keeps a hash of the numeric id with the time of erasure: webhook
+deliveries and polled comments from before it are ignored, and an earlier STOP is restored
+if the person writes again.
+
+Freed space is zeroed (``secure_delete``) and the WAL is truncated. Fragments of old rows may
+still sit in the unused part of a database page until SQLite reuses it or runs VACUUM.
+"""
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from . import analytics
+from .contacts import _NONTERMINAL_FLOW_STATES, _check_id, contact_hash
+from .store import Store
+
+
+def erase_contact(db: Store, igsid: str, *, now: float) -> bool:
+    """Erase everything stored about the person; False when nothing was stored."""
+    igsid = _check_id(igsid)
+    with db.tx() as c:
+        erased = _erase(c, igsid, now)
+    if erased:
+        db.q("PRAGMA wal_checkpoint(TRUNCATE)")
+    return erased
+
+
+def has_account_data(db: Store) -> bool:
+    return db.q1("SELECT 1 FROM contacts UNION ALL SELECT 1 FROM events "
+                 "WHERE type NOT IN ('owner_alert', 'account_changed') LIMIT 1") is not None
+
+
+def erase_account(db: Store, *, now: float) -> None:
+    """Another Instagram account takes over: drop the people, conversations and numbers of the previous one.
+
+    Ids of people are valid for one account only. Words, flows, tags, fields, segments, sequences and the texts of
+    broadcasts stay. A STOP stays as a hash, in case the previous account comes back.
+    """
+    with db.tx() as c:
+        stopped = c.execute("SELECT contact_id FROM contact_optins WHERE optin = 'out'").fetchall()
+        c.executemany(
+            "INSERT INTO erased_contacts (id_hash, erased_at, opted_out) VALUES (?, ?, 1) "
+            "ON CONFLICT(id_hash) DO UPDATE SET erased_at = excluded.erased_at, opted_out = 1",
+            [(contact_hash(igsid), now) for (igsid,) in stopped],
+        )
+        # the newest event keeps the ids growing, so that an open event stream does not miss the next ones
+        marker = analytics.record(c, "account_changed", at=now)
+        c.execute("DELETE FROM events WHERE id <> ?", (marker,))
+        # a send in flight keeps a bare row with the mark that stops retries and successors (see _scrub_jobs)
+        c.execute("UPDATE jobs SET contact_id = NULL, run_id = NULL, flow_id = NULL, params = '{}', "
+                  "dedupe_key = 'erased:' || id, result = 'contact opted out' "
+                  "WHERE status = 'sending' AND kind <> 'meta_request'")
+        c.execute("DELETE FROM jobs WHERE status <> 'sending' AND kind <> 'meta_request'")
+        for table in ("run_buttons", "flow_runs", "sequence_subscriptions", "messages", "thread_notes", "threads",
+                      "contact_tags", "contact_fields", "contact_optins", "contact_arrivals", "contacts", "sends",
+                      "comment_claims", "flows", "seen_events", "inbox", "media_home"):
+            c.execute(f"DELETE FROM {table}")
+        c.execute("UPDATE broadcasts SET status = 'cancelled', finished_at = ? "
+                  "WHERE status IN ('scheduled', 'running', 'paused')", (now,))
+        c.execute("DELETE FROM account_state WHERE key IN "
+                  "('refusals', 'pause_private_until', 'catchup_next_due', 'connection_former_ids', 'data_account')")
+    db.q("PRAGMA wal_checkpoint(TRUNCATE)")
+
+
+def forget_older(db: Store, before: float, *, igsid: str | None = None) -> None:
+    """Remove what people wrote and did before that moment; for one person with ``igsid``.
+
+    Rows behind the statistics stay without the person, like in an erasure. Unfinished runs and queued messages stay.
+    A conversation that is still active keeps its last message, except when one person is cleaned completely.
+    """
+    person = "" if igsid is None else " AND contact_id = :igsid"
+    threads = "" if igsid is None else " AND thread_id IN (SELECT id FROM threads WHERE contact_id = :igsid)"
+    active = "thread_id IN (SELECT id FROM threads WHERE updated_at >= :before)"
+    last = f" AND NOT ({active} AND id = (SELECT MAX(id) FROM messages n WHERE n.thread_id = messages.thread_id))"
+    notes = f" AND NOT {active}"
+    # the post is what "once per person and post" compares with
+    run_data = ("json_object('event', json_object('media_id', "
+                "CASE WHEN json_valid(data) THEN json_extract(data, '$.event.media_id') END))")
+    changed = False
+    for table, where, change in (
+        ("messages", "created_at < :before AND status <> 'queued'" + (threads or last), "DELETE FROM messages"),
+        ("thread_notes", "created_at < :before" + (threads or notes), "DELETE FROM thread_notes"),
+        ("events", "at < :before AND contact_id IS NOT NULL" + person,
+         "UPDATE events SET contact_id = NULL, event_key = NULL, meta = '{}'"),
+        ("jobs", "updated_at < :before AND status NOT IN ('pending', 'sending') AND params <> '{}' "
+         "AND kind NOT IN ('broadcast_fanout', 'meta_request')" + (
+             person and " AND (contact_id = :igsid OR flow_id IN (SELECT id FROM flows WHERE igsid = :igsid))"),
+         "UPDATE jobs SET params = '{}'"),
+        ("flow_runs", "updated_at < :before AND state IN ('done', 'failed', 'cancelled') "
+         f"AND data <> {run_data}" + person, f"UPDATE flow_runs SET data = {run_data}"),
+    ):
+        done = 0
+        while True:                                  # short transactions: webhooks are stored in between
+            with db.tx() as c:
+                ids = c.execute(f"SELECT id FROM {table} WHERE id > :done AND {where} ORDER BY id LIMIT 500",
+                                {"done": done, "before": before, "igsid": igsid}).fetchall()
+                c.executemany(f"{change} WHERE id = ?", [(row[0],) for row in ids])
+            if not ids:
+                break
+            done, changed = ids[-1][0], True
+    if changed:
+        db.q("PRAGMA wal_checkpoint(TRUNCATE)")
+
+
+def _erase(c: Any, igsid: str, now: float) -> bool:
+    opted_out = c.execute(
+        "SELECT 1 FROM contact_optins WHERE contact_id = ? AND optin = 'out'", (igsid,)
+    ).fetchone() is not None
+    touched = _scrub_jobs(c, igsid, now)             # first: it finds jobs through runs, flows and events
+    touched += _scrub_events(c, igsid)
+    touched += _delete_profile(c, igsid)
+    touched += _scrub_legacy(c, igsid, now)
+    touched += _scrub_inbox(c, igsid)
+    if not touched:
+        return False
+    c.execute(
+        "INSERT INTO erased_contacts (id_hash, erased_at, opted_out) VALUES (?, ?, ?) "
+        "ON CONFLICT(id_hash) DO UPDATE SET erased_at = excluded.erased_at, "
+        "opted_out = MAX(erased_contacts.opted_out, excluded.opted_out)",
+        (contact_hash(igsid), now, int(opted_out)),
+    )
+    return True
+
+
+def _scrub_jobs(c: Any, igsid: str, now: float) -> int:
+    """Cancel pending work and leave every job as a bare status.
+
+    A job already being sent keeps the marker that stops retries and successors.
+    """
+    rows = c.execute(
+        "SELECT id, dedupe_key, status FROM jobs WHERE contact_id = ? "
+        "OR flow_id IN (SELECT id FROM flows WHERE igsid = ?) "
+        "OR dedupe_key IN (SELECT 'owner_alert:' || id FROM events "
+        "                  WHERE contact_id = ? AND type = 'owner_alert')",
+        (igsid, igsid, igsid),
+    ).fetchall()
+    for job_id, dedupe_key, status in rows:
+        key = f"erased:{job_id}"
+        if dedupe_key.startswith("broadcast:"):
+            # the prefix is how broadcast stats find their recipients
+            key = dedupe_key.rpartition(":")[0] + f":erased-{job_id}"
+        c.execute(
+            "UPDATE jobs SET contact_id = NULL, run_id = NULL, params = '{}', dedupe_key = ?, "
+            "status = ?, result = ?, updated_at = ? WHERE id = ?",
+            (key, "cancelled" if status == "pending" else status,
+             "contact opted out" if status == "sending" else None, now, job_id),
+        )
+    return len(rows) + _scrub_fanout_cursors(c, igsid)
+
+
+def _scrub_fanout_cursors(c: Any, igsid: str) -> int:
+    """A fan-out page may continue after this person: continue after their predecessor."""
+    rows = c.execute(
+        "SELECT j.id, j.params, b.id FROM broadcasts b "
+        "JOIN jobs j ON j.dedupe_key = 'broadcast:' || b.id || ':fanout:' || ?",
+        (igsid,),
+    ).fetchall()
+    if not rows:
+        return 0
+    previous = c.execute("SELECT MAX(igsid) FROM contacts WHERE igsid < ?", (igsid,)).fetchone()[0]
+    for job_id, params, broadcast_id in rows:
+        c.execute(
+            "UPDATE jobs SET params = ?, dedupe_key = ? WHERE id = ?",
+            (json.dumps({**json.loads(params), "cursor": previous}, sort_keys=True, separators=(",", ":")),
+             f"broadcast:{broadcast_id}:fanout:erased-{job_id}", job_id),
+        )
+    return len(rows)
+
+
+def _scrub_events(c: Any, igsid: str) -> int:
+    return c.execute(
+        "UPDATE events SET contact_id = NULL, event_key = NULL, meta = '{}' WHERE contact_id = ?", (igsid,)
+    ).rowcount
+
+
+def _delete_profile(c: Any, igsid: str) -> int:
+    runs = "(SELECT id FROM flow_runs WHERE contact_id = ?)"
+    thread = "(SELECT id FROM threads WHERE contact_id = ?)"
+    deleted = 0
+    for statement in (
+        f"DELETE FROM run_buttons WHERE run_id IN {runs}",
+        "DELETE FROM flow_runs WHERE contact_id = ?",
+        "DELETE FROM sequence_subscriptions WHERE contact_id = ?",
+        f"DELETE FROM messages WHERE thread_id IN {thread}",
+        f"DELETE FROM thread_notes WHERE thread_id IN {thread}",
+        "DELETE FROM threads WHERE contact_id = ?",
+        "DELETE FROM contact_tags WHERE contact_id = ?",
+        "DELETE FROM contact_fields WHERE contact_id = ?",
+        "DELETE FROM contact_optins WHERE contact_id = ?",
+        "DELETE FROM contacts WHERE igsid = ?",
+        "UPDATE contact_arrivals SET contact_id = NULL WHERE contact_id = ?",
+    ):
+        deleted += c.execute(statement, (igsid,)).rowcount
+    return deleted
+
+
+def _scrub_legacy(c: Any, igsid: str, now: float) -> int:
+    live = _NONTERMINAL_FLOW_STATES
+    touched = c.execute(
+        "UPDATE flows SET igsid = '', username = NULL, comment_id = NULL, nonce = '', updated_at = ?, "
+        f"state = CASE WHEN state IN ({','.join('?' * len(live))}) THEN 'cancelled' ELSE state END "
+        "WHERE igsid = ?",
+        (now, *live, igsid),
+    ).rowcount
+    touched += c.execute("UPDATE sends SET igsid = NULL WHERE igsid = ?", (igsid,)).rowcount
+    touched += c.execute("DELETE FROM comment_claims WHERE igsid = ?", (igsid,)).rowcount
+    # a press without a message id is remembered as pb:<id>:<payload>:<time>
+    touched += c.execute(
+        "DELETE FROM seen_events WHERE key >= ? AND key < ?", (f"pb:{igsid}:", f"pb:{igsid};")
+    ).rowcount
+    row = c.execute("SELECT value FROM account_state WHERE key = 'refusals'").fetchone()
+    refusals = json.loads(row[0]) if row else []
+    if any(item[1] == igsid for item in refusals):
+        # still one distinct person for the block detector
+        Store.set_state(c, "refusals", [[at, "erased" if who == igsid else who] for at, who in refusals])
+        touched += 1
+    return touched
+
+
+def _mentions(value: Any, igsid: str) -> bool:
+    if isinstance(value, dict):
+        return any(_mentions(item, igsid) for item in value.values())
+    if isinstance(value, list):
+        return any(_mentions(item, igsid) for item in value)
+    return type(value) in (str, int) and str(value) == igsid
+
+
+def _without_person(body: bytes, igsid: str) -> bytes | None:
+    """Drop the person's items from a webhook body that may carry other people's too.
+
+    None when the id only looked present, for example inside a longer number.
+    """
+    try:
+        envelope = json.loads(body)
+    except (ValueError, RecursionError):
+        return b"{}"
+    if not _mentions(envelope, igsid):
+        return None
+    entries = envelope.get("entry") if isinstance(envelope, dict) else None
+    if not isinstance(entries, list):
+        return b"{}"
+    kept = []
+    for entry in entries:
+        if isinstance(entry, dict):
+            entry = {
+                key: [item for item in value if not _mentions(item, igsid)] if isinstance(value, list) else value
+                for key, value in entry.items()
+            }
+        if not _mentions(entry, igsid):
+            kept.append(entry)
+    cleaned = {**envelope, "entry": kept}
+    if _mentions(cleaned, igsid):
+        return b"{}"
+    return json.dumps(cleaned, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "surrogatepass")
+
+
+def _scrub_inbox(c: Any, igsid: str) -> int:
+    """Rewrite bodies in place: the digest still recognises a repeated delivery."""
+    rows = c.execute("SELECT id, body FROM inbox WHERE instr(body, CAST(? AS BLOB))", (igsid,)).fetchall()
+    changed = 0
+    for row_id, body in rows:
+        cleaned = _without_person(bytes(body), igsid)
+        if cleaned is not None:
+            c.execute("UPDATE inbox SET body = ? WHERE id = ?", (cleaned, row_id))
+            changed += 1
+    return changed

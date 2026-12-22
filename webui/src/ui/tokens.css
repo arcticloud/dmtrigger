@@ -1,0 +1,78 @@
+/* Neutral interface, colour carries meaning: every hue below belongs to one kind of step. */
+:root {
+  color-scheme: dark;
+  --canvas: #101113;
+  --bg: #141518;
+  --surface: #1b1c20;
+  --surface-2: #232529;
+  --surface-3: #2d2f35;
+  --line: #2a2c31;
+  --line-strong: #3b3e45;
+  --text: #f1f0ec;
+  --text-2: #b4b5ba;
+  --text-3: #85878f;
+  --primary: #f1f0ec;
+  --primary-hover: #ffffff;
+  --on-primary: #16171a;
+  --focus: #7fb2ff;
+
+  --trigger: #f5b83d;
+  --message: #5ea2ff;
+  --question: #ff8f6b;
+  --logic: #b99cff;
+  --delay: #4fcbbd;
+  --action: #7fd069;
+  --end: #8d9099;
+
+  --ok: #6fce7d;
+  --warn: #f5b83d;
+  --danger: #ff7a70;
+
+  --shadow-1: 0 1px 2px rgb(0 0 0 / .35);
+  --shadow-2: 0 10px 30px -8px rgb(0 0 0 / .55), 0 2px 6px rgb(0 0 0 / .3);
+  --shadow-3: 0 28px 80px -16px rgb(0 0 0 / .7), 0 4px 14px rgb(0 0 0 / .35);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --canvas: #e9ebee;
+  --bg: #f3f4f6;
+  --surface: #ffffff;
+  --surface-2: #f1f2f4;
+  --surface-3: #e4e6ea;
+  --line: #e0e2e6;
+  --line-strong: #c6c9d0;
+  --text: #17181b;
+  --text-2: #4d5058;
+  --text-3: #696c75;
+  --primary: #17181b;
+  --primary-hover: #000000;
+  --on-primary: #ffffff;
+  --focus: #2166d6;
+
+  --trigger: #a86a00;
+  --message: #1f6fe0;
+  --question: #cf4a1f;
+  --logic: #7a4fe0;
+  --delay: #0c8577;
+  --action: #35801f;
+  --end: #696c75;
+
+  --ok: #24803a;
+  --warn: #a86a00;
+  --danger: #c93a30;
+
+  --shadow-1: 0 1px 2px rgb(20 22 28 / .08);
+  --shadow-2: 0 10px 28px -10px rgb(20 22 28 / .22), 0 1px 4px rgb(20 22 28 / .08);
+  --shadow-3: 0 28px 70px -18px rgb(20 22 28 / .32), 0 3px 12px rgb(20 22 28 / .1);
+}
+
+:root {
+  --font: 'Onest Variable', system-ui, sans-serif;
+  --mono: ui-monospace, 'Cascadia Code', 'SF Mono', Consolas, monospace;
+  --r-s: 8px;
+  --r-m: 12px;
+  --r-l: 18px;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --rail: 76px;
+}

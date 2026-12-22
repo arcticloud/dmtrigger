@@ -1,0 +1,25 @@
+.activity { border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); overflow: hidden; }
+.activity[data-stale] .activity__chart, .activity[data-stale] strong { opacity: .55; }
+.activity strong, .activity__chart { transition: opacity .2s; }
+.activity__tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-bottom: 1px solid var(--line); }
+.activity__tiles[data-count='4'] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.activity__tile { position: relative; display: grid; align-content: start; gap: 2px; padding: 16px 20px 15px; border: 0; border-right: 1px solid var(--line); background: none; text-align: left; color: var(--text-2); transition: background .15s; }
+.activity__tile:last-child { border-right: 0; }
+.activity__tile:disabled { cursor: default; }
+.activity__tile:not(:disabled):hover { background: var(--surface-2); }
+.activity__tile:focus-visible { outline-offset: -3px; border-radius: var(--r-m); }
+.activity__tile span { font-size: 13px; }
+.activity__tile strong { font-size: 30px; font-weight: 620; letter-spacing: -.02em; line-height: 1.2; color: var(--text); }
+.activity__tile small { min-height: 18px; font-size: 12.5px; color: var(--text-3); }
+.activity__tile small svg { vertical-align: -2px; margin-right: 3px; }
+.activity__tile small[data-up] svg { color: var(--ok); }
+.activity__tile:not(:disabled)[aria-pressed='true']::after { content: ''; position: absolute; inset: auto 20px -1px; height: 2px; border-radius: 1px; background: var(--series); }
+.activity__chart { padding: 14px 20px 14px; }
+@media (max-width: 760px) {
+  .activity__tiles, .activity__tiles[data-count='4'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .activity__tile { padding: 13px 16px; border-bottom: 1px solid var(--line); }
+  .activity__tile:nth-child(2n) { border-right: 0; }
+  .activity__tile:nth-last-child(-n+2):nth-child(2n+1), .activity__tile:nth-last-child(-n+2):nth-child(2n+1) ~ .activity__tile { border-bottom: 0; }
+  .activity__tile strong { font-size: 25px; }
+  .activity__chart { padding: 12px 14px; }
+}

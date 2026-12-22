@@ -1,0 +1,31 @@
+/* Two-column form with a live preview, used by broadcasts and sequences. */
+.back { display: inline-flex; align-items: center; gap: 6px; margin: -8px 0 14px -4px; padding: 4px; border-radius: 6px; color: var(--text-2); font-size: 13px; font-weight: 550; text-decoration: none; }
+.back:hover { color: var(--text); }
+.compose-head { display: flex; align-items: center; gap: 10px 12px; margin-bottom: 26px; }
+.compose-head__title { font-size: 26px; font-weight: 620; letter-spacing: -.02em; line-height: 1.2; overflow-wrap: anywhere; }
+.compose-head__space { flex: 1; }
+.compose-head__state { flex: none; font-size: 13px; color: var(--text-3); }
+.compose-head__state[data-bad] { color: var(--danger); }
+.title-input.input { flex: 1; min-width: 0; margin-left: -10px; padding: 4px 10px; border-color: transparent; background: none; font-size: 26px; font-weight: 620; letter-spacing: -.02em; text-overflow: ellipsis; }
+.title-input.input:hover { border-color: var(--line-strong); }
+.title-input.input:focus { border-color: var(--focus); background: var(--bg); }
+.compose { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 56px; align-items: start; }
+.compose__side { position: sticky; top: 24px; display: grid; gap: 10px; }
+.compose__side > h2 { font-size: 13px; font-weight: 550; color: var(--text-2); }
+.summary { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 14px 16px; }
+.summary dt { color: var(--text-3); }
+.summary dd { overflow-wrap: anywhere; }
+.summary dd > span { display: block; font-size: 13px; color: var(--text-3); }
+.summary .chat__body { min-height: 0; max-height: 260px; }
+@media (max-width: 980px) { .compose { grid-template-columns: minmax(0, 1fr); gap: 36px; } .compose__side { position: static; } }
+@media (max-width: 760px) {
+  .compose-head { flex-wrap: wrap; }
+  .title-input.input { flex-basis: 100%; font-size: 22px; }
+  .compose-head__title { flex-basis: 100%; font-size: 22px; }
+  .compose-head:has(> .btn:nth-of-type(3)) > .btn > svg { display: none; }
+  .compose-head__title:has(+ .badge) { flex: 0 1 auto; }
+  .badge + .compose-head__space { flex-basis: 100%; margin-bottom: -10px; }
+  .compose-head__state { flex: 1; }
+  .summary { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .summary dd { margin-bottom: 12px; }
+}
