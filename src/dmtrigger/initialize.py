@@ -87,6 +87,8 @@ def _account_toml(v: dict, root: Path, container: bool) -> str:
     lines.append(f'listen_host = "{"0.0.0.0" if container else "127.0.0.1"}"')
     lines.append("listen_port = 8701")
     lines.append(f"dry_run = {str(v['dry_run']).lower()}")
+    lines.append('# One line "Answered by DM Trigger" under the first message a person gets. false turns it off.')
+    lines.append("signature = true")
     if not container:                        # systemd and Docker set these directories through the environment
         for key, folder in (("state_dir", "state"), ("runtime_dir", "run")):
             lines.append(f"{key} = {json.dumps((root / folder).as_posix(), ensure_ascii=False)}")

@@ -5249,6 +5249,9 @@ components:
           - last_event_at
         dry_run:
           type: boolean
+        signature:
+          type: boolean
+          description: The first flow message a person gets ends with a line about the program.
         app_configured:
           type: boolean
         problems:
@@ -5286,6 +5289,7 @@ components:
       - scopes
       - webhook
       - dry_run
+      - signature
       - app_configured
       - problems
     Health:

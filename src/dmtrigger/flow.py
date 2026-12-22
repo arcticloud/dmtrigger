@@ -35,6 +35,7 @@ from .contacts import (ContactError, _valid_id, ensure_contact, erased_since, is
                        set_consent)
 from .entrypoints import ITEM_PREFIX
 from .erasure import forget_older
+from .flow_messages import SIGNATURE_KEY
 from .flow_spec import TEXT_BUTTONS_CHARS
 from .inbox import _check_reply_text, is_paused, mark_taken, record_inbound
 from .matching import find, find_home, normalize
@@ -92,6 +93,9 @@ class Engine:
         self.rng = rng or random.SystemRandom()
         self.clock = clock
         self._caption_retry_at = 0.0
+        if bool(store.get_state(SIGNATURE_KEY)) != account.signature:
+            with store.tx() as c:
+                store.set_state(c, SIGNATURE_KEY, account.signature)
 
     def use_account(self, ig_user_id: str, username: str) -> None:
         """The connected account changed while running (see connection.py)."""

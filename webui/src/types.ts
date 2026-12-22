@@ -577,6 +577,8 @@ export interface Connection {
     fields?: string[] | null
   }
   dry_run: boolean
+  /** The first flow message a person gets ends with a line about the program. */
+  signature?: boolean
   app_configured: boolean
   problems: { code: string; message: string }[]
 }

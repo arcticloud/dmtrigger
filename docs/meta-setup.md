@@ -20,7 +20,7 @@ You do not need a Facebook Page.
 
 ## 1. Make the server reachable
 
-DMtrigger opens two ports, both on `127.0.0.1` only:
+DM Trigger opens two ports, both on `127.0.0.1` only:
 
 | Port | What it is | Who may reach it |
 |---|---|---|
@@ -214,6 +214,7 @@ then accepts both. With the systemd unit in `deploy/`, also add
 | `panel_url` | Where the browser returns to after the login. |
 | `username`, `ig_user_id` | Optional. Only this account can be connected. |
 | `dry_run` | `true` records messages as sent without sending them to Instagram. |
+| `signature` | `true` adds the line "Answered by DM Trigger" under the first flow message a person gets, once per person. `init` writes `true`; without the line in the file it is off. |
 | `retention_days` | Messages and personal events older than this are removed. Default 365, 0 keeps them. See `PRIVACY.md`. |
 | `[limits]` `dms_per_hour`, `campaign_dms_per_hour` | Highest number of DMs per hour for answers (600) and for broadcasts and sequences (200). 0 means no limit. |
 
@@ -222,5 +223,5 @@ then accepts both. With the systemd unit in `deploy/`, also add
 They keep working without any change. Their token starts with `EAA`, stays in the credentials directory and is replaced
 there. For them **Settings** shows how to replace the token on the server instead of the buttons **Connect Instagram**,
 **Renew access** and **Disconnect**. When such an account needs the data deletion address, set `public_url`. Meta then
-sends the id of a Facebook user, which DMtrigger cannot match with an Instagram contact, so the status page answers that
+sends the id of a Facebook user, which DM Trigger cannot match with an Instagram contact, so the status page answers that
 nothing is stored under this id. Delete the contacts yourself in that case.

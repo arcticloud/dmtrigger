@@ -1,10 +1,10 @@
 # Privacy
 
-This document describes what the DMtrigger software stores, where, for how long, and how to delete it. DMtrigger is software that
-you run on your own server. Whoever runs it is responsible for the data. The authors of DMtrigger receive nothing: there is
+This document describes what the DM Trigger software stores, where, for how long, and how to delete it. DM Trigger is software that
+you run on your own server. Whoever runs it is responsible for the data. The authors of DM Trigger receive nothing: there is
 no telemetry, no update check and no account with us.
 
-If you run DMtrigger for the public, you can use this text as the basis for your privacy policy. Add your name, your contact
+If you run DM Trigger for the public, you can use this text as the basis for your privacy policy. Add your name, your contact
 address, your server provider, your legal basis and everything else your law requires.
 
 ## What is stored
@@ -27,13 +27,13 @@ connection.
 | API tokens of the panel | Sign-in. Only a SHA-256 hash is stored, never the token | Until deleted from the database. A revoked token cannot be used. |
 | Deletion requests from Meta: code, status, times | Status page. The id of the person is removed when the request is finished | Until deleted from the database |
 
-The setting `retention_days` in `account.toml` changes the 365 days. 0 keeps this data until you delete it. DMtrigger checks
+The setting `retention_days` in `account.toml` changes the 365 days. 0 keeps this data until you delete it. DM Trigger checks
 every six hours and at every start. The totals in the statistics do not change. A person whose messages have expired
 counts as new for a flow that starts with the first message.
 
 Contacts with their tags, fields and opt-outs do not expire by themselves. Delete contacts that you no longer need.
 
-DMtrigger does not read a person's email address, phone number, follower list or other posts. A flow can ask a person for
+DM Trigger does not read a person's email address, phone number, follower list or other posts. A flow can ask a person for
 such data and store the answer in a custom field. That is the decision of whoever writes the flow.
 
 ## Where the data goes
@@ -42,9 +42,9 @@ such data and store the answer in a custom field. That is the decision of whoeve
   login to `instagram.com`. Meta processes this data under its own terms.
 - **Services in your flows.** A flow with an `http_request` action sends what its author has entered to a server that
   is listed in `http_hosts`. The list is empty by default.
-- **Your alert address.** If you set `alert_webhook`, DMtrigger sends the code and time of an alert to it. If a flow notifies
+- **Your alert address.** If you set `alert_webhook`, DM Trigger sends the code and time of an alert to it. If a flow notifies
   the operator, the text of this notification is included, and this text can contain data about a person.
-- **Nobody else.** DMtrigger sends no data to other parties.
+- **Nobody else.** DM Trigger sends no data to other parties.
 
 ## How the data is protected
 
@@ -55,7 +55,7 @@ such data and store the answer in a custom field. That is the decision of whoeve
 - The log contains internal numbers, post ids, keywords' numbers and error codes. It does not contain message texts or
   usernames.
 - **The database is not encrypted.** Protect the server and its backups, and use disk encryption if you need it.
-- A web server in front of DMtrigger has its own log. It can contain IP addresses and the address of the login callback with
+- A web server in front of DM Trigger has its own log. It can contain IP addresses and the address of the login callback with
   a code that works only once.
 
 ## How to delete data
@@ -67,27 +67,27 @@ be undone.
 **One person, on their own request.** They can write to the Instagram account, and the operator deletes the contact as
 above. Contact details belong in the operator's own policy.
 
-**Through Meta.** Meta sends a deletion request when somebody removes the app and asks for deletion. DMtrigger checks the
+**Through Meta.** Meta sends a deletion request when somebody removes the app and asks for deletion. DM Trigger checks the
 signature, answers with a confirmation code and an address for the status, and deletes in the background:
 
-- If the request comes from the owner of the connected account, DMtrigger disconnects the account and deletes all contacts
+- If the request comes from the owner of the connected account, DM Trigger disconnects the account and deletes all contacts
   and all stored webhooks. Flows, keywords and settings contain no data from Meta and stay.
 - If the owner has connected the account again before the request is carried out, only data from before the new login is
-  deleted. People who have been active since then stay as contacts, and DMtrigger removes their older messages, notes and
+  deleted. People who have been active since then stay as contacts, and DM Trigger removes their older messages, notes and
   events.
-- If it comes from a person who wrote to the account, DMtrigger deletes this person.
-- If DMtrigger knows nothing under this id, the status page says so. Meta uses different ids for a person in different
+- If it comes from a person who wrote to the account, DM Trigger deletes this person.
+- If DM Trigger knows nothing under this id, the status page says so. Meta uses different ids for a person in different
   places, so this can happen although the person has written to the account. The page then suggests writing to the
   account.
 
 **The connection.** Disconnecting in the panel deletes the access token at once. Contacts and history stay, so that you
 can connect the same account again. A token that
 the operator placed in the credentials directory by hand stays in that file but is not used any more. After
-disconnecting, DMtrigger keeps the ids and the username of the former account, so that it recognises the account when it comes
+disconnecting, DM Trigger keeps the ids and the username of the former account, so that it recognises the account when it comes
 back and a deletion request that arrives later.
 
 **Another account.** Instagram gives every person a different id for every business account, so the data of two accounts
-never stays in one database. If you connect a different account, DMtrigger first asks you to confirm, and then it erases all
+never stays in one database. If you connect a different account, DM Trigger first asks you to confirm, and then it erases all
 contacts, conversations and statistics of the previous account. Your flows, keywords, tags, fields, segments, sequences
 and the texts of broadcasts stay. For people who had written STOP, a hash of their id stays as well.
 

@@ -19,12 +19,12 @@ We publish the fix together with an advisory and name you in it if you want that
 | The latest release and the `main` branch | Yes |
 | Older releases | No, please update |
 
-## What DMtrigger defends against
+## What DM Trigger defends against
 
-DMtrigger has two network listeners. Port 8701 receives webhooks and callbacks from Meta and is reachable from the internet.
+DM Trigger has two network listeners. Port 8701 receives webhooks and callbacks from Meta and is reachable from the internet.
 Port 8702 serves the panel and its API and is meant for the operator.
 
-| Who | What they may do | What DMtrigger does about the rest |
+| Who | What they may do | What DM Trigger does about the rest |
 |---|---|---|
 | Anybody on the internet | Reach port 8701 through the HTTPS proxy | A webhook or a form without a valid Meta signature is rejected before its content is parsed. Request size, header time and the number of connections are limited. |
 | A person who writes or comments on Instagram | Send any text and tap buttons | A button works only for the person who received it. One person can start at most 30 automatic flow runs an hour, and a flow stops after 20 messages without an answer. STOP and a human takeover are checked again right before each message. |
@@ -58,11 +58,11 @@ The database is not encrypted. [PRIVACY.md](PRIVACY.md) lists what it contains.
 4. **Protect the credentials.** `credentials/` and the state directory should be readable only by the user of the
    service. `dmtrigger init` and the systemd unit set this up. Never commit these files. If the app secret leaks, reset it in
    the Meta dashboard, because whoever has it can forge webhooks and deletion requests.
-5. **Treat the admin socket like the root password of DMtrigger.** Everybody who can open it has full control and can create
+5. **Treat the admin socket like the root password of DM Trigger.** Everybody who can open it has full control and can create
    `admin` tokens. This is intended, because the first token has to come from somewhere. On systemd the socket is open
    to root, to the service and to the group in `DMTRIGGER_ADMIN_GROUP`. Add only people and programs that you trust with
    everything, or remove that line from the unit if you do not need the group.
 6. **Keep `http_hosts` short** and list only servers that you control or trust.
-7. **Use the supplied Docker or systemd files.** They run DMtrigger without root, with a read-only file system and with limits
+7. **Use the supplied Docker or systemd files.** They run DM Trigger without root, with a read-only file system and with limits
    for memory and processes.
 8. **Encrypt backups and update regularly.** A backup contains private conversations and the access token.

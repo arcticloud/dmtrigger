@@ -853,6 +853,7 @@ class Connection:
                 "fields": self._webhook_fields(grant),
             },
             "dry_run": self.acc.dry_run,
+            "signature": self.acc.signature,
             "app_configured": self.app_configured,
             "problems": [{"code": code, "message": PROBLEMS[code]} for code, on in found.items() if on],
         }

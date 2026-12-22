@@ -4,18 +4,18 @@
 
 | Your situation | Access level | App Review | Business Verification |
 |---|---|---|---|
-| You run DMtrigger for an account you own or manage, with your own Meta app | Standard | Not required | Not for access |
+| You run DM Trigger for an account you own or manage, with your own Meta app | Standard | Not required | Not for access |
 | You connect accounts of clients or customers through your Meta app | Advanced | Required | Required |
 
 Source: [App Review for the Instagram API](https://developers.facebook.com/documentation/instagram-platform/app-review).
-Most people who host DMtrigger themselves are in the first row and can stop reading here.
+Most people who host DM Trigger themselves are in the first row and can stop reading here.
 
 **Standard Access** works for people and accounts that have a role in your Meta app. Every new app has it.
 **Advanced Access** works for everybody else. Meta grants it for each permission separately, after App Review and
 [Business Verification](https://developers.facebook.com/documentation/development/release/business-verification), and
 you confirm your data use every year ([access levels](https://developers.facebook.com/docs/graph-api/overview/access-levels)).
 
-Without review you can connect every account that you add under **App roles > Roles**, use all functions of DMtrigger with
+Without review you can connect every account that you add under **App roles > Roles**, use all functions of DM Trigger with
 it, and record the screencasts.
 
 Two points where Meta's pages are not consistent:
@@ -28,8 +28,8 @@ Two points where Meta's pages are not consistent:
 
 ### One app for several accounts
 
-An DMtrigger instance serves one Instagram account, and a Meta app has one webhook address. If one app serves several
-accounts, you need something in front that passes each webhook to the right instance. DMtrigger does not include this. An
+An DM Trigger instance serves one Instagram account, and a Meta app has one webhook address. If one app serves several
+accounts, you need something in front that passes each webhook to the right instance. DM Trigger does not include this. An
 instance ignores events for accounts other than its own.
 
 ## Before you submit
@@ -58,7 +58,7 @@ to copy the same description from one permission to the next.
 
 ### `instagram_business_basic`
 
-**Why it is needed.** The other two depend on it. DMtrigger reads the id and username of the connected account, to show which
+**Why it is needed.** The other two depend on it. DM Trigger reads the id and username of the connected account, to show which
 account is connected and to accept events for this account only. It reads the list of recent posts and their captions, to
 find comments that a webhook missed and to match a post with its keyword.
 
@@ -75,7 +75,7 @@ an account."
 
 ### `instagram_business_manage_comments`
 
-**Why it is needed.** DMtrigger receives comments on the owner's posts, looks for the keyword the owner has chosen, sends one
+**Why it is needed.** DM Trigger receives comments on the owner's posts, looks for the keyword the owner has chosen, sends one
 private reply to the person who wrote the comment, and answers publicly under the comment.
 
 **Description to adapt.** "The owner chooses a keyword, for example GUIDE, and writes the replies. When somebody
@@ -92,7 +92,7 @@ comments by hand."
 
 ### `instagram_business_manage_messages`
 
-**Why it is needed.** DMtrigger receives direct messages and taps on buttons, continues the conversation within the 24-hour
+**Why it is needed.** DM Trigger receives direct messages and taps on buttons, continues the conversation within the 24-hour
 window, checks whether the person follows the account if the owner's flow asks for it, and lets a human read and answer
 the conversation in the panel.
 
@@ -123,8 +123,8 @@ Meta asks for two things in every automated conversation, and a reviewer can loo
 ([overview](https://developers.facebook.com/documentation/instagram-platform/overview)):
 
 - **Say that it is automated**, where the law requires it, and preferably everywhere. For example: "Hi, I'm the
-  automated assistant of @yourbrand." DMtrigger does not add this sentence. Write it into the first message of your flow.
-- **Offer a way to a human.** In DMtrigger, a person on your side answers in the inbox and pauses the automation for this
+  automated assistant of @yourbrand." DM Trigger does not add this sentence. Write it into the first message of your flow.
+- **Offer a way to a human.** In DM Trigger, a person on your side answers in the inbox and pauses the automation for this
   conversation.
 
 ## Instance for the reviewers
@@ -171,17 +171,17 @@ sees.
 
 Meta asks these [questions](https://developers.facebook.com/docs/development/release/data-handling-questions/questions-preview)
 for Advanced Access and for published apps, and repeats them in the yearly check. The answers are about you, not about
-the software. This is what DMtrigger contributes to them:
+the software. This is what DM Trigger contributes to them:
 
 | Question | What to consider |
 |---|---|
-| Do you have data processors or service providers with access to Platform Data? | DMtrigger sends nothing to its authors and has no telemetry. Your hosting company stores the data for you, so it is normally a processor ("IT solutions and services, including cloud storage and processing"). Add every service that your flows call with `http_request`, the receiver of `alert_webhook`, and the place where you keep backups. |
+| Do you have data processors or service providers with access to Platform Data? | DM Trigger sends nothing to its authors and has no telemetry. Your hosting company stores the data for you, so it is normally a processor ("IT solutions and services, including cloud storage and processing"). Add every service that your flows call with `http_request`, the receiver of `alert_webhook`, and the place where you keep backups. |
 | In which countries do they process it? | The location of your server and of those services, and the places from which they are accessed. |
-| Who is responsible for the Platform Data? | You or your company, with the country. Not the authors of DMtrigger. |
+| Who is responsible for the Platform Data? | You or your company, with the country. Not the authors of DM Trigger. |
 | Have you given personal data to public authorities for national security reasons in the past 12 months? | Only you know this. |
 | Which policies do you have for such requests? | Tick only what you really do. |
 
-If you host DMtrigger for clients, you are the provider of your clients, and your contract with them has to say so.
+If you host DM Trigger for clients, you are the provider of your clients, and your contract with them has to say so.
 
 ## If the review is refused
 

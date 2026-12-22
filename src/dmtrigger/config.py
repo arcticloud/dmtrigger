@@ -77,6 +77,7 @@ class Account:
     state_dir: Path = Path("/var/lib/dmtrigger")
     runtime_dir: Path = Path("/run/dmtrigger")
     dry_run: bool = False        # log sends instead of calling Meta
+    signature: bool = False      # one line about the program under the first flow message a person gets
     limits: Limits = field(default_factory=Limits)
     control: Control | None = None
     http_hosts: tuple[str, ...] = ()
@@ -245,6 +246,7 @@ def load_account(path: Path, *, state_dir: str | None = None, runtime_dir: str |
         state_dir=Path(state_dir or os.environ.get("STATE_DIRECTORY") or raw.get("state_dir", "/var/lib/dmtrigger")),
         runtime_dir=Path(runtime_dir or os.environ.get("RUNTIME_DIRECTORY") or raw.get("runtime_dir", "/run/dmtrigger")),
         dry_run=bool(raw.get("dry_run", False)),
+        signature=bool(raw.get("signature", False)),
         limits=limits,
         control=control,
         http_hosts=tuple(check_host(host) for host in http_hosts),

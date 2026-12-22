@@ -25,6 +25,8 @@ const M = messages({
     dry: 'Rehearsal mode', dryText: 'A way to try everything before real people see it.', dryOn: 'On, nothing is sent', dryOff: 'Off, messages are sent',
     dryHow: 'In this mode the bot receives comments and messages and goes through all steps, but only writes down what it would send. Nobody gets anything.',
     drySwitch: 'You switch it in the settings file on the server: set dry_run to true or false in account.toml and restart the bot. A panel key cannot change it, so nobody turns real sending on by accident.',
+    sign: 'Mention of DM Trigger', signText: 'A small line that helps other people find this free program.', signOn: 'On', signOff: 'Off',
+    signHow: 'The first message a person gets from a flow ends with the line “Answered by DM Trigger”. Each person sees it once.', signSwitch: 'You switch it in the settings file on the server: set signature to true or false in account.toml and restart the bot.',
     look: 'Appearance', lookText: 'Kept in this browser only.', language: 'Language', theme: 'Theme', dark: 'Dark', light: 'Light',
     about: 'About', aboutText: 'What this panel is built from.', version: 'Panel version', licence: 'Licence', licenceText: 'GNU AGPL-3.0. You may use, study and change this program. If you let others use your changed version over a network, offer them its source code.', source: 'Source code',
   },
@@ -38,6 +40,8 @@ const M = messages({
     dry: 'Режим репетиции', dryText: 'Можно всё проверить до того, как это увидят люди.', dryOn: 'Включён, ничего не отправляется', dryOff: 'Выключен, сообщения отправляются',
     dryHow: 'В этом режиме бот получает комментарии и сообщения и проходит все шаги, но только записывает, что он бы отправил. Людям ничего не приходит.',
     drySwitch: 'Режим переключают в файле настроек на сервере: поставьте dry_run = true или false в account.toml и перезапустите бота. Ключом от панели его не поменять, поэтому никто не включит настоящую отправку случайно.',
+    sign: 'Упоминание DM Trigger', signText: 'Маленькая строчка, по которой другие люди находят эту бесплатную программу.', signOn: 'Включено', signOff: 'Выключено',
+    signHow: 'Первое сообщение, которое человек получает из сценария, заканчивается строчкой «Отвечает DM Trigger». Каждый видит её один раз.', signSwitch: 'Упоминание переключают в файле настроек на сервере: поставьте signature = true или false в account.toml и перезапустите бота.',
     look: 'Внешний вид', lookText: 'Запоминается только в этом браузере.', language: 'Язык', theme: 'Тема', dark: 'Тёмная', light: 'Светлая',
     about: 'О программе', aboutText: 'Из чего сделана эта панель.', version: 'Версия панели', licence: 'Лицензия', licenceText: 'GNU AGPL-3.0. Программу можно использовать, изучать и менять. Если вы даёте другим пользоваться своей изменённой версией по сети, предложите им её исходный код.', source: 'Исходный код',
   },
@@ -77,6 +81,10 @@ function Overview() {
       <Group title={t.dry} text={t.dryText}>
         {link.data && <div><Badge tone={dry ? 'warn' : 'ok'}>{dry ? t.dryOn : t.dryOff}</Badge></div>}
         <p>{t.dryHow}</p><p className="muted">{t.drySwitch}</p>
+      </Group>
+      <Group title={t.sign} text={t.signText}>
+        {link.data && <div><Badge tone={link.data.connection.signature ? 'ok' : undefined}>{link.data.connection.signature ? t.signOn : t.signOff}</Badge></div>}
+        <p>{t.signHow}</p><p className="muted">{t.signSwitch}</p>
       </Group>
       <Group title={t.look} text={t.lookText}><Look /></Group>
       <Group title={t.about} text={t.aboutText}>

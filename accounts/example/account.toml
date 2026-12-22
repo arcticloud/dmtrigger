@@ -6,6 +6,7 @@ app_id = "1234567890123456"
 public_url = "https://bot.example.com"
 listen_port = 8701
 dry_run = true
+signature = true           # "Answered by DM Trigger" under the first message a person gets; false turns it off
 
 [control]
 port = 8702

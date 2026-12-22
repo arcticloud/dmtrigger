@@ -554,7 +554,7 @@ def test_full_login_over_http(served):
     status, _, raw = served.api("GET", "", "read")
     data = json.loads(raw)["data"]
     assert data["connected"] and set(data) == {"connected", "login", "username", "ig_user_id", "token_expires_at",
-                                               "scopes", "webhook", "dry_run", "app_configured", "problems",
+                                               "scopes", "webhook", "dry_run", "signature", "app_configured", "problems",
                                                "previous_username"}
     assert not any(s in raw.decode() for s in SENSITIVE)
     status, _, raw = served.api("POST", "/refresh", "admin")

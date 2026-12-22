@@ -30,12 +30,12 @@ dmtrigger demo
 
 ## Licence of your contribution
 
-DMtrigger is published under [AGPL-3.0](LICENSE) and is also offered under a commercial licence. By opening a pull request
+DM Trigger is published under [AGPL-3.0](LICENSE) and is also offered under a commercial licence. By opening a pull request
 you confirm that:
 
 1. you wrote the change yourself or have the right to submit it;
 2. it may be published under AGPL-3.0;
-3. you give the maintainer of DMtrigger a permanent, worldwide, free, non-exclusive right to use, change and distribute it
+3. you give the maintainer of DM Trigger a permanent, worldwide, free, non-exclusive right to use, change and distribute it
    under other licences too, including commercial ones.
 
 You keep the copyright to your work.

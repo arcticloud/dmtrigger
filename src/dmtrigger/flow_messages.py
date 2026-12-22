@@ -1,15 +1,33 @@
 """Queue graph messages and advance runs using durable delivery outcomes."""
 from __future__ import annotations
 
+import re
 from uuid import uuid4
 
 from . import analytics
 from .contacts import ContactError
 from .delivery import enqueue
 from .flow_runs import MAX_STEPS, _STEP_LIMIT_ERROR
+from .flow_spec import TEXT_BUTTONS_CHARS, TEXT_PLAIN_BYTES
 from .inbox import _TAKEOVER_KEY, _dump_run_data, _load_run_data
 
 MAX_UNANSWERED = 20          # flow DMs in a row to a person who does not write or tap anything
+SIGNATURE_KEY = "signature"  # account_state: the setting of the account, written by the engine at start
+_CYRILLIC = re.compile("[\u0400-\u04ff]")
+
+
+def _sign(c, contact_id: str, params: dict) -> None:
+    """Add the line about the program once per person, when it fits. The setting is `signature` in account.toml."""
+    if not c.execute("SELECT 1 FROM account_state WHERE key=? AND value='true'", (SIGNATURE_KEY,)).fetchone():
+        return
+    text = params["text"]
+    signed = f"{text}\n\n{'Отвечает' if _CYRILLIC.search(text) else 'Answered by'} DM Trigger"
+    if len(signed) > TEXT_BUTTONS_CHARS if params["buttons"] else len(signed.encode("utf-8")) > TEXT_PLAIN_BYTES:
+        return
+    if c.execute("SELECT 1 FROM jobs WHERE contact_id=? AND kind IN ('send_dm','send_private') AND status NOT IN ('failed','cancelled','expired') "
+                 "AND json_extract(params, '$.signed')=1", (contact_id,)).fetchone():
+        return
+    params.update(text=signed, signed=True)
 
 
 def queue_send(c, kind, contact_id, run_id, params, deadline, dedupe_key, *, now):
@@ -77,6 +95,9 @@ def queue_message(c, run_id, flow_id, contact_id, node_id, steps, data,
     if "cards" in effect:
         params["cards"] = [{**card, **({"buttons": [meta_button(b) for b in card["buttons"]]}
                                        if "buttons" in card else {})} for card in effect["cards"]]
+
+    if kind != "send_comment" and question is None and "cards" not in effect:
+        _sign(c, contact_id, params)
 
     wait = {"node_id": node_id, "generation": steps + 1,
             "created_at": now, "buttons": wait_buttons, "next": successor}

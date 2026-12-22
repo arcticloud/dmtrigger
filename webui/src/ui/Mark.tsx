@@ -1,9 +1,9 @@
-/** Placeholder product mark: a comment that turns into a direct message. */
+/** Two falling dominoes and the message they set off. */
 export function Mark({ size = 32 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden>
-      <path d="M4 9.5A5.5 5.5 0 0 1 9.5 4h8A5.5 5.5 0 0 1 23 9.5v2A5.5 5.5 0 0 1 17.5 17H10l-4.4 3.3A1 1 0 0 1 4 19.5v-10Z" fill="var(--trigger)" />
-      <path d="M28 17.5a5.5 5.5 0 0 0-5.5-5.5h-7a5.5 5.5 0 0 0-5.5 5.5v1a5.5 5.5 0 0 0 5.5 5.5H22l4.4 3.3a1 1 0 0 0 1.6-.8v-9Z" fill="var(--message)" stroke="var(--canvas)" strokeWidth="2" />
+    <svg width={size} height={size * 59 / 116} viewBox="5 3 116 59" aria-hidden>
+      <g fill="currentColor"><rect x="1" y="4" width="14" height="56" rx="7" transform="rotate(40 8 60)" /><rect x="35" y="4" width="14" height="56" rx="7" transform="rotate(18 42 60)" /></g>
+      <path fill="#FF6B1A" d="M80 6h26a14 14 0 0 1 14 14v12a14 14 0 0 1-14 14H84L70.5 57.5A2.500 2.500 0 0 1 66 56V20A14 14 0 0 1 80 6Z" />
     </svg>
   )
 }

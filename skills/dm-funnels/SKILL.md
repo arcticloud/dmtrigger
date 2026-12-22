@@ -1,6 +1,6 @@
 ---
 name: dm-funnels
-description: Build, test and publish Instagram funnels (code word in a comment, story, live or DM → answer in direct messages) through the DMtrigger MCP server. Use when the owner says "make a funnel", "set up a code word", "send my guide in DMs", "giveaway", "promo code for the story", "answer price questions", "why did people not get the message", or asks to change or check an existing flow.
+description: Build, test and publish Instagram funnels (code word in a comment, story, live or DM → answer in direct messages) through the DM Trigger MCP server. Use when the owner says "make a funnel", "set up a code word", "send my guide in DMs", "giveaway", "promo code for the story", "answer price questions", "why did people not get the message", or asks to change or check an existing flow.
 ---
 
 # Funnels in direct messages

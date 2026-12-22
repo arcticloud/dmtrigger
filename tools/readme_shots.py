@@ -17,6 +17,12 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
+# A busy machine draws the board and its photos late, and a fixed pause then takes an empty picture.
+LOADED = """() => [...document.images].every((i) => {
+    const box = i.getBoundingClientRect()
+    const seen = box.width && box.bottom > 0 && box.right > 0 && box.top < innerHeight && box.left < innerWidth
+    return !seen || (i.complete && i.naturalWidth > 0)
+})"""
 WORDS = {"en": ("Test", "My reels", "New flow", ""), "ru": ("Проверить", "Мои рилсы", "Новый сценарий", "-ru")}
 
 
@@ -38,12 +44,15 @@ def shoot(out: Path, lang: str) -> list[str]:
             page = browser.new_context(viewport={"width": 1440, "height": 900}, device_scale_factor=2,
                                        locale="ru-RU" if lang == "ru" else "en-US").new_page()
             page.on("pageerror", lambda e: problems.append(str(e)))
-            page.on("console", lambda m: problems.append(m.text) if m.type == "error" else None)
+            # A tag the demo already has answers 409, and that is fine here.
+            page.on("console", lambda m: problems.append(m.text) if m.type == "error" and "409" not in m.text else None)
             page.goto(link)
             page.wait_for_timeout(800)
 
             def shot(name: str) -> None:
                 page.wait_for_timeout(1200)
+                page.wait_for_function(LOADED)
+                page.wait_for_timeout(300)
                 page.screenshot(path=str(out / f"{name}{suffix}.png"))
 
             page.goto(f"{base}/#/inbox")
@@ -54,7 +63,7 @@ def shoot(out: Path, lang: str) -> list[str]:
             page.goto(f"{base}/#/flows")
             page.wait_for_timeout(1000)
             page.locator("a[href*='#/flows/']").first.click()
-            page.locator(".step").first.wait_for()
+            page.locator(".canvas[data-ready]").wait_for()
             shot("builder")
             page.get_by_role("button", name=test, exact=True).click()
             page.set_viewport_size({"width": 1440, "height": 900})
@@ -68,6 +77,20 @@ def shoot(out: Path, lang: str) -> list[str]:
             shot("gallery")
             page.locator('[data-template="quiz"]').click()
             shot("setup")
+            page.set_viewport_size({"width": 1230, "height": 520})
+            page.evaluate("""async ({lang, word, link, token}) => {
+                const call = (path, body) => fetch('/api/v1/' + path, {method: 'POST', headers: {authorization: 'Bearer ' + token, 'content-type': 'application/json'}, body: JSON.stringify(body)}).then((r) => r.json())
+                const made = (await call('flow-templates/guide', {lang, id: 'spring-guide', params: {word, link}})).data
+                for (const tag of made.tags) await call('tags', tag)
+                for (const field of made.fields) await call('fields', field)
+                await call('flows', made.spec)
+            }""", {"lang": lang, "word": "весна" if lang == "ru" else "spring", "link": "https://example.com/spring", "token": link.split("#token=")[1]})
+            page.goto(f"{base}/#/flows/spring-guide")
+            page.locator(".canvas[data-ready]").wait_for()
+            page.evaluate("document.querySelector('.toolbar').style.visibility = 'hidden'")
+            page.wait_for_timeout(900)
+            page.locator(".canvas").screenshot(path=str(out / f"agent{suffix}.png"))
+            page.set_viewport_size({"width": 1440, "height": 900})
             page.goto(f"{base}/#/analytics")
             page.reload()
             shot("analytics")

@@ -88,7 +88,7 @@ function Shell({ theme, onSignOut }: { theme: ReturnType<typeof useTheme>; onSig
   return (
     <div className="shell">
       <nav className="rail" aria-label={t.nav}>
-        <a className="rail__mark" href={href('home')} aria-label={t.home}><Mark size={30} /></a>
+        <a className="rail__mark" href={href('home')} aria-label={t.home}><Mark size={42} /></a>
         {(['home', 'flows', 'inbox', 'contacts', 'broadcasts', 'sequences', 'analytics'] as const).map(item)}
         <div className="rail__space" />
         <button type="button" className="rail__item" onClick={() => setLang(lang === 'en' ? 'ru' : 'en')}><Languages size={19} strokeWidth={1.75} aria-hidden />{t.language}</button>
@@ -121,7 +121,7 @@ function SignIn({ onDone }: { onDone: () => void }) {
   return (
     <div className="signin">
       <form className="signin__card" onSubmit={submit}>
-        <Mark size={44} />
+        <Mark size={72} />
         <div><h1>{t.signInTitle}</h1><p className="muted" style={{ marginTop: 6 }}>{t.signInText}</p></div>
         <Field label={t.key} error={error}>
           {(props) => <Input {...props} type="password" autoComplete="current-password" autoFocus value={key} onChange={(event) => setKey(event.target.value)} />}

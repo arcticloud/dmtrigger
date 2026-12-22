@@ -1,11 +1,11 @@
-[![DMtrigger, the free alternative to ManyChat](docs/images/hero.webp)](#try-it-without-instagram)
+[![DM Trigger, the free alternative to ManyChat](docs/images/hero.webp)](#try-it-without-instagram)
 
-# DMtrigger
+# DM Trigger
 
 [Русская версия](README.ru.md) · [Ready scenarios](#sixteen-ready-scenarios) · [Try the demo](#try-it-without-instagram) ·
 [Set it up](#set-it-up-for-your-account)
 
-Somebody comments "guide" under your reel, and a second later the guide is in their direct messages. DMtrigger does this
+Somebody comments "guide" under your reel, and a second later the guide is in their direct messages. DM Trigger does this
 for your Instagram account, and it runs on your own server. It uses the official Instagram API from Meta.
 
 It is a free, open source alternative to services like ManyChat. You do not pay per contact, and the contacts and
@@ -21,8 +21,10 @@ thousand people do not get the same message.
 
 ![Four scenarios: a guide, a price, a promo code and a quiz](docs/images/scenes.webp)
 
+![All sixteen scenarios with their code words](docs/images/all.webp)
+
 <details>
-<summary><b>See all sixteen</b></summary>
+<summary><b>What each of them does</b></summary>
 
 | Scenario | What happens |
 |---|---|
@@ -45,7 +47,9 @@ thousand people do not get the same message.
 
 </details>
 
-![The scenarios in the panel](docs/images/gallery.webp)
+## From a scenario to a test in half a minute
+
+![Pick a scenario, write a word, see it on the board and play the conversation](docs/images/walk.webp)
 
 ## Change anything with a mouse
 
@@ -62,7 +66,7 @@ mention, the first message a person sends, a link with a label, an ad, the chat 
 
 Play the whole conversation in a test phone before anybody sees it. When real people write, all of them are in one inbox,
 and once you answer, automation pauses for that person. You can also write first, with broadcasts and sequences.
-DMtrigger sends them only to people Instagram lets you write to, and it stops when a person asks to stop.
+DM Trigger sends them only to people Instagram lets you write to, and it stops when a person asks to stop.
 
 ![The inbox and the test phone](docs/images/panel.webp)
 
@@ -70,11 +74,17 @@ The panel is in English and Russian, dark and light, and opens on a phone too. F
 
 ## Ask your AI agent to build it
 
-DMtrigger has an MCP server, so Claude Code, Codex and other agents can build a scenario for you. Create a key in the
-panel settings, choose “Look and change” for it, save it to a file and connect the agent:
+DM Trigger has its own MCP server, and it is part of the free version. Claude Code, Codex and other agents can use it to
+build a scenario for you.
+
+![A request to the agent, the draft it made and the published scenario](docs/images/agent.webp)
+
+Create a key in the panel settings, choose “Look and change” for it, save it to a file and connect the agent:
 
 ```sh
-claude mcp add dmtrigger -- dmtrigger mcp --token-file ~/.dmtrigger-token
+claude mcp add dmtrigger -- dmtrigger mcp --token-file ~/.dmtrigger-token   # Claude Code
+codex mcp add dmtrigger -- dmtrigger mcp --token-file ~/.dmtrigger-token    # Codex
+agy mcp add dmtrigger -- dmtrigger mcp --token-file ~/.dmtrigger-token      # Antigravity
 ```
 
 Then write to it the way you would write to a person: "Send my spring guide for the word spring, here is the link". The
@@ -120,13 +130,19 @@ open port 8702 to the internet: the panel is meant for you only.
 If you would rather have it done for you, write to [nikpopovai@proton.me](mailto:nikpopovai@proton.me) or [open a request](../../issues/new?template=setup.yml).
 Setup costs $299. The software itself stays free.
 
+## What people see about DM Trigger
+
+The first message a person gets from your bot ends with the line “Answered by DM Trigger”. Each person sees it once, and
+it has no link. This is how other people learn about the free program. To turn it off, set `signature = false` in
+`account.toml` and restart the bot.
+
 ## Before you rely on it
 
 This is version 0.1. Answers to comments with a code word, buttons and links have been running on real accounts. The
 visual builder, broadcasts, sequences, the chat menu and login through the panel are covered by automated tests, but
 they are new. Try a flow on a second account before you announce it to your audience.
 
-DMtrigger follows Meta's limits: one private reply per comment, and messages only within 24 hours after the person wrote
+DM Trigger follows Meta's limits: one private reply per comment, and messages only within 24 hours after the person wrote
 or tapped a button. If the program is interrupted in the middle of a send, it does not repeat that message, so nobody
 gets it twice.
 
@@ -144,12 +160,12 @@ Instagram only for now. Other messengers are planned.
 
 ## Licence
 
-[GNU AGPL-3.0](LICENSE). You may use, study and change DMtrigger, and sell services based on it. If other people use your
+[GNU AGPL-3.0](LICENSE). You may use, study and change DM Trigger, and sell services based on it. If other people use your
 changed version over a network, offer them its source code. If that does not suit your product, ask about a commercial
 licence at [nikpopovai@proton.me](mailto:nikpopovai@proton.me).
 
 The ready scenarios and the agent skill are under the MIT licence, so you can use them anywhere.
 
-DMtrigger is not made by, connected to or endorsed by Meta, Instagram or ManyChat. Their names belong to their owners.
+DM Trigger is not made by, connected to or endorsed by Meta, Instagram or ManyChat. Their names belong to their owners.
 
 The people in the pictures are generated, they are not real customers.
