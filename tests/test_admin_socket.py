@@ -19,7 +19,7 @@ def _sock(tmp_path):
 
 def test_group_set_chgrp_and_0660(tmp_path, monkeypatch):
     sock = _sock(tmp_path)
-    monkeypatch.setenv("DMTRIGGER_ADMIN_GROUP", "reels")
+    monkeypatch.setenv("DMTRIGGER_ADMIN_GROUP", "helpers")
     monkeypatch.setattr("grp.getgrnam", lambda name: type("g", (), {"gr_gid": 4242}))
     chown = []
     monkeypatch.setattr(os, "chown", lambda p, uid, gid: chown.append((str(p), uid, gid)))

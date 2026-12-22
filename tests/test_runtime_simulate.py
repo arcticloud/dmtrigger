@@ -1,4 +1,6 @@
 """Tests for the FlowSpec simulator: input handling and the simulation loop."""
+import sys
+
 import pytest
 
 from dmtrigger.flow_spec import ValidationError
@@ -276,8 +278,9 @@ class TestSimulateLoop:
     def test_delay_past_supported_date_fails_cleanly(self):
         spec = gaid_spec()
         spec["nodes"]["press"]["seconds"] = 604800
-        # a week past the last instant the RFC 3339 formatter can represent
-        out = simulate(spec, comment_inputs(presses=["get"], now=32536850399.0))
+        # the last instant the RFC 3339 formatter can represent: year 3001 on Windows, 9999 elsewhere
+        last = 32536850399.0 if sys.platform == "win32" else 253402300799.0
+        out = simulate(spec, comment_inputs(presses=["get"], now=last))
         assert out["state"] == "failed"
         assert out["trace"][-1]["state"] == "failed"
 

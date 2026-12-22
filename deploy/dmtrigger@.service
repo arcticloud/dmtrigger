@@ -11,9 +11,9 @@ StateDirectory=dmtrigger/%i
 StateDirectoryMode=0700
 RuntimeDirectory=dmtrigger/%i
 RuntimeDirectoryMode=0711
-# let the video bot (user reels) reach admin.sock: traverse-only runtime dir + group-shared socket
-SupplementaryGroups=reels
-Environment=DMTRIGGER_ADMIN_GROUP=reels
+# to let another program on this server use admin.sock, create a group for it and uncomment both lines
+#SupplementaryGroups=dmtrigger-admin
+#Environment=DMTRIGGER_ADMIN_GROUP=dmtrigger-admin
 LoadCredential=access_token:/etc/dmtrigger/secrets/%i/access_token
 LoadCredential=app_secret:/etc/dmtrigger/secrets/%i/app_secret
 LoadCredential=verify_token:/etc/dmtrigger/secrets/%i/verify_token

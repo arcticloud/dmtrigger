@@ -1,5 +1,5 @@
 """Admin commands (word registry, status). Served on a Unix socket: root, the service user and, when
-DMTRIGGER_ADMIN_GROUP is set, that group (reels, mode 0660) for the video bot.
+DMTRIGGER_ADMIN_GROUP is set, that group (mode 0660) for another program on the server.
 
 Protocol: one JSON object per connection, one JSON answer. No network listener, no auth tokens to leak.
 """
@@ -327,7 +327,7 @@ def serve(path: Path, db: Store, clock, on_change) -> AdminServer:
                 out = {"ok": False, "error": type(e).__name__}
             self.wfile.write(json.dumps(out, ensure_ascii=False).encode("utf-8") + b"\n")
 
-    old = os.umask(0o077)
+    old = os.umask(0o177)  # the socket is 0600 from the start
     try:
         srv = socketserver.ThreadingUnixStreamServer(str(path), H)
     finally:
