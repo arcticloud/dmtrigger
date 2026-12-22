@@ -1,4 +1,4 @@
-[![DMtrigger: ты спишь, а гайд уже у подписчика](docs/images/hero-ru.webp)](#как-посмотреть-без-instagram)
+[![DMtrigger, бесплатная альтернатива ManyChat](docs/images/hero-ru.webp)](#как-посмотреть-без-instagram)
 
 # DMtrigger
 

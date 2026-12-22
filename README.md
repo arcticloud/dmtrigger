@@ -1,4 +1,4 @@
-[![DMtrigger: you are asleep, the guide is already in their DMs](docs/images/hero.webp)](#try-it-without-instagram)
+[![DMtrigger, the free alternative to ManyChat](docs/images/hero.webp)](#try-it-without-instagram)
 
 # DMtrigger
 
