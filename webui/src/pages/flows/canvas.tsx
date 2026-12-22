@@ -239,7 +239,7 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
   }, [])
   useEffect(() => () => cancelAnimationFrame(glide.current), [])
 
-  const fitTo = useCallback((places: Iterable<[string, Point]>, smooth = true) => {
+  const fitTo = useCallback((places: Iterable<[string, Point]>, smooth = true, readable = false) => {
     const box = frame.current?.getBoundingClientRect()
     if (!box) return
     let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity]
@@ -252,10 +252,16 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
     if (left === Infinity) return
     const wide = box.width - covered
     const [side, above, below] = wide < 600 ? [18, 24, 84] : [44, 44, 92]
-    // On a phone a whole flow would be a row of dots: show its beginning at a size that can be read, the rest is one swipe away.
-    const zoom = Math.max(wide < 600 ? .56 : .18, Math.min(1, (wide - 2 * side) / (right - left), (box.height - above - below) / (bottom - top)))
+    // A long flow would open as a row of dots: show its beginning at a size that can be read, the rest is one swipe away.
+    const whole = Math.min(1, (wide - 2 * side) / (right - left), (box.height - above - below) / (bottom - top))
+    const zoom = wide < 600 ? Math.max(.56, whole) : readable && whole < .5 ? .75 : Math.max(.18, whole)
     const start = first as Point | null
-    if (wide < 600 && start && (right - left) * zoom > wide) { void flow.setViewport({ zoom, x: side - left * zoom, y: box.height * .22 - start.y * zoom }, { duration: smooth && !calm() ? 380 : 0 }); return }
+    if (start && zoom > whole && (right - left) * zoom > wide) {
+      const spare = box.height - above - below - (bottom - top) * zoom
+      const y = wide < 600 ? box.height * .22 - start.y * zoom : spare >= 0 ? above + spare / 2 - top * zoom : box.height * .3 - start.y * zoom
+      void flow.setViewport({ zoom, x: side - left * zoom, y }, { duration: smooth && !calm() ? 380 : 0 })
+      return
+    }
     void flow.setViewport({
       zoom, x: side + Math.max(0, (wide - 2 * side - (right - left) * zoom) / 2) - left * zoom,
       y: above + Math.max(0, (box.height - above - below - (bottom - top) * zoom) / 2) - top * zoom,
@@ -281,7 +287,7 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
     const current = specRef.current
     let places = new Map(placesOf(current))
     if (overlaps(current, measure) || (cramped(current, measure) && !localStorage.getItem(placedKey(current.id)))) { places = tidy(current, measure); onSettle(places) }
-    fitTo(places, false)
+    fitTo(places, false, true)
     setSettled(true)
   }, [sized, settled, measure, onSettle, fitTo])
 

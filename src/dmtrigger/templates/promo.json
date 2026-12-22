@@ -1,0 +1,270 @@
+{
+ "id": "promo",
+ "title": {
+  "ru": "Промокод из истории",
+  "en": "Promo code from a story"
+ },
+ "text": {
+  "ru": "Человек отвечает на историю словом и получает код, а на следующий день бот напоминает о сроке.",
+  "en": "Someone replies to your story with a word, gets a code and a reminder before it ends."
+ },
+ "goal": "sales",
+ "post": {
+  "ru": "Ответь на эту историю словом «[[word]]», пришлю промокод.",
+  "en": "Reply to this story with \"[[word]]\" and I will send you a code."
+ },
+ "params": [
+  {
+   "key": "word",
+   "kind": "words",
+   "label": {
+    "ru": "Кодовое слово. Несколько слов пишутся через запятую",
+    "en": "Code word. Separate several words with commas"
+   },
+   "default": {
+    "ru": "скидка, промокод",
+    "en": "sale, promo"
+   }
+  },
+  {
+   "key": "offer",
+   "kind": "text",
+   "label": {
+    "ru": "Что получит человек, одной фразой",
+    "en": "What the person gets, in one sentence"
+   },
+   "default": {
+    "ru": "Промокод для тебя готов.",
+    "en": "Your promo code is ready."
+   }
+  },
+  {
+   "key": "code",
+   "kind": "text",
+   "label": {
+    "ru": "Промокод",
+    "en": "Promo code"
+   },
+   "default": {
+    "ru": "SALE10",
+    "en": "SALE10"
+   }
+  },
+  {
+   "key": "discount",
+   "kind": "text",
+   "label": {
+    "ru": "Размер скидки",
+    "en": "Discount"
+   },
+   "default": {
+    "ru": "10%",
+    "en": "10%"
+   }
+  },
+  {
+   "key": "until",
+   "kind": "text",
+   "label": {
+    "ru": "До какого дня действует",
+    "en": "Valid until"
+   },
+   "default": {
+    "ru": "воскресенья",
+    "en": "Sunday"
+   }
+  },
+  {
+   "key": "link",
+   "kind": "url",
+   "label": {
+    "ru": "Ссылка на магазин",
+    "en": "Link to the shop"
+   },
+   "default": "https://example.com/shop"
+  }
+ ],
+ "triggers": [
+  {
+   "id": "story",
+   "type": "story_reply",
+   "match": {
+    "whole_word": [
+     "*"
+    ],
+    "cooldown_s": 600
+   }
+  },
+  {
+   "id": "comment",
+   "type": "comment_keyword",
+   "match": {
+    "whole_word": [
+     "*"
+    ],
+    "first_comment_per_user_per_post": true
+   }
+  },
+  {
+   "id": "dm",
+   "type": "dm_keyword",
+   "match": {
+    "whole_word": [
+     "*"
+    ],
+    "cooldown_s": 600
+   }
+  }
+ ],
+ "hello": {
+  "offer": "[[offer]]",
+  "button": {
+   "ru": "Получить промокод",
+   "en": "Get the code"
+  },
+  "next": "code",
+  "close": "send",
+  "tone": "informal"
+ },
+ "tags": [
+  {
+   "key": "promo",
+   "name": {
+    "ru": "Получил промокод",
+    "en": "Got a promo code"
+   }
+  },
+  {
+   "key": "lead",
+   "name": {
+    "ru": "Заявка",
+    "en": "Lead"
+   }
+  }
+ ],
+ "fields": [],
+ "nodes": {
+  "code": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Твой промокод [[code]]. Он даёт скидку [[discount]] и действует до [[until]].",
+      "en": "Your code is [[code]]. It takes [[discount]] off and works until [[until]]."
+     }
+    },
+    {
+     "type": "buttons",
+     "buttons": [
+      {
+       "id": "open",
+       "type": "url",
+       "title": {
+        "ru": "Перейти в магазин",
+        "en": "Go to the shop"
+       },
+       "url": "[[link]]"
+      }
+     ]
+    }
+   ],
+   "next": "mark"
+  },
+  "mark": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "add_tag",
+     "tag": "promo"
+    }
+   ],
+   "next": "later"
+  },
+  "later": {
+   "type": "delay",
+   "seconds": 72000,
+   "next": "remind"
+  },
+  "remind": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Напоминаю, что промокод [[code]] действует до [[until]]. Если не знаешь, что выбрать, я помогу.",
+      "en": "A quick reminder: [[code]] works until [[until]]. If you are not sure what to pick, I can help."
+     }
+    },
+    {
+     "type": "buttons",
+     "buttons": [
+      {
+       "id": "open",
+       "type": "url",
+       "title": {
+        "ru": "Перейти в магазин",
+        "en": "Go to the shop"
+       },
+       "url": "[[link]]"
+      },
+      {
+       "id": "help",
+       "type": "postback",
+       "title": {
+        "ru": "Помоги выбрать",
+        "en": "Help me choose"
+       },
+       "next": "alert"
+      }
+     ]
+    }
+   ]
+  },
+  "alert": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "add_tag",
+     "tag": "lead"
+    },
+    {
+     "type": "notify_admin",
+     "text": {
+      "ru": "@{{contact.username}} просит помочь с выбором",
+      "en": "@{{contact.username}} asks for help choosing"
+     }
+    }
+   ],
+   "next": "help"
+  },
+  "help": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Напиши, для кого выбираешь и на какую сумму, а я предложу варианты.",
+      "en": "Tell me who it is for and your budget, and I will suggest a few options."
+     }
+    }
+   ],
+   "next": "end"
+  }
+ },
+ "inputs": {
+  "event": {
+   "type": "story_reply",
+   "text": "скидка"
+  },
+  "contact": {
+   "username": "anna",
+   "is_follower": true
+  },
+  "presses": [
+   "go",
+   "help"
+  ],
+  "answers": []
+ }
+}

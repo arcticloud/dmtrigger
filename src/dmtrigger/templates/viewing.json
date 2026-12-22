@@ -1,0 +1,305 @@
+{
+ "id": "viewing",
+ "title": {
+  "ru": "Показ квартиры",
+  "en": "Property viewing"
+ },
+ "text": {
+  "ru": "Присылает планировку и цену, узнаёт, для чего нужна квартира, и записывает на показ.",
+  "en": "Sends the floor plan and price, asks what the place is for, and books a viewing."
+ },
+ "goal": "leads",
+ "post": {
+  "ru": "Напишите «[[word]]», и мы пришлём планировку и цену.",
+  "en": "Comment \"[[word]]\" and we will send the floor plan and price."
+ },
+ "params": [
+  {
+   "key": "word",
+   "kind": "words",
+   "label": {
+    "ru": "Кодовое слово. Несколько слов пишутся через запятую",
+    "en": "Code word. Separate several words with commas"
+   },
+   "default": {
+    "ru": "квартира, планировка",
+    "en": "flat, plan"
+   }
+  },
+  {
+   "key": "offer",
+   "kind": "text",
+   "label": {
+    "ru": "Что получит человек, одной фразой",
+    "en": "What the person gets, in one sentence"
+   },
+   "default": {
+    "ru": "Планировка и цена готовы.",
+    "en": "The floor plan and price are ready."
+   }
+  },
+  {
+   "key": "link",
+   "kind": "url",
+   "label": {
+    "ru": "Страница квартиры",
+    "en": "Property page"
+   },
+   "default": "https://example.com/flat"
+  }
+ ],
+ "triggers": [
+  {
+   "id": "comment",
+   "type": "comment_keyword",
+   "match": {
+    "whole_word": [
+     "*"
+    ],
+    "first_comment_per_user_per_post": true
+   }
+  },
+  {
+   "id": "dm",
+   "type": "dm_keyword",
+   "match": {
+    "whole_word": [
+     "*"
+    ],
+    "cooldown_s": 600
+   }
+  }
+ ],
+ "hello": {
+  "offer": "[[offer]]",
+  "button": {
+   "ru": "Прислать",
+   "en": "Send it"
+  },
+  "next": "plan",
+  "close": "send",
+  "tone": "formal"
+ },
+ "tags": [
+  {
+   "key": "viewing",
+   "name": {
+    "ru": "Хочет показ",
+    "en": "Wants a viewing"
+   }
+  }
+ ],
+ "fields": [
+  {
+   "key": "purpose",
+   "name": {
+    "ru": "Для чего квартира",
+    "en": "Purpose"
+   },
+   "type": "text"
+  },
+  {
+   "key": "phone",
+   "name": {
+    "ru": "Телефон",
+    "en": "Phone"
+   },
+   "type": "text"
+  }
+ ],
+ "nodes": {
+  "plan": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Здесь планировка, цена и фотографии.",
+      "en": "Here are the floor plan, the price and the photos."
+     }
+    },
+    {
+     "type": "buttons",
+     "buttons": [
+      {
+       "id": "open",
+       "type": "url",
+       "title": {
+        "ru": "Посмотреть",
+        "en": "Take a look"
+       },
+       "url": "[[link]]"
+      }
+     ]
+    }
+   ],
+   "next": "purpose"
+  },
+  "purpose": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Подскажите, квартира нужна для жизни или как вложение?",
+      "en": "Is it a home for you or an investment?"
+     }
+    },
+    {
+     "type": "quick_replies",
+     "replies": [
+      {
+       "id": "live",
+       "title": {
+        "ru": "Для жизни",
+        "en": "A home"
+       },
+       "next": "is_home"
+      },
+      {
+       "id": "invest",
+       "title": {
+        "ru": "Как вложение",
+        "en": "An investment"
+       },
+       "next": "is_invest"
+      }
+     ]
+    }
+   ]
+  },
+  "is_home": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "set_field",
+     "field": "purpose",
+     "value": {
+      "ru": "для жизни",
+      "en": "a home"
+     }
+    }
+   ],
+   "next": "visit"
+  },
+  "is_invest": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "set_field",
+     "field": "purpose",
+     "value": {
+      "ru": "как вложение",
+      "en": "an investment"
+     }
+    }
+   ],
+   "next": "visit"
+  },
+  "visit": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Хотите посмотреть её вживую? Показ займёт около получаса.",
+      "en": "Would you like to see it in person? It takes about half an hour."
+     }
+    },
+    {
+     "type": "buttons",
+     "buttons": [
+      {
+       "id": "visit",
+       "type": "postback",
+       "title": {
+        "ru": "Записаться на показ",
+        "en": "Book a viewing"
+       },
+       "next": "phone"
+      }
+     ]
+    }
+   ]
+  },
+  "phone": {
+   "type": "question",
+   "text": {
+    "ru": "Оставьте номер телефона, и мы договоримся о времени.",
+    "en": "Please leave a phone number and we will arrange a time."
+   },
+   "save_to": "field.phone",
+   "format": "phone",
+   "next": "alert",
+   "retry_text": {
+    "ru": "Похоже, в номере не хватает цифр. Напишите его ещё раз, например +7 900 123-45-67",
+    "en": "Some digits seem to be missing. Please write the number again, for example +1 415 555 0123"
+   },
+   "else": "no_phone"
+  },
+  "alert": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "add_tag",
+     "tag": "viewing"
+    },
+    {
+     "type": "notify_admin",
+     "text": {
+      "ru": "Показ: @{{contact.username}}, {{field.purpose}}, телефон {{field.phone}}",
+      "en": "Viewing: @{{contact.username}}, {{field.purpose}}, phone {{field.phone}}"
+     }
+    }
+   ],
+   "next": "done"
+  },
+  "done": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Спасибо! Позвоним и предложим несколько вариантов по времени.",
+      "en": "Thank you! We will call you and suggest a few times."
+     }
+    }
+   ],
+   "next": "end"
+  },
+  "no_phone": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "add_tag",
+     "tag": "viewing"
+    },
+    {
+     "type": "notify_admin",
+     "text": {
+      "ru": "Показ без телефона: @{{contact.username}}, {{field.purpose}}",
+      "en": "Viewing without a phone: @{{contact.username}}, {{field.purpose}}"
+     }
+    }
+   ],
+   "next": "end"
+  }
+ },
+ "inputs": {
+  "event": {
+   "type": "comment"
+  },
+  "contact": {
+   "username": "anna",
+   "is_follower": true
+  },
+  "presses": [
+   "go",
+   "live",
+   "visit"
+  ],
+  "answers": [
+   "+7 900 123-45-67"
+  ]
+ }
+}

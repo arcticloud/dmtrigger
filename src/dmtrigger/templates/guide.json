@@ -1,0 +1,255 @@
+{
+ "id": "guide",
+ "title": {
+  "ru": "Гайд за комментарий",
+  "en": "Guide from a comment"
+ },
+ "text": {
+  "ru": "Человек пишет слово под постом, получает материал, а через два часа вы узнаёте, на каком он этапе.",
+  "en": "Someone comments a word, gets your guide, and two hours later you learn where they are with it."
+ },
+ "goal": "leads",
+ "post": {
+  "ru": "Напиши «[[word]]» в комментариях, и я пришлю материал в директ.",
+  "en": "Comment \"[[word]]\" and I will send it to your DMs."
+ },
+ "params": [
+  {
+   "key": "word",
+   "kind": "words",
+   "label": {
+    "ru": "Кодовое слово. Несколько слов пишутся через запятую",
+    "en": "Code word. Separate several words with commas"
+   },
+   "default": {
+    "ru": "гайд",
+    "en": "guide"
+   }
+  },
+  {
+   "key": "offer",
+   "kind": "text",
+   "label": {
+    "ru": "Что получит человек, одной фразой",
+    "en": "What the person gets, in one sentence"
+   },
+   "default": {
+    "ru": "Гайд готов.",
+    "en": "The guide is ready."
+   }
+  },
+  {
+   "key": "link",
+   "kind": "url",
+   "label": {
+    "ru": "Ссылка на материал",
+    "en": "Link to the material"
+   },
+   "default": "https://example.com/guide"
+  }
+ ],
+ "triggers": [
+  {
+   "id": "comment",
+   "type": "comment_keyword",
+   "match": {
+    "whole_word": [
+     "*"
+    ],
+    "first_comment_per_user_per_post": true
+   }
+  },
+  {
+   "id": "dm",
+   "type": "dm_keyword",
+   "match": {
+    "whole_word": [
+     "*"
+    ],
+    "cooldown_s": 600
+   }
+  }
+ ],
+ "hello": {
+  "offer": "[[offer]]",
+  "button": {
+   "ru": "Получить",
+   "en": "Send it to me"
+  },
+  "next": "give",
+  "close": "send",
+  "tone": "informal"
+ },
+ "tags": [
+  {
+   "key": "guide",
+   "name": {
+    "ru": "Получил гайд",
+    "en": "Got the guide"
+   }
+  },
+  {
+   "key": "needs-help",
+   "name": {
+    "ru": "Просит помощи",
+    "en": "Needs help"
+   }
+  }
+ ],
+ "fields": [],
+ "nodes": {
+  "give": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Держи! Если что-то будет непонятно, пиши прямо сюда.",
+      "en": "Here you go! If anything is unclear, write to me right here."
+     }
+    },
+    {
+     "type": "buttons",
+     "buttons": [
+      {
+       "id": "open",
+       "type": "url",
+       "title": {
+        "ru": "Открыть",
+        "en": "Open"
+       },
+       "url": "[[link]]"
+      }
+     ]
+    }
+   ],
+   "next": "mark"
+  },
+  "mark": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "add_tag",
+     "tag": "guide"
+    }
+   ],
+   "next": "later"
+  },
+  "later": {
+   "type": "delay",
+   "seconds": 7200,
+   "next": "check_in"
+  },
+  "check_in": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Ну как, получилось посмотреть? Расскажи, на каком ты этапе, и я подскажу, что делать дальше.",
+      "en": "Did you get a chance to look? Tell me where you are and I will suggest the next step."
+     }
+    },
+    {
+     "type": "quick_replies",
+     "replies": [
+      {
+       "id": "new",
+       "title": {
+        "ru": "Только начинаю",
+        "en": "Just starting"
+       },
+       "next": "beginner"
+      },
+      {
+       "id": "doing",
+       "title": {
+        "ru": "Уже пробую",
+        "en": "Already trying"
+       },
+       "next": "doing"
+      },
+      {
+       "id": "help",
+       "title": {
+        "ru": "Нужна помощь",
+        "en": "I need help"
+       },
+       "next": "alert"
+      }
+     ]
+    }
+   ]
+  },
+  "beginner": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Тогда не пытайся сделать всё сразу. Выбери один совет и попробуй его на этой неделе, а с вопросами приходи сюда.",
+      "en": "Then do not try to do it all at once. Pick one tip for this week, and bring me your questions."
+     }
+    }
+   ],
+   "next": "end"
+  },
+  "doing": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Здорово! Если где-то застрянешь, опиши, что не выходит, и я помогу.",
+      "en": "Nice! If you get stuck, tell me what is not working and I will help."
+     }
+    }
+   ],
+   "next": "end"
+  },
+  "alert": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "add_tag",
+     "tag": "needs-help"
+    },
+    {
+     "type": "notify_admin",
+     "text": {
+      "ru": "@{{contact.username}} просит помочь с материалом",
+      "en": "@{{contact.username}} asks for help with the material"
+     }
+    }
+   ],
+   "next": "help"
+  },
+  "help": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Напиши в двух словах, что не получается. Я прочитаю и отвечу лично.",
+      "en": "Tell me in a few words what is not working. I will read it and answer you myself."
+     }
+    }
+   ],
+   "next": "end"
+  }
+ },
+ "inputs": {
+  "event": {
+   "type": "comment"
+  },
+  "contact": {
+   "username": "anna",
+   "is_follower": true
+  },
+  "presses": [
+   "go",
+   "doing"
+  ],
+  "answers": []
+ }
+}

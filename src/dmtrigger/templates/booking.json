@@ -1,0 +1,368 @@
+{
+ "id": "booking",
+ "title": {
+  "ru": "Запись в салон",
+  "en": "Salon booking"
+ },
+ "text": {
+  "ru": "Клиент выбирает услугу и время, оставляет телефон, и заявка приходит вам.",
+  "en": "The client picks a service and a time, leaves a phone number, and you get the request."
+ },
+ "goal": "leads",
+ "post": {
+  "ru": "Напишите «[[word]]», и мы подберём время.",
+  "en": "Comment \"[[word]]\" and we will find you a time."
+ },
+ "params": [
+  {
+   "key": "word",
+   "kind": "words",
+   "label": {
+    "ru": "Кодовое слово. Несколько слов пишутся через запятую",
+    "en": "Code word. Separate several words with commas"
+   },
+   "default": {
+    "ru": "запись, записаться",
+    "en": "book, booking"
+   }
+  },
+  {
+   "key": "offer",
+   "kind": "text",
+   "label": {
+    "ru": "Что получит человек, одной фразой",
+    "en": "What the person gets, in one sentence"
+   },
+   "default": {
+    "ru": "Поможем записаться.",
+    "en": "We will help you book."
+   }
+  },
+  {
+   "key": "service1",
+   "kind": "text",
+   "label": {
+    "ru": "Первая услуга",
+    "en": "First service"
+   },
+   "default": {
+    "ru": "Маникюр",
+    "en": "Manicure"
+   }
+  },
+  {
+   "key": "service2",
+   "kind": "text",
+   "label": {
+    "ru": "Вторая услуга",
+    "en": "Second service"
+   },
+   "default": {
+    "ru": "Педикюр",
+    "en": "Pedicure"
+   }
+  }
+ ],
+ "triggers": [
+  {
+   "id": "comment",
+   "type": "comment_keyword",
+   "match": {
+    "whole_word": [
+     "*"
+    ],
+    "first_comment_per_user_per_post": true
+   }
+  },
+  {
+   "id": "dm",
+   "type": "dm_keyword",
+   "match": {
+    "whole_word": [
+     "*"
+    ],
+    "cooldown_s": 600
+   }
+  }
+ ],
+ "hello": {
+  "offer": "[[offer]]",
+  "button": {
+   "ru": "Записаться",
+   "en": "Book a visit"
+  },
+  "next": "service",
+  "close": "talk",
+  "tone": "formal"
+ },
+ "tags": [
+  {
+   "key": "booking",
+   "name": {
+    "ru": "Запись",
+    "en": "Booking"
+   }
+  }
+ ],
+ "fields": [
+  {
+   "key": "service",
+   "name": {
+    "ru": "Услуга",
+    "en": "Service"
+   },
+   "type": "text"
+  },
+  {
+   "key": "visit_time",
+   "name": {
+    "ru": "Когда удобно",
+    "en": "Preferred time"
+   },
+   "type": "text"
+  },
+  {
+   "key": "phone",
+   "name": {
+    "ru": "Телефон",
+    "en": "Phone"
+   },
+   "type": "text"
+  }
+ ],
+ "nodes": {
+  "service": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "На какую услугу вас записать?",
+      "en": "Which service would you like?"
+     }
+    },
+    {
+     "type": "quick_replies",
+     "replies": [
+      {
+       "id": "one",
+       "title": "[[service1]]",
+       "next": "is_one"
+      },
+      {
+       "id": "two",
+       "title": "[[service2]]",
+       "next": "is_two"
+      },
+      {
+       "id": "other",
+       "title": {
+        "ru": "Другое",
+        "en": "Something else"
+       },
+       "next": "is_other"
+      }
+     ]
+    }
+   ]
+  },
+  "is_one": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "set_field",
+     "field": "service",
+     "value": "[[service1]]"
+    }
+   ],
+   "next": "when"
+  },
+  "is_two": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "set_field",
+     "field": "service",
+     "value": "[[service2]]"
+    }
+   ],
+   "next": "when"
+  },
+  "is_other": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "set_field",
+     "field": "service",
+     "value": {
+      "ru": "другое",
+      "en": "something else"
+     }
+    }
+   ],
+   "next": "when"
+  },
+  "when": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Когда вам удобно?",
+      "en": "When would suit you?"
+     }
+    },
+    {
+     "type": "quick_replies",
+     "replies": [
+      {
+       "id": "soon",
+       "title": {
+        "ru": "Сегодня или завтра",
+        "en": "Today or tomorrow"
+       },
+       "next": "is_soon"
+      },
+      {
+       "id": "week",
+       "title": {
+        "ru": "На этой неделе",
+        "en": "This week"
+       },
+       "next": "is_week"
+      },
+      {
+       "id": "later",
+       "title": {
+        "ru": "Позже",
+        "en": "Later"
+       },
+       "next": "is_later"
+      }
+     ]
+    }
+   ]
+  },
+  "is_soon": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "set_field",
+     "field": "visit_time",
+     "value": {
+      "ru": "сегодня или завтра",
+      "en": "today or tomorrow"
+     }
+    }
+   ],
+   "next": "phone"
+  },
+  "is_week": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "set_field",
+     "field": "visit_time",
+     "value": {
+      "ru": "на этой неделе",
+      "en": "this week"
+     }
+    }
+   ],
+   "next": "phone"
+  },
+  "is_later": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "set_field",
+     "field": "visit_time",
+     "value": {
+      "ru": "позже",
+      "en": "later"
+     }
+    }
+   ],
+   "next": "phone"
+  },
+  "phone": {
+   "type": "question",
+   "text": {
+    "ru": "Оставьте номер телефона, чтобы мы подтвердили время.",
+    "en": "Please leave a phone number so we can confirm the time."
+   },
+   "save_to": "field.phone",
+   "format": "phone",
+   "next": "alert",
+   "retry_text": {
+    "ru": "Похоже, в номере не хватает цифр. Напишите его ещё раз, например +7 900 123-45-67",
+    "en": "Some digits seem to be missing. Please write the number again, for example +1 415 555 0123"
+   },
+   "else": "no_phone"
+  },
+  "alert": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "add_tag",
+     "tag": "booking"
+    },
+    {
+     "type": "notify_admin",
+     "text": {
+      "ru": "Запись: @{{contact.username}}, {{field.service}}, {{field.visit_time}}, телефон {{field.phone}}",
+      "en": "Booking: @{{contact.username}}, {{field.service}}, {{field.visit_time}}, phone {{field.phone}}"
+     }
+    }
+   ],
+   "next": "done"
+  },
+  "done": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Спасибо! Администратор подберёт время и напишет вам сюда.",
+      "en": "Thank you! We will find a time and write to you here."
+     }
+    }
+   ],
+   "next": "end"
+  },
+  "no_phone": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "add_tag",
+     "tag": "booking"
+    },
+    {
+     "type": "notify_admin",
+     "text": {
+      "ru": "Запись без телефона: @{{contact.username}}, {{field.service}}, {{field.visit_time}}",
+      "en": "Booking without a phone: @{{contact.username}}, {{field.service}}, {{field.visit_time}}"
+     }
+    }
+   ],
+   "next": "end"
+  }
+ },
+ "inputs": {
+  "event": {
+   "type": "comment"
+  },
+  "contact": {
+   "username": "anna",
+   "is_follower": true
+  },
+  "presses": [
+   "go",
+   "one",
+   "week"
+  ],
+  "answers": [
+   "+7 900 123-45-67"
+  ]
+ }
+}

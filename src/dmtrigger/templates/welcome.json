@@ -1,0 +1,263 @@
+{
+ "id": "welcome",
+ "title": {
+  "ru": "Меню для нового человека",
+  "en": "First message menu"
+ },
+ "text": {
+  "ru": "Новый человек пишет в директ и сразу видит, с чем вы поможете. Личный вопрос приходит вам.",
+  "en": "A new person writes to you and sees what you can help with. Personal questions reach you."
+ },
+ "goal": "chat",
+ "post": {
+  "ru": "Напиши мне в директ, и я покажу, с чем могу помочь.",
+  "en": "Send me a message and I will show you how I can help."
+ },
+ "params": [
+  {
+   "key": "link_prices",
+   "kind": "url",
+   "label": {
+    "ru": "Страница с ценами",
+    "en": "Page with prices"
+   },
+   "default": "https://example.com/prices"
+  },
+  {
+   "key": "link_work",
+   "kind": "url",
+   "label": {
+    "ru": "Примеры работ",
+    "en": "Examples of your work"
+   },
+   "default": "https://example.com/work"
+  },
+  {
+   "key": "link_order",
+   "kind": "url",
+   "label": {
+    "ru": "Как сделать заказ",
+    "en": "How to order"
+   },
+   "default": "https://example.com/order"
+  }
+ ],
+ "triggers": [
+  {
+   "id": "first",
+   "type": "welcome"
+  }
+ ],
+ "first": "menu",
+ "tags": [
+  {
+   "key": "lead",
+   "name": {
+    "ru": "Заявка",
+    "en": "Lead"
+   }
+  }
+ ],
+ "fields": [],
+ "nodes": {
+  "menu": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Привет! Что тебе показать?",
+      "en": "Hi! What can I show you?"
+     }
+    },
+    {
+     "type": "quick_replies",
+     "replies": [
+      {
+       "id": "prices",
+       "title": {
+        "ru": "Цены",
+        "en": "Prices"
+       },
+       "next": "prices"
+      },
+      {
+       "id": "work",
+       "title": {
+        "ru": "Примеры работ",
+        "en": "Your work"
+       },
+       "next": "work"
+      },
+      {
+       "id": "order",
+       "title": {
+        "ru": "Как заказать",
+        "en": "How to order"
+       },
+       "next": "order"
+      },
+      {
+       "id": "person",
+       "title": {
+        "ru": "Нужен человек",
+        "en": "Talk to a person"
+       },
+       "next": "alert"
+      }
+     ]
+    }
+   ]
+  },
+  "prices": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Все цены собраны на одной странице.",
+      "en": "All the prices are on one page."
+     }
+    },
+    {
+     "type": "buttons",
+     "buttons": [
+      {
+       "id": "open",
+       "type": "url",
+       "title": {
+        "ru": "Посмотреть цены",
+        "en": "See prices"
+       },
+       "url": "[[link_prices]]"
+      },
+      {
+       "id": "person",
+       "type": "postback",
+       "title": {
+        "ru": "Задать вопрос",
+        "en": "Ask a question"
+       },
+       "next": "alert"
+      }
+     ]
+    }
+   ]
+  },
+  "work": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Вот последние работы.",
+      "en": "Here are my latest projects."
+     }
+    },
+    {
+     "type": "buttons",
+     "buttons": [
+      {
+       "id": "open",
+       "type": "url",
+       "title": {
+        "ru": "Открыть работы",
+        "en": "See my work"
+       },
+       "url": "[[link_work]]"
+      },
+      {
+       "id": "person",
+       "type": "postback",
+       "title": {
+        "ru": "Задать вопрос",
+        "en": "Ask a question"
+       },
+       "next": "alert"
+      }
+     ]
+    }
+   ]
+  },
+  "order": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Здесь по шагам, как проходит заказ.",
+      "en": "Here is how an order goes, step by step."
+     }
+    },
+    {
+     "type": "buttons",
+     "buttons": [
+      {
+       "id": "open",
+       "type": "url",
+       "title": {
+        "ru": "Открыть",
+        "en": "Open"
+       },
+       "url": "[[link_order]]"
+      },
+      {
+       "id": "person",
+       "type": "postback",
+       "title": {
+        "ru": "Задать вопрос",
+        "en": "Ask a question"
+       },
+       "next": "alert"
+      }
+     ]
+    }
+   ]
+  },
+  "alert": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "add_tag",
+     "tag": "lead"
+    },
+    {
+     "type": "notify_admin",
+     "text": {
+      "ru": "@{{contact.username}} хочет поговорить лично",
+      "en": "@{{contact.username}} wants to talk to you"
+     }
+    }
+   ],
+   "next": "person"
+  },
+  "person": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Напиши свой вопрос сюда, и я отвечу лично.",
+      "en": "Write your question here and I will answer you myself."
+     }
+    }
+   ],
+   "next": "end"
+  }
+ },
+ "inputs": {
+  "event": {
+   "type": "welcome",
+   "text": "привет"
+  },
+  "contact": {
+   "username": "anna",
+   "is_follower": true
+  },
+  "presses": [
+   "prices",
+   "person"
+  ],
+  "answers": []
+ }
+}

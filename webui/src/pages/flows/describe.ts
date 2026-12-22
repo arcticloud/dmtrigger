@@ -23,6 +23,14 @@ export function duration(seconds: number, lang: Lang): string {
   return parts.join(' ')
 }
 
+/** "5–15 seconds": the unit is said once when both ends share it. */
+export function span(from: number, to: number, lang: Lang): string {
+  const [low, high] = [duration(from, lang), duration(to, lang)]
+  const [a, b] = [low.split(' '), high.split(' ')]
+  const unit = (seconds: number) => seconds < 60 ? 1 : seconds < 3600 ? 60 : seconds < 86_400 ? 3600 : 86_400
+  return a.length === 2 && b.length === 2 && unit(from) === unit(to) ? `${a[0]}–${high}` : `${low} – ${high}`
+}
+
 export const TRIGGER_TYPES: TriggerType[] = [
   'comment_keyword', 'dm_keyword', 'ref_link', 'ad_click', 'story_reply', 'story_mention', 'live_comment', 'welcome', 'default_reply', 'postback', 'tag_added', 'field_changed', 'external_event']
 type TextKeys = { [K in keyof T]: T[K] extends string ? K : never }[keyof T]
@@ -86,7 +94,7 @@ export function describer(t: T, lang: Lang, names: Names) {
     }
   }
 
-  const wait = (step: Extract<Step, { type: 'delay' }>) => step.seconds !== undefined ? t.waitCard(duration(step.seconds, lang))
+  const wait = (step: Extract<Step, { type: 'delay' }>) => step.seconds !== undefined ? t.waitCard(step.seconds_max && step.seconds_max > step.seconds ? span(step.seconds, step.seconds_max, lang) : duration(step.seconds, lang))
     : t.untilCard(step.until && !Number.isNaN(Date.parse(step.until)) ? new Date(step.until).toLocaleString(lang, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '…')
 
   const kind = (step: Step): string => {

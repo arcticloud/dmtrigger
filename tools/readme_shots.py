@@ -17,7 +17,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
-WORDS = {"en": ("Test", "My reels", ""), "ru": ("Проверить", "Мои рилсы", "-ru")}
+WORDS = {"en": ("Test", "My reels", "New flow", ""), "ru": ("Проверить", "Мои рилсы", "Новый сценарий", "-ru")}
 
 
 def shoot(out: Path, lang: str) -> list[str]:
@@ -32,7 +32,7 @@ def shoot(out: Path, lang: str) -> list[str]:
         assert demo.stdout
         link = next(m.group(1) for line in demo.stdout if (m := re.search(r"(http://\S+/#token=\S+)", line)))
         base = link.split("/#")[0]
-        test, reels, suffix = WORDS[lang]
+        test, reels, new, suffix = WORDS[lang]
         with sync_playwright() as p:
             browser = p.chromium.launch()
             page = browser.new_context(viewport={"width": 1440, "height": 900}, device_scale_factor=2,
@@ -61,6 +61,16 @@ def shoot(out: Path, lang: str) -> list[str]:
             page.wait_for_timeout(1500)
             page.get_by_role("button", name=reels, exact=True).last.click()
             shot("test-phone")
+            page.goto(f"{base}/#/flows")
+            page.wait_for_timeout(900)
+            page.get_by_role("button", name=new, exact=True).first.click()
+            page.locator('[data-template="guide"]').wait_for()
+            shot("gallery")
+            page.locator('[data-template="quiz"]').click()
+            shot("setup")
+            page.goto(f"{base}/#/analytics")
+            page.reload()
+            shot("analytics")
             browser.close()
     finally:
         demo.terminate()

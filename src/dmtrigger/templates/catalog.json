@@ -1,0 +1,374 @@
+{
+ "id": "catalog",
+ "title": {
+  "ru": "Витрина с тремя товарами",
+  "en": "Three-product shop window"
+ },
+ "text": {
+  "ru": "Показывает товары карточками с ценой и помогает с размером, чтобы человек не ушёл думать.",
+  "en": "Shows products as cards with prices and helps with the size right in the chat."
+ },
+ "goal": "sales",
+ "post": {
+  "ru": "Напиши «[[word]]», и я покажу новинки в директе.",
+  "en": "Comment \"[[word]]\" and I will show you what is new."
+ },
+ "params": [
+  {
+   "key": "word",
+   "kind": "words",
+   "label": {
+    "ru": "Кодовое слово. Несколько слов пишутся через запятую",
+    "en": "Code word. Separate several words with commas"
+   },
+   "default": {
+    "ru": "новинки, каталог",
+    "en": "new, catalog"
+   }
+  },
+  {
+   "key": "offer",
+   "kind": "text",
+   "label": {
+    "ru": "Что получит человек, одной фразой",
+    "en": "What the person gets, in one sentence"
+   },
+   "default": {
+    "ru": "Покажу новинки и помогу с размером.",
+    "en": "I will show you what is new and help with the size."
+   }
+  },
+  {
+   "key": "item1",
+   "kind": "text",
+   "label": {
+    "ru": "Товар 1",
+    "en": "Product 1"
+   },
+   "default": {
+    "ru": "Льняное платье",
+    "en": "Linen dress"
+   }
+  },
+  {
+   "key": "price1",
+   "kind": "text",
+   "label": {
+    "ru": "Цена товара 1",
+    "en": "Price of product 1"
+   },
+   "default": {
+    "ru": "4 900 ₽",
+    "en": "$49"
+   }
+  },
+  {
+   "key": "link1",
+   "kind": "url",
+   "label": {
+    "ru": "Ссылка на товар 1",
+    "en": "Link to product 1"
+   },
+   "default": "https://example.com/item-1"
+  },
+  {
+   "key": "item2",
+   "kind": "text",
+   "label": {
+    "ru": "Товар 2",
+    "en": "Product 2"
+   },
+   "default": {
+    "ru": "Рубашка оверсайз",
+    "en": "Oversized shirt"
+   }
+  },
+  {
+   "key": "price2",
+   "kind": "text",
+   "label": {
+    "ru": "Цена товара 2",
+    "en": "Price of product 2"
+   },
+   "default": {
+    "ru": "3 200 ₽",
+    "en": "$32"
+   }
+  },
+  {
+   "key": "link2",
+   "kind": "url",
+   "label": {
+    "ru": "Ссылка на товар 2",
+    "en": "Link to product 2"
+   },
+   "default": "https://example.com/item-2"
+  },
+  {
+   "key": "item3",
+   "kind": "text",
+   "label": {
+    "ru": "Товар 3",
+    "en": "Product 3"
+   },
+   "default": {
+    "ru": "Широкие брюки",
+    "en": "Wide trousers"
+   }
+  },
+  {
+   "key": "price3",
+   "kind": "text",
+   "label": {
+    "ru": "Цена товара 3",
+    "en": "Price of product 3"
+   },
+   "default": {
+    "ru": "3 900 ₽",
+    "en": "$39"
+   }
+  },
+  {
+   "key": "link3",
+   "kind": "url",
+   "label": {
+    "ru": "Ссылка на товар 3",
+    "en": "Link to product 3"
+   },
+   "default": "https://example.com/item-3"
+  }
+ ],
+ "triggers": [
+  {
+   "id": "comment",
+   "type": "comment_keyword",
+   "match": {
+    "whole_word": [
+     "*"
+    ],
+    "first_comment_per_user_per_post": true
+   }
+  },
+  {
+   "id": "dm",
+   "type": "dm_keyword",
+   "match": {
+    "whole_word": [
+     "*"
+    ],
+    "cooldown_s": 600
+   }
+  }
+ ],
+ "hello": {
+  "offer": "[[offer]]",
+  "button": {
+   "ru": "Показать новинки",
+   "en": "Show me"
+  },
+  "next": "cards",
+  "close": "talk",
+  "tone": "informal"
+ },
+ "tags": [
+  {
+   "key": "lead",
+   "name": {
+    "ru": "Заявка",
+    "en": "Lead"
+   }
+  }
+ ],
+ "fields": [
+  {
+   "key": "product",
+   "name": {
+    "ru": "Товар",
+    "en": "Product"
+   },
+   "type": "text"
+  },
+  {
+   "key": "size_note",
+   "name": {
+    "ru": "Рост и размер",
+    "en": "Height and size"
+   },
+   "type": "text"
+  }
+ ],
+ "nodes": {
+  "cards": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "cards",
+     "cards": [
+      {
+       "title": "[[item1]]",
+       "subtitle": "[[price1]]",
+       "buttons": [
+        {
+         "id": "buy1",
+         "type": "url",
+         "title": {
+          "ru": "Купить",
+          "en": "Buy"
+         },
+         "url": "[[link1]]"
+        },
+        {
+         "id": "size1",
+         "type": "postback",
+         "title": {
+          "ru": "Подобрать размер",
+          "en": "Find my size"
+         },
+         "next": "is_1"
+        }
+       ]
+      },
+      {
+       "title": "[[item2]]",
+       "subtitle": "[[price2]]",
+       "buttons": [
+        {
+         "id": "buy2",
+         "type": "url",
+         "title": {
+          "ru": "Купить",
+          "en": "Buy"
+         },
+         "url": "[[link2]]"
+        },
+        {
+         "id": "size2",
+         "type": "postback",
+         "title": {
+          "ru": "Подобрать размер",
+          "en": "Find my size"
+         },
+         "next": "is_2"
+        }
+       ]
+      },
+      {
+       "title": "[[item3]]",
+       "subtitle": "[[price3]]",
+       "buttons": [
+        {
+         "id": "buy3",
+         "type": "url",
+         "title": {
+          "ru": "Купить",
+          "en": "Buy"
+         },
+         "url": "[[link3]]"
+        },
+        {
+         "id": "size3",
+         "type": "postback",
+         "title": {
+          "ru": "Подобрать размер",
+          "en": "Find my size"
+         },
+         "next": "is_3"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "is_1": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "set_field",
+     "field": "product",
+     "value": "[[item1]]"
+    }
+   ],
+   "next": "size"
+  },
+  "is_2": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "set_field",
+     "field": "product",
+     "value": "[[item2]]"
+    }
+   ],
+   "next": "size"
+  },
+  "is_3": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "set_field",
+     "field": "product",
+     "value": "[[item3]]"
+    }
+   ],
+   "next": "size"
+  },
+  "size": {
+   "type": "question",
+   "text": {
+    "ru": "Напиши свой рост и размер, который обычно носишь.",
+    "en": "Tell me your height and the size you usually wear."
+   },
+   "save_to": "field.size_note",
+   "format": "text",
+   "next": "alert",
+   "else": "end"
+  },
+  "alert": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "add_tag",
+     "tag": "lead"
+    },
+    {
+     "type": "notify_admin",
+     "text": {
+      "ru": "@{{contact.username}} подбирает размер: {{field.product}}, {{field.size_note}}",
+      "en": "@{{contact.username}} needs a size: {{field.product}}, {{field.size_note}}"
+     }
+    }
+   ],
+   "next": "done"
+  },
+  "done": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Спасибо! Сверюсь с замерами и напишу, какой размер лучше сядет.",
+      "en": "Thank you! I will check the measurements and tell you which size fits best."
+     }
+    }
+   ],
+   "next": "end"
+  }
+ },
+ "inputs": {
+  "event": {
+   "type": "comment"
+  },
+  "contact": {
+   "username": "anna",
+   "is_follower": true
+  },
+  "presses": [
+   "go",
+   "size1"
+  ],
+  "answers": [
+   "170, обычно 44"
+  ]
+ }
+}

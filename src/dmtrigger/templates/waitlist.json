@@ -1,0 +1,171 @@
+{
+ "id": "waitlist",
+ "title": {
+  "ru": "Лист ожидания с почтой",
+  "en": "Waitlist with an email"
+ },
+ "text": {
+  "ru": "Собирает почту до запуска. Бот проверяет адрес и просит исправить опечатку.",
+  "en": "Collects emails before a launch. The bot checks the address and asks to fix a typo."
+ },
+ "goal": "leads",
+ "post": {
+  "ru": "Напиши «[[word]]», чтобы узнать об открытии раньше всех.",
+  "en": "Comment \"[[word]]\" to hear about the opening first."
+ },
+ "params": [
+  {
+   "key": "word",
+   "kind": "words",
+   "label": {
+    "ru": "Кодовое слово. Несколько слов пишутся через запятую",
+    "en": "Code word. Separate several words with commas"
+   },
+   "default": {
+    "ru": "список",
+    "en": "waitlist"
+   }
+  },
+  {
+   "key": "offer",
+   "kind": "text",
+   "label": {
+    "ru": "Что получит человек, одной фразой",
+    "en": "What the person gets, in one sentence"
+   },
+   "default": {
+    "ru": "Записываю в список на ранний доступ.",
+    "en": "I am putting together the early access list."
+   }
+  },
+  {
+   "key": "bonus",
+   "kind": "text",
+   "label": {
+    "ru": "Что получат люди из списка",
+    "en": "What people on the list get"
+   },
+   "default": {
+    "ru": "цену ниже, чем на открытии",
+    "en": "a lower price than at the opening"
+   }
+  }
+ ],
+ "triggers": [
+  {
+   "id": "comment",
+   "type": "comment_keyword",
+   "match": {
+    "whole_word": [
+     "*"
+    ],
+    "first_comment_per_user_per_post": true
+   }
+  },
+  {
+   "id": "dm",
+   "type": "dm_keyword",
+   "match": {
+    "whole_word": [
+     "*"
+    ],
+    "cooldown_s": 600
+   }
+  }
+ ],
+ "hello": {
+  "offer": "[[offer]]",
+  "button": {
+   "ru": "Записаться",
+   "en": "Join the list"
+  },
+  "next": "email",
+  "close": "talk",
+  "tone": "informal"
+ },
+ "tags": [
+  {
+   "key": "waitlist",
+   "name": {
+    "ru": "Лист ожидания",
+    "en": "Waitlist"
+   }
+  },
+  {
+   "key": "waitlist-no-email",
+   "name": {
+    "ru": "В список без почты",
+    "en": "Waitlist, no email"
+   }
+  }
+ ],
+ "fields": [],
+ "nodes": {
+  "email": {
+   "type": "question",
+   "text": {
+    "ru": "Люди из списка получат [[bonus]]. На какую почту прислать приглашение?",
+    "en": "People on the list get [[bonus]]. Which email should I send the invitation to?"
+   },
+   "save_to": "contact.email",
+   "format": "email",
+   "next": "mark",
+   "retry_text": {
+    "ru": "Кажется, в адресе опечатка. Напиши почту ещё раз, например anna@mail.ru",
+    "en": "That does not look like an email. Please write it again, for example anna@mail.com"
+   },
+   "else": "no_email"
+  },
+  "mark": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "add_tag",
+     "tag": "waitlist"
+    },
+    {
+     "type": "set_optin"
+    }
+   ],
+   "next": "done"
+  },
+  "done": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Готово, ты в списке! Письмо придёт до того, как я объявлю об открытии здесь.",
+      "en": "Done, you are on the list! The email will arrive before I announce the opening here."
+     }
+    }
+   ],
+   "next": "end"
+  },
+  "no_email": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "add_tag",
+     "tag": "waitlist-no-email"
+    }
+   ],
+   "next": "end"
+  }
+ },
+ "inputs": {
+  "event": {
+   "type": "comment"
+  },
+  "contact": {
+   "username": "anna",
+   "is_follower": true
+  },
+  "presses": [
+   "go"
+  ],
+  "answers": [
+   "anna@example.com"
+  ]
+ }
+}

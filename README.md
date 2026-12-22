@@ -1,6 +1,9 @@
+[![DMtrigger: you are asleep, the guide is already in their DMs](docs/images/hero.webp)](#try-it-without-instagram)
+
 # DMtrigger
 
-[Русская версия](README.ru.md)
+[Русская версия](README.ru.md) · [Ready scenarios](#sixteen-ready-scenarios) · [Try the demo](#try-it-without-instagram) ·
+[Set it up](#set-it-up-for-your-account)
 
 Somebody comments "guide" under your reel, and a second later the guide is in their direct messages. DMtrigger does this
 for your Instagram account, and it runs on your own server. It uses the official Instagram API from Meta.
@@ -8,29 +11,75 @@ for your Instagram account, and it runs on your own server. It uses the official
 It is a free, open source alternative to services like ManyChat. You do not pay per contact, and the contacts and
 conversations stay in a database on your server.
 
+![A comment under a reel, the answer in direct messages, the contact card](docs/images/how.webp)
+
+## Sixteen ready scenarios
+
+You do not have to build a conversation from an empty page. Pick a scenario, write your own word and links, and read the
+whole conversation before it goes live. When a person writes your code word, the bot picks one of twenty greetings, so a
+thousand people do not get the same message.
+
+![Four scenarios: a guide, a price, a promo code and a quiz](docs/images/scenes.webp)
+
+<details>
+<summary><b>See all sixteen</b></summary>
+
+| Scenario | What happens |
+|---|---|
+| **Guide from a comment** | Someone comments a word, gets your guide, and two hours later you learn where they are with it. |
+| **Gift for followers** | The bot checks the follow and gives the gift to followers. Others are asked to follow and checked again. |
+| **Two-question quiz** | Two quick questions, then a pick that fits the answers. You see the answers on the contact. |
+| **Salon booking** | The client picks a service and a time, leaves a phone number, and you get the request. |
+| **Price request** | Answers “how much?” under posts and in DMs and spots the people who need it now. |
+| **Waitlist with an email** | Collects emails before a launch. The bot checks the address and asks to fix a typo. |
+| **Promo code from a story** | Someone replies to your story with a word, gets a code and a reminder before it ends. |
+| **Restaurant table** | The guest writes a word, the bot asks for the party size, time and phone and passes it on. |
+| **Three-product shop window** | Shows products as cards with prices and helps with the size right in the chat. |
+| **Free lesson, then the course** | Gives the first lesson, checks in three hours later, then tells about the course. |
+| **Application for coaching** | Three questions before a call. A good fit gets your calendar, the rest get a smaller first step. |
+| **Property viewing** | Sends the floor plan and price, asks what the place is for, and books a viewing. |
+| **Giveaway for followers** | Checks the follow, enters the person and gives you a ready list by tag. |
+| **Thanks for a mention** | Someone mentions you in a story, and the bot thanks them with a gift. |
+| **Code word in a live video** | Viewers write a word during your live video and get the link while you talk. |
+| **First message menu** | A new person writes to you and sees what you can help with. Personal questions reach you. |
+
+</details>
+
+![The scenarios in the panel](docs/images/gallery.webp)
+
+## Change anything with a mouse
+
+A scenario is a chain of cards. A card can send text, pictures and buttons, ask a question and save the answer, check
+whether the person follows you, wait, split people into groups, add tags or call your own API. Every card shows how many
+people reached it and how many tapped the button.
+
 ![The flow builder](docs/images/builder.webp)
 
-## What it can do
-
-**Start a conversation** from a comment under a post, reel or live video, a word in direct messages, a story reply or
+A conversation can start from a comment under a post, reel or live video, a word in direct messages, a story reply or
 mention, the first message a person sends, a link with a label, an ad, the chat menu, or a request from your own program.
 
-**Lead it** with a visual builder. A flow can send text, pictures, cards and buttons, ask a question and save the answer,
-check whether the person follows you, wait, split people into groups, add tags and call your own API. You can play the
-whole conversation in a test phone before anybody sees it.
+## Test it, then step in yourself
 
-**Keep it going** with broadcasts and sequences. DMtrigger sends them only to people Instagram lets you write to, and it
-stops when a person asks to stop.
+Play the whole conversation in a test phone before anybody sees it. When real people write, all of them are in one inbox,
+and once you answer, automation pauses for that person. You can also write first, with broadcasts and sequences.
+DMtrigger sends them only to people Instagram lets you write to, and it stops when a person asks to stop.
 
-**Step in yourself.** All conversations are in one inbox. Once you answer, automation pauses for that person.
-
-**See what works.** Every step in the builder shows how many people reached it and how many tapped the button.
+![The inbox and the test phone](docs/images/panel.webp)
 
 The panel is in English and Russian, dark and light, and opens on a phone too. Flows are edited on a computer.
 
-| Inbox | Test phone |
-|---|---|
-| ![Inbox](docs/images/inbox.webp) | ![Test phone](docs/images/test-phone.webp) |
+## Ask your AI agent to build it
+
+DMtrigger has an MCP server, so Claude Code, Codex and other agents can build a scenario for you. Create a key in the
+panel settings, choose “Look and change” for it, save it to a file and connect the agent:
+
+```sh
+claude mcp add dmtrigger -- dmtrigger mcp --token-file ~/.dmtrigger-token
+```
+
+Then write to it the way you would write to a person: "Send my spring guide for the word spring, here is the link". The
+agent prepares a draft, shows you the conversation and publishes it after you agree. It has no tools for reading your
+contacts or conversations. The order of work is described in [skills/dm-funnels](skills/dm-funnels/SKILL.md).
 
 ## Try it without Instagram
 
@@ -99,4 +148,8 @@ Instagram only for now. Other messengers are planned.
 changed version over a network, offer them its source code. If that does not suit your product, ask about a commercial
 licence at [nikpopovai@proton.me](mailto:nikpopovai@proton.me).
 
+The ready scenarios and the agent skill are under the MIT licence, so you can use them anywhere.
+
 DMtrigger is not made by, connected to or endorsed by Meta, Instagram or ManyChat. Their names belong to their owners.
+
+The people in the pictures are generated, they are not real customers.

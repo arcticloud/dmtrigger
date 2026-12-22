@@ -120,7 +120,15 @@ def _cards_effects(block: dict, ctx: dict, node_id: str) -> list[dict]:
     return _with_wait({"type": "message", "delivery": "dm", "text": text, "buttons": [], "cards": cards}, entries)
 
 
-def _message_effects(node: dict, ctx: dict, node_id: str) -> list[dict]:
+def _pick_text(block: dict, ctx: dict, seed: int, step: int) -> str:
+    """One of the texts of a message. Those that need something unknown about the person are left out."""
+    texts = [block["text"], *block.get("variants", ())]
+    if len(texts) == 1:
+        return texts[0]
+    return random.Random(f"{seed}:{step}:text").choice([text for text in texts if render_mod.complete(text, ctx)] or texts)
+
+
+def _message_effects(node: dict, ctx: dict, node_id: str, seed: int, step: int) -> list[dict]:
     blocks = node.get("blocks") or []
     cards_block = _block(node, "cards")
     if cards_block is not None:
@@ -138,7 +146,7 @@ def _message_effects(node: dict, ctx: dict, node_id: str) -> list[dict]:
         delivery = "private_reply"
     else:
         delivery = "dm"
-    template = text_block["text"]
+    template = _pick_text(text_block, ctx, seed, step)
     if delivery == "private_reply":
         template = _mention_dotted_username(template, ctx)
     text = render_mod.render(template, ctx)
@@ -211,9 +219,12 @@ def parse_answer(fmt: str, text: str) -> str | int | float | None:
     return text or None
 
 
-def _delay_next_and_effect(node: dict, now_epoch: float) -> tuple[str, list[dict]]:
+def _delay_next_and_effect(node: dict, now_epoch: float, seed: int, step: int) -> tuple[str, list[dict]]:
     if "seconds" in node:
-        due_at = now_epoch + node["seconds"]
+        seconds = node["seconds"]
+        if "seconds_max" in node:
+            seconds = random.Random(f"{seed}:{step}:delay").randint(seconds, node["seconds_max"])
+        due_at = now_epoch + seconds
     else:
         dt = datetime.fromisoformat(node["until"].replace("Z", "+00:00"))
         due_at = dt.timestamp()
@@ -347,13 +358,13 @@ def evaluate(spec: dict, node_id: str, context: dict, *, seed: int, step: int, n
             return {"next": node.get("next"), "effects": []}
         if ctx.get("live") and node.get("delivery") == "comment_reply":
             return {"next": node.get("next"), "effects": []}      # Meta has no public replies under a live video
-        return {"next": node.get("next"), "effects": _message_effects(node, ctx, node_id)}
+        return {"next": node.get("next"), "effects": _message_effects(node, ctx, node_id, seed, step)}
     if t == "condition":
         return {"next": _condition_next(node, ctx), "effects": []}
     if t == "randomizer":
         return {"next": _randomizer_next(node, seed, step), "effects": []}
     if t == "delay":
-        nxt, effects = _delay_next_and_effect(node, now)
+        nxt, effects = _delay_next_and_effect(node, now, seed, step)
         return {"next": nxt, "effects": effects}
     if t == "action":
         return {"next": node["next"],

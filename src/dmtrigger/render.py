@@ -44,6 +44,11 @@ def render(template: str, context: dict) -> str:
     return _TEMPLATE.sub(replace, template)
 
 
+def complete(template: str, context: dict) -> bool:
+    """Whether everything the template mentions is known, so the text has no holes."""
+    return all(_resolve(match[1], context) not in (_MISSING, None, "") for match in _TEMPLATE.finditer(template))
+
+
 def _number(value: object) -> bool:
     return type(value) in (int, float)
 

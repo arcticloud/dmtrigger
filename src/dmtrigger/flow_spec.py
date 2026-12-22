@@ -32,6 +32,7 @@ BUTTONS_MAX = 3
 QUICK_REPLIES_MAX = 13
 CARDS_MAX = 10
 CARD_TEXT_MAX = 80                # generic template title and subtitle
+TEXT_VARIANTS_MAX = 40
 QUESTION_FORMATS = ("text", "email", "phone", "number")
 QUESTION_RETRIES_MAX = 5
 QUESTION_RETRIES_DEFAULT = 2
@@ -53,7 +54,7 @@ _NODE_FIELDS = {          # required beyond "type", optional beyond "ui"
     "message": (("blocks",), ("channel", "delivery", "next", "when")),
     "condition": (("branches", "else"), ()),
     "randomizer": (("variants",), ()),
-    "delay": (("next",), ("seconds", "until")),
+    "delay": (("next",), ("seconds", "seconds_max", "until")),
     "action": (("actions", "next"), ()),
     "goto": (("target",), ()),
     "question": (("text", "save_to", "format", "next"), ("retry_text", "max_retries", "timeout_s", "else")),
@@ -366,10 +367,10 @@ def asks_follower(node: dict) -> bool:
 
 
 def _validate_blocks(errs: list, path: str, node: dict) -> dict:
-    """Validate message blocks; return {text, buttons, rich} for channel limit checks.
+    """Validate message blocks; return {texts, buttons, rich} for channel limit checks.
 
     `rich` marks blocks that only exist in a DM: image, quick_replies and cards."""
-    info = {"text": None, "buttons": False, "rich": False}
+    info = {"texts": [], "buttons": False, "rich": False}
     blocks = node.get("blocks")
     if not isinstance(blocks, list):
         errs.append((f"{path}/blocks", "a message needs at least one block"))
@@ -397,11 +398,14 @@ def _validate_blocks(errs: list, path: str, node: dict) -> dict:
         bp = f"{path}/blocks/{i}"
         kind = b["type"]
         if kind == "text":
-            _exact_fields(errs, bp, b, ("type", "text"))
-            text = b.get("text")
-            if _check_text(errs, f"{bp}/text", text, "message text must be a nonblank string"):
-                _check_templates(errs, f"{bp}/text", text)
-                info["text"] = text
+            _exact_fields(errs, bp, b, ("type", "text"), ("variants",))
+            texts = [(f"{bp}/text", b.get("text"))]
+            if "variants" in b and _check_items(errs, f"{bp}/variants", b["variants"], TEXT_VARIANTS_MAX, "variants"):
+                texts += [(f"{bp}/variants/{j}", text) for j, text in enumerate(b["variants"])]
+            for tp, text in texts:
+                if _check_text(errs, tp, text, "message text must be a nonblank string"):
+                    _check_templates(errs, tp, text)
+                    info["texts"].append(text)
         elif kind == "image":
             _exact_fields(errs, bp, b, ("type", "url"))
             _check_url(errs, f"{bp}/url", b.get("url"))
@@ -431,18 +435,18 @@ def _validate_blocks(errs: list, path: str, node: dict) -> dict:
 def _validate_message_limits(errs: list, path: str, node: dict, info: dict) -> None:
     """Literal text limits; template interpolation is the runtime's business (a missing value
     renders as an empty string, a username is short, so the literal text is the ceiling)."""
-    text = info["text"]
     if node.get("delivery") == "comment_reply" and (info["buttons"] or info["rich"]):
         errs.append((f"{path}/blocks", "public replies accept text only"))
-    if text is None:
+    if not info["texts"]:
         return
+    text = max(info["texts"], key=len)
     if node.get("delivery") == "comment_reply":
         if len(text) > TEXT_PUBLIC_CHARS:
             _gap(errs, f"{path}/blocks", f"text is {len(text)} chars, exceeds {TEXT_PUBLIC_CHARS} for a public reply")
     elif info["buttons"]:
         if len(text) > TEXT_BUTTONS_CHARS:
             _gap(errs, f"{path}/blocks", f"text is {len(text)} chars, exceeds {TEXT_BUTTONS_CHARS} with buttons")
-    elif len(text.encode("utf-8")) > TEXT_PLAIN_BYTES:
+    elif max(len(text.encode("utf-8")) for text in info["texts"]) > TEXT_PLAIN_BYTES:
         _gap(errs, f"{path}/blocks", f"text is over {TEXT_PLAIN_BYTES} UTF-8 bytes for a plain DM")
 
 
@@ -824,6 +828,12 @@ def _validate_doc(raw: dict, *, draft: bool = False) -> tuple[dict, list[tuple[s
                 errs.append((f"{path}/seconds", f"integer 0-{DELAY_SECONDS_MAX} required"))
             elif has_s and not 0 <= seconds <= DELAY_SECONDS_MAX:
                 _gap(errs, f"{path}/seconds", f"integer 0-{DELAY_SECONDS_MAX} required")
+            if "seconds_max" in node:
+                top = node["seconds_max"]
+                if not has_s or not _is_int(top):
+                    errs.append((f"{path}/seconds_max", "seconds_max must be an integer next to seconds"))
+                elif _is_int(seconds) and not seconds <= top <= DELAY_SECONDS_MAX:
+                    _gap(errs, f"{path}/seconds_max", f"integer from seconds to {DELAY_SECONDS_MAX} required")
             elif has_u and not _ok_str(until):
                 errs.append((f"{path}/until", "RFC 3339 UTC timestamp required"))
             elif has_u and not _is_utc_time(until):

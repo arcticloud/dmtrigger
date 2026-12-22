@@ -1,7 +1,7 @@
 /** Cards on the canvas. Each one looks like what the person on the other side will see. */
 import { memo, useContext, useEffect, useLayoutEffect, useRef, useState, createContext, type ReactNode } from 'react'
 import { Handle, Position, useUpdateNodeInternals, type NodeProps, type Node } from '@xyflow/react'
-import { CircleAlert, Clock3, Ellipsis, ExternalLink, Image as Picture, Plus, Trash2, Copy } from 'lucide-react'
+import { CircleAlert, Clock3, Ellipsis, ExternalLink, Image as Picture, Plus, Shuffle, Trash2, Copy } from 'lucide-react'
 import { useFormat, useMessages } from '../../i18n'
 import type { Button, FlowNodeStats, Trigger } from '../../types'
 import { Menu } from '../../ui'
@@ -179,11 +179,12 @@ function StartCard({ data, port }: { data: StepData; port: ReactNode }) {
 function PublicCard({ data, step, port }: { data: StepData; step: MessageStep; port: ReactNode }) {
   const t = useMessages(M)
   const { describe } = useRegistry()
-  const { text } = partsOf(step)
+  const { text, variants } = partsOf(step)
   return <>
     <Head data={data} title={t.kPublic} port={port} />
     <div className="step__body">
       <div className="comment"><span className="comment__face" aria-hidden /><div><p className="comment__text near"><b>{t.yourPage}</b> {text ? <Rich text={text} name={describe.variable} /> : <span className="faint">{t.emptyReply}</span>}</p><span className="comment__foot near">{t.reply}</span><Big>{text ? <Rich text={text} name={describe.variable} /> : <span className="faint">{t.emptyReply}</span>}</Big></div></div>
+      {variants.length > 0 && <Wordings count={variants.length} />}
     </div>
   </>
 }
@@ -208,12 +209,18 @@ function MessageCard({ data, step, port }: { data: StepData; step: MessageStep; 
       </> : <>
         {parts.image !== undefined && <Shot url={parts.image} height={132} />}
         <div className="bubble"><p className="bubble__text near">{parts.text ? <Rich text={parts.text} name={describe.variable} /> : <span className="faint">{t.emptyText2}</span>}</p><Big>{parts.text ? <Rich text={parts.text} name={describe.variable} /> : <span className="faint">{t.emptyText2}</span>}</Big></div>
+        {parts.variants.length > 0 && <Wordings count={parts.variants.length} />}
         {parts.buttons.length > 0 && <div className="taps">{parts.buttons.map(row)}</div>}
         {parts.replies.length > 0 && <div className="pills">{parts.replies.map((reply) => <div className="pill-row" key={reply.id}><span className="pill">{reply.title || <span className="faint">{t.title}</span>}{count(reply.id)}</span>{port(`press:${reply.id}`, reply.title)}</div>)}</div>}
       </>}
       {waits && (data.first || !!step.next) && <div className="way way--quiet way--under"><span>{t.underComment}</span>{port('next', t.underComment)}</div>}
     </div>
   </>
+}
+
+function Wordings({ count }: { count: number }) {
+  const t = useMessages(M)
+  return <p className="step__note wordings near"><Shuffle size={13} aria-hidden />{t.variants(count)}</p>
 }
 
 export function Shot({ url, height }: { url?: string; height?: number }) {

@@ -161,5 +161,16 @@ def test_the_demo_has_posts_of_its_own(tmp_path, lang, word):
     finally:
         store.close()
     assert len({post["id"] for post in seen}) == len(seen) == 14
-    assert word in seen[0]["caption"] and all(post["thumbnail_url"].startswith("data:image/svg+xml,") for post in seen)
+    assert word in seen[0]["caption"] and all(post["thumbnail_url"].startswith("https://example.com/demo/") for post in seen)
     assert {post["type"] for post in seen} == {"reel", "image", "carousel"}
+
+
+def test_every_demo_picture_lies_in_the_panel():
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    used = {name for file in ("demo.py", "demo_media.py") for name in
+            re.findall(r"(?:post-\w+|offer-\d|audit)(?=\"|\.webp)", (root / "src/dmtrigger" / file).read_text(encoding="utf-8"))}
+    assert len(used) >= 11
+    assert not [name for name in used if not (root / f"webui/public/demo/{name}.webp").is_file()]

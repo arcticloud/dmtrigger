@@ -5,13 +5,13 @@ import { ApiError, call, request } from '../../client'
 import { useCommon, useFormat, useLang, useMessages } from '../../i18n'
 import { useErrorText, useResource } from '../../lib/data'
 import { go, href } from '../../lib/router'
-import type { Flow, FlowSpec } from '../../types'
+import type { Field, Flow, FlowSpec } from '../../types'
 import { Badge, Button, Dialog, Empty, IconButton, Input, Menu, Notice, PageHead, Skeleton, useFeedback } from '../../ui'
-import { Gallery } from './gallery'
+import { Gallery, Setup } from './gallery'
 import { triggerIcon } from './kinds'
 import { RegistryProvider, useRegistry } from './registry'
 import { blankFlow, freshId, sealDraft } from './spec'
-import type { Template } from './templates'
+import type { Built, Template } from './templates'
 import { M } from './text'
 
 export function useCreateFlow() {
@@ -19,13 +19,14 @@ export function useCreateFlow() {
   const errorText = useErrorText()
   const t = useMessages(M)
   const [busy, setBusy] = useState<string | null>(null)
-  const create = async (spec: FlowSpec, label: string, tags: Template['tags'] = []) => {
+  const create = async (spec: FlowSpec, label: string, needs: Partial<Pick<Built, 'tags' | 'fields'>> = {}) => {
     setBusy(label)
     try {
-      // The engine refuses to add a tag nobody has created.
-      if (tags.length) {
-        const existing = new Set((await call<{ key: string }[]>('/tags', { query: { limit: 200 } })).map((tag) => tag.key))
-        for (const tag of tags) if (!existing.has(tag.key)) await request('POST', '/tags', { body: tag })
+      // The engine refuses to add a tag or fill a field nobody has created.
+      for (const [path, items] of [['/tags', needs.tags ?? []], ['/fields', needs.fields ?? []]] as const) {
+        if (!items.length) continue
+        const existing = new Set((await call<Pick<Field, 'key'>[]>(path, { query: { limit: 200 } })).map((item) => item.key))
+        for (const item of items) if (!existing.has(item.key)) await request('POST', path, { body: item })
       }
       const flow = await request<Flow>('POST', '/flows', { body: sealDraft(spec) })
       go('flows', flow.id)
@@ -53,10 +54,11 @@ function View({ flows }: { flows: ReturnType<typeof useResource<Flow[]>> }) {
   const { create, busy } = useCreateFlow()
   const [query, setQuery] = useState('')
   const [picking, setPicking] = useState(false)
+  const [chosen, setChosen] = useState<Template | null>(null)
   const named = (flow: Flow) => flow.name.trim() || t.untitled
   const list = [...flows.data ?? []].sort((a, b) => b.updated_at - a.updated_at).filter((flow) => named(flow).toLocaleLowerCase(lang).includes(query.trim().toLocaleLowerCase(lang)))
   const numbers = flows.data?.some((flow) => flow.stats) ?? false
-  const gallery = <Gallery busy={busy} onBlank={() => void create(blankFlow(t.untitled), 'blank')} onPick={(template) => void create({ ...template.spec, id: freshId(template.id) }, template.id, template.tags)} />
+  const gallery = <Gallery busy={busy} onBlank={() => void create(blankFlow(t.untitled), 'blank')} onPick={(template) => { setPicking(false); setChosen(template) }} />
   const remove = async (flow: Flow) => {
     if (!await confirm({ title: t.removeTitle, text: t.removeText(named(flow)), action: t.remove, danger: true })) return
     try { await request('DELETE', `/flows/${encodeURIComponent(flow.id)}`); flows.setData((all) => all?.filter((item) => item.id !== flow.id)); toast(t.removed) } catch (error) { toast(errorText(error), 'danger') }
@@ -94,6 +96,7 @@ function View({ flows }: { flows: ReturnType<typeof useResource<Flow[]>> }) {
                 </ul>)}
             </>}
       <Dialog open={picking} onClose={() => setPicking(false)} title={t.galleryTitle} wide><p className="muted">{t.galleryText}</p>{gallery}</Dialog>
+      {chosen && <Setup key={chosen.id} template={chosen} busy={!!busy} onClose={() => setChosen(null)} onBack={() => { setChosen(null); if (!empty) setPicking(true) }} onCreate={(built) => create(built.spec, chosen.id, built)} />}
     </div>
   )
 }

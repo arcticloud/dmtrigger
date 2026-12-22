@@ -53,7 +53,13 @@ class Person:
         return self.page.locator(f'.step[data-kind="{kind}"]' if kind else ".step").count()
 
     def drag(self, handle, dx: int, dy: int) -> None:
+        # The canvas may still be gliding to the new card: a person waits until it stops.
         box = handle.bounding_box()
+        for _ in range(40):
+            self.page.wait_for_timeout(60)
+            last, box = box, handle.bounding_box()
+            if box == last:
+                break
         x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
         self.page.mouse.move(x, y)
         self.page.mouse.down()
@@ -332,6 +338,7 @@ def meet_the_future(page: Page, shot) -> None:
     shot("future")
     page.locator('.step[data-kind="action"] .kind').first.click()
     expect(page.locator(".sheet")).to_contain_text("does not know this step")
+    page.wait_for_timeout(500)                      # the canvas glides to the chosen card first
     page.get_by_role("button", name="Show everything").click()
     page.wait_for_timeout(500)
     page.locator(".cause").first.click()

@@ -1,0 +1,73 @@
+{
+  "plain": {"ru": "Привет!", "en": "Hi!"},
+  "openers": {
+    "ru": ["Привет, @N!", "@N, привет!", "Привет-привет, @N!", "@N, спасибо за сообщение!", "О, @N, привет!",
+           "@N, приветствую!", "Хей, @N!", "@N, спасибо за интерес!", "Салют, @N!", "@N, добро пожаловать!",
+           "Здравствуй, @N!", "@N, привет 🙂", "Привет, @N 👋", "@N, спасибо, что пишешь!", "Хай, @N!",
+           "@N, добрый день!", "Добрый день, @N!", "@N, здорово, что пишешь!", "Ого, @N, привет!", "@N, хорошо, что ты здесь!"],
+    "en": ["Hi @N!", "@N, hi!", "Hey @N!", "@N, thanks for the message!", "Oh hey, @N!",
+           "@N, hello!", "Hello @N!", "@N, thanks for asking!", "Hi there, @N!", "@N, welcome!",
+           "Hey hey, @N!", "@N, hi 🙂", "Hey @N 👋", "@N, thanks for writing!", "Hiya, @N!",
+           "@N, good to see you!", "Good to see you, @N!", "@N, glad you wrote!", "Welcome, @N!", "@N, hey there!"]
+  },
+  "closers": {
+    "send": {
+      "informal": {
+        "ru": ["Нажми на кнопку, и я пришлю.", "Прислать сюда?", "Жми на кнопку, отправлю в этот чат.", "Забираешь?",
+               "Нажми на кнопку ниже, и всё придёт сюда.", "Нажимай, и я отправлю.", "Если ещё нужно, нажми на кнопку.",
+               "Осталось нажать на кнопку.", "Хочешь посмотреть?", "Отправить?"],
+        "en": ["Tap the button and I will send it.", "Shall I send it here?", "Tap below and it comes to this chat.", "Do you want it?",
+               "The button below brings it here.", "Tap and I will send it over.", "Tap the button if you still want it.",
+               "Just tap the button.", "Want to take a look?", "Shall I send it now?"]
+      },
+      "formal": {
+        "ru": ["Нажмите на кнопку, и мы пришлём.", "Прислать сюда?", "Нажмите на кнопку, отправим в этот чат.", "Вам ещё интересно?",
+               "Нажмите на кнопку ниже, и всё придёт сюда.", "Нажимайте, и мы отправим.", "Если ещё нужно, нажмите на кнопку.",
+               "Осталось нажать на кнопку.", "Хотите посмотреть?", "Отправить вам?"],
+        "en": ["Tap the button and we will send it.", "Shall we send it here?", "Tap below and it comes to this chat.", "Are you still interested?",
+               "The button below brings it here.", "Tap and we will send it over.", "Tap the button if you still want it.",
+               "Just tap the button.", "Would you like to take a look?", "Shall we send it now?"]
+      }
+    },
+    "talk": {
+      "informal": {
+        "ru": ["Нажми на кнопку, и начнём.", "Начнём?", "Жми на кнопку, это недолго.", "Попробуем?",
+               "Нажми на кнопку ниже, и поехали.", "Нажимай, и продолжим здесь.", "Если интересно, нажми на кнопку.",
+               "Осталось нажать на кнопку.", "Продолжим?", "Жми на кнопку, расскажу дальше."],
+        "en": ["Tap the button and we can start.", "Shall we start?", "Tap below, it does not take long.", "Ready to start?",
+               "Tap the button below and off we go.", "Tap and we will continue here.", "Tap the button if you are interested.",
+               "Just tap the button.", "Shall we go on?", "Tap below and I will tell you more."]
+      },
+      "formal": {
+        "ru": ["Нажмите на кнопку, и начнём.", "Начнём?", "Нажмите на кнопку, это недолго.", "Вам удобно сейчас?",
+               "Нажмите на кнопку ниже, и мы продолжим.", "Нажимайте, и продолжим здесь.", "Если интересно, нажмите на кнопку.",
+               "Осталось нажать на кнопку.", "Продолжим?", "Продолжим здесь?"],
+        "en": ["Tap the button and we can start.", "Shall we start?", "Tap below, it does not take long.", "Is now a good time?",
+               "Tap the button below and we will go on.", "Tap and we will continue here.", "Tap the button if you are interested.",
+               "Just tap the button.", "Shall we go on?", "Would you like the details?"]
+      }
+    }
+  },
+  "replies": {
+    "ru": ["Ответ уже в директе.", "Сообщение ждёт в директе 📩", "Всё ушло в личные сообщения.", "Загляни в директ, там ответ.",
+           "Ответ лежит в личных сообщениях.", "Готово, проверь директ.", "Написали в директ 🙌", "Всё в директе.",
+           "Ответ отправлен в личку.", "Лови сообщение в директе.", "Подробности уже в директе.", "Директ уже не пустой 🙂"],
+    "en": ["The answer is in your messages.", "Check your messages 📩", "It went to your direct messages.", "Take a look at your messages.",
+           "Your message is waiting.", "Done, check your DMs.", "Sent to your DMs 🙌", "It is all in your DMs.",
+           "The reply is in your inbox.", "Look for my message in your DMs.", "The details are in your DMs.", "You have a new message 🙂"]
+  },
+  "fallbacks": {
+    "informal": {
+      "ru": ["Если сообщения не видно, напиши мне туда «[[word]]».", "Не пришло? Напиши в директ «[[word]]».", "Посмотри и в «Запросах», а если пусто, пришли мне слово «[[word]]».",
+             "Если пусто, отправь мне в директ «[[word]]».", "Ничего нет? Напиши «[[word]]» в личные сообщения."],
+      "en": ["If you cannot see it, send me \"[[word]]\" there.", "Nothing there? Write \"[[word]]\" to me directly.", "Look in message requests too, or send me \"[[word]]\".",
+             "If it is empty, message me the word \"[[word]]\".", "No message? Send \"[[word]]\" to my inbox."]
+    },
+    "formal": {
+      "ru": ["Если сообщения не видно, напишите нам туда «[[word]]».", "Не пришло? Напишите в директ «[[word]]».", "Посмотрите и в «Запросах», а если пусто, пришлите нам слово «[[word]]».",
+             "Если пусто, отправьте нам в директ «[[word]]».", "Ничего нет? Напишите «[[word]]» в личные сообщения."],
+      "en": ["If you cannot see it, send us \"[[word]]\" there.", "Nothing there? Write \"[[word]]\" to us directly.", "Look in message requests too, or send us \"[[word]]\".",
+             "If it is empty, message us the word \"[[word]]\".", "No message? Send \"[[word]]\" to our inbox."]
+    }
+  }
+}

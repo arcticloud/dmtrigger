@@ -1,0 +1,317 @@
+{
+ "id": "price",
+ "title": {
+  "ru": "Вопрос о цене",
+  "en": "Price request"
+ },
+ "text": {
+  "ru": "Отвечает на «сколько стоит?» под постом и в директе и сразу отделяет тех, кому нужно срочно.",
+  "en": "Answers \"how much?\" under posts and in DMs and spots the people who need it now."
+ },
+ "goal": "sales",
+ "post": {
+  "ru": "Напиши «[[word]]», и я расскажу, сколько это стоит.",
+  "en": "Comment \"[[word]]\" and I will tell you what it costs."
+ },
+ "params": [
+  {
+   "key": "word",
+   "kind": "words",
+   "label": {
+    "ru": "Кодовое слово. Несколько слов пишутся через запятую",
+    "en": "Code word. Separate several words with commas"
+   },
+   "default": {
+    "ru": "цена, прайс, сколько стоит",
+    "en": "price, how much, cost"
+   }
+  },
+  {
+   "key": "offer",
+   "kind": "text",
+   "label": {
+    "ru": "Что получит человек, одной фразой",
+    "en": "What the person gets, in one sentence"
+   },
+   "default": {
+    "ru": "Расскажу, сколько это стоит.",
+    "en": "I will tell you what it costs."
+   }
+  },
+  {
+   "key": "price",
+   "kind": "text",
+   "label": {
+    "ru": "Цена, с которой всё начинается",
+    "en": "Starting price"
+   },
+   "default": {
+    "ru": "9 000 ₽",
+    "en": "$90"
+   }
+  },
+  {
+   "key": "link_prices",
+   "kind": "url",
+   "label": {
+    "ru": "Страница с ценами",
+    "en": "Page with prices"
+   },
+   "default": "https://example.com/prices"
+  },
+  {
+   "key": "link_work",
+   "kind": "url",
+   "label": {
+    "ru": "Примеры работ",
+    "en": "Examples of your work"
+   },
+   "default": "https://example.com/work"
+  }
+ ],
+ "triggers": [
+  {
+   "id": "comment",
+   "type": "comment_keyword",
+   "match": {
+    "whole_word": [
+     "*"
+    ],
+    "first_comment_per_user_per_post": true
+   }
+  },
+  {
+   "id": "dm",
+   "type": "dm_keyword",
+   "match": {
+    "whole_word": [
+     "*"
+    ],
+    "cooldown_s": 600
+   }
+  }
+ ],
+ "hello": {
+  "offer": "[[offer]]",
+  "button": {
+   "ru": "Узнать цену",
+   "en": "Tell me the price"
+  },
+  "next": "range",
+  "close": "talk",
+  "tone": "informal"
+ },
+ "tags": [
+  {
+   "key": "lead",
+   "name": {
+    "ru": "Заявка",
+    "en": "Lead"
+   }
+  }
+ ],
+ "fields": [],
+ "nodes": {
+  "range": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Цены начинаются от [[price]], а точная сумма зависит от задачи. Что тебе сейчас ближе?",
+      "en": "Prices start at [[price]], and the exact amount depends on the job. What suits you now?"
+     }
+    },
+    {
+     "type": "quick_replies",
+     "replies": [
+      {
+       "id": "urgent",
+       "title": {
+        "ru": "Нужно срочно",
+        "en": "I need it soon"
+       },
+       "next": "alert"
+      },
+      {
+       "id": "compare",
+       "title": {
+        "ru": "Пока выбираю",
+        "en": "Still choosing"
+       },
+       "next": "prices"
+      },
+      {
+       "id": "work",
+       "title": {
+        "ru": "Покажи работы",
+        "en": "Show me your work"
+       },
+       "next": "work"
+      }
+     ]
+    }
+   ]
+  },
+  "alert": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "add_tag",
+     "tag": "lead"
+    },
+    {
+     "type": "notify_admin",
+     "text": {
+      "ru": "@{{contact.username}} спрашивает цену, нужно срочно",
+      "en": "@{{contact.username}} asks about the price and needs it soon"
+     }
+    }
+   ],
+   "next": "urgent"
+  },
+  "urgent": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Хорошо, тогда не будем тянуть. Напиши, что нужно сделать и к какому дню.",
+      "en": "Then let us not wait. Tell me what you need and by which day."
+     }
+    }
+   ],
+   "next": "end"
+  },
+  "prices": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Тогда вот все цены на одной странице, спокойно сравнивай.",
+      "en": "Here are all the prices on one page, take your time."
+     }
+    },
+    {
+     "type": "buttons",
+     "buttons": [
+      {
+       "id": "open",
+       "type": "url",
+       "title": {
+        "ru": "Посмотреть цены",
+        "en": "See prices"
+       },
+       "url": "[[link_prices]]"
+      }
+     ]
+    }
+   ],
+   "next": "later"
+  },
+  "work": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Вот последние работы. Если что-то понравится, пришли мне скриншот, и я скажу точную цену.",
+      "en": "Here are my latest projects. If you like one, send me a screenshot and I will tell you the exact price."
+     }
+    },
+    {
+     "type": "buttons",
+     "buttons": [
+      {
+       "id": "open",
+       "type": "url",
+       "title": {
+        "ru": "Открыть работы",
+        "en": "See my work"
+       },
+       "url": "[[link_work]]"
+      }
+     ]
+    }
+   ],
+   "next": "later"
+  },
+  "later": {
+   "type": "delay",
+   "seconds": 14400,
+   "next": "nudge"
+  },
+  "nudge": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Если по ценам остались вопросы, задай их здесь. Могу и посчитать точную сумму под твою задачу.",
+      "en": "If you have questions about the prices, ask me here. I can also work out the exact amount for you."
+     }
+    },
+    {
+     "type": "buttons",
+     "buttons": [
+      {
+       "id": "count",
+       "type": "postback",
+       "title": {
+        "ru": "Посчитай для меня",
+        "en": "Work it out for me"
+       },
+       "next": "alert_count"
+      }
+     ]
+    }
+   ]
+  },
+  "alert_count": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "add_tag",
+     "tag": "lead"
+    },
+    {
+     "type": "notify_admin",
+     "text": {
+      "ru": "@{{contact.username}} просит посчитать стоимость",
+      "en": "@{{contact.username}} asks for an exact price"
+     }
+    }
+   ],
+   "next": "count"
+  },
+  "count": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Опиши задачу в двух-трёх предложениях, и я отвечу с суммой.",
+      "en": "Describe the job in two or three sentences and I will reply with an amount."
+     }
+    }
+   ],
+   "next": "end"
+  }
+ },
+ "inputs": {
+  "event": {
+   "type": "comment"
+  },
+  "contact": {
+   "username": "anna",
+   "is_follower": true
+  },
+  "presses": [
+   "go",
+   "compare",
+   "count"
+  ],
+  "answers": []
+ }
+}

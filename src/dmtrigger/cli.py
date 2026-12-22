@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import signal
 import sys
 import threading
@@ -245,6 +246,17 @@ def main(argv: list[str] | None = None) -> int:
     sim = graphs.add_parser("simulate")
     sim.add_argument("spec")
     sim.add_argument("--inputs")
+    new = graphs.add_parser("new", help="print a ready funnel built from a template")
+    new.add_argument("template")
+    new.add_argument("--id", dest="flow_id", help="flow id (default: the template name)")
+    new.add_argument("--lang", choices=["en", "ru"], default="en")
+    new.add_argument("--set", dest="params", action="append", default=[], metavar="KEY=VALUE", help="template parameter")
+    tpl = graphs.add_parser("templates", help="list ready funnels and their parameters")
+    tpl.add_argument("--lang", choices=["en", "ru"], default="en")
+    m = sub.add_parser("mcp", help="MCP server for coding agents, over stdin and stdout")
+    m.add_argument("--url", default=os.environ.get("DMTRIGGER_URL", "http://127.0.0.1:8702"),
+                   help="address of the panel (default: DMTRIGGER_URL or http://127.0.0.1:8702)")
+    m.add_argument("--token-file", help="file with an API token (default: the DMTRIGGER_TOKEN variable)")
     t = sub.add_parser("token")
     tsub = t.add_subparsers(dest="token_action", required=True)
     tc = tsub.add_parser("create")
@@ -276,6 +288,25 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
             return 1
         print(json.dumps({"ok": True, "key": spec.key, "aliases": list(spec.aliases)}, ensure_ascii=False))
+        return 0
+    if a.cmd == "mcp":
+        from .mcp import run as run_mcp
+        token = Path(a.token_file).read_text(encoding="utf-8").strip() if a.token_file else os.environ.get("DMTRIGGER_TOKEN")
+        return run_mcp(a.url, token)
+    if a.cmd == "flow" and a.flow_action in ("new", "templates"):
+        from . import flow_library
+        try:
+            if a.flow_action == "templates":
+                out = {"ok": True, "data": flow_library.catalogue(a.lang)}
+            else:
+                if bad := [item for item in a.params if "=" not in item]:
+                    raise ValueError(f"--set needs KEY=VALUE, got {bad[0]!r}")
+                out = flow_library.build(a.template, lang=a.lang, flow_id=a.flow_id,
+                                         params=dict(item.split("=", 1) for item in a.params))["spec"]
+        except ValueError as exc:
+            print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+            return 1
+        print(json.dumps(out, ensure_ascii=False, indent=2))
         return 0
     if a.cmd == "flow" and a.flow_action == "simulate":
         try:

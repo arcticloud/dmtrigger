@@ -35,20 +35,22 @@ export const blockOf = <T extends MessageBlock['type']>(step: MessageStep, type:
   step.blocks.find((block) => block.type === type) as Extract<MessageBlock, { type: T }> | undefined
 
 export const textOf = (step: MessageStep) => blockOf(step, 'text')?.text ?? ''
+/** Every wording the message can be sent with. */
+export const textsOf = (step: MessageStep) => [textOf(step), ...blockOf(step, 'text')?.variants ?? []]
 export const buttonsOf = (step: MessageStep): Button[] => blockOf(step, 'buttons')?.buttons ?? []
 export const repliesOf = (step: MessageStep): QuickReply[] => blockOf(step, 'quick_replies')?.replies ?? []
 export const cardsOf = (step: MessageStep): Card[] => blockOf(step, 'cards')?.cards ?? []
 export const isPublicReply = (step: Step | undefined): step is MessageStep => step?.type === 'message' && step.delivery === 'comment_reply'
 
-export interface MessageParts { text: string; image?: string; buttons: Button[]; replies: QuickReply[]; cards: Card[] }
+export interface MessageParts { text: string; variants: string[]; image?: string; buttons: Button[]; replies: QuickReply[]; cards: Card[] }
 export const partsOf = (step: MessageStep): MessageParts => ({
-  text: textOf(step), image: blockOf(step, 'image')?.url, buttons: buttonsOf(step), replies: repliesOf(step), cards: cardsOf(step),
+  text: textOf(step), variants: blockOf(step, 'text')?.variants ?? [], image: blockOf(step, 'image')?.url, buttons: buttonsOf(step), replies: repliesOf(step), cards: cardsOf(step),
 })
 export function withParts(step: MessageStep, change: Partial<MessageParts>): MessageStep {
   const parts = { ...partsOf(step), ...change }
   const others = step.blocks.filter((block) => !['text', 'image', 'buttons', 'quick_replies', 'cards'].includes(block.type))
   if (parts.cards.length) return { ...step, blocks: [{ type: 'cards', cards: parts.cards }, ...others] }
-  const blocks: MessageBlock[] = [{ type: 'text', text: parts.text }]
+  const blocks: MessageBlock[] = [{ type: 'text', text: parts.text, ...(parts.variants.length ? { variants: parts.variants } : {}) }]
   if (parts.image !== undefined) blocks.push({ type: 'image', url: parts.image })
   if (parts.buttons.length) blocks.push({ type: 'buttons', buttons: parts.buttons })
   else if (parts.replies.length) blocks.push({ type: 'quick_replies', replies: parts.replies })

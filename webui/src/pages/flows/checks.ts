@@ -7,7 +7,7 @@
 import type { ErrorDetail, FlowSpec, Trigger } from '../../types'
 import { triggerWords } from './describe'
 import {
-  buttonsOf, cardsOf, circles, firstAnswers, isPublicReply, pieces, pressesOf, repliesOf, setPresses, setStep, sideReplies, textOf, blockOf,
+  buttonsOf, cardsOf, circles, firstAnswers, isPublicReply, pieces, pressesOf, repliesOf, setPresses, setStep, sideReplies, textOf, textsOf, blockOf,
   waitsForPress, freshId, type MessageStep, type Step,
 } from './spec'
 import type { T } from './text'
@@ -29,7 +29,7 @@ const bytes = (text: string) => new TextEncoder().encode(text).length
 
 /** How much room is left, counted the way Instagram counts it for this message. */
 export function room(step: MessageStep): { left: number; bytes: boolean } {
-  const text = textOf(step)
+  const text = textsOf(step).reduce((longest, item) => bytes(item) > bytes(longest) ? item : longest)
   if (isPublicReply(step)) return { left: LIMIT.public - letters(text), bytes: false }
   if (buttonsOf(step).length) return { left: LIMIT.buttons - letters(text), bytes: false }
   return { left: LIMIT.bytes - bytes(text), bytes: true }
@@ -87,7 +87,7 @@ function stepProblems(id: string, step: Step, spec: FlowSpec, first: Set<string>
       const cards = cardsOf(step)
       const text = textOf(step)
       if (!cards.length) {
-        if (!text.trim()) add(t.pText, 'run')
+        if (textsOf(step).some((item) => !item.trim())) add(text.trim() ? t.pVariant : t.pText, 'run')
         const { left, bytes: counted } = room(step)
         if (left < 0) add(counted ? t.pTextBytes(Math.ceil(-left * letters(text) / bytes(text))) : t.pTextLong(-left), 'run')
       }
@@ -108,7 +108,7 @@ function stepProblems(id: string, step: Step, spec: FlowSpec, first: Set<string>
           const now = current.nodes[id]
           return now?.type === 'message' ? setStep(current, id, setPresses(now, { buttons: [{ id: freshId('b'), type: 'postback', title: t.getIt, next: '' }] }, current.nodes)) : current
         } } } : {})
-        else if (hasLink(text)) add(t.pFirstLink, 'publish')
+        else if (textsOf(step).some(hasLink)) add(t.pFirstLink, 'publish')
       }
       const replies = new Set(repliesOf(step).map((reply) => reply.id))
       for (const press of pressesOf(step)) if (!press.next && press.title.trim()) add(replies.has(press.id) ? t.pDeadReply(press.title) : t.pDeadButton(press.title), 'publish')

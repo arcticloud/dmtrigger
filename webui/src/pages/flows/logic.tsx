@@ -3,7 +3,7 @@ import { useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, Plus, X } from 'lucide-react'
 import { useMessages } from '../../i18n'
 import type { FlowAction, Predicate, PredicateOp } from '../../types'
-import { Button, Field, IconButton, Input, Notice, Segmented, Select, Textarea } from '../../ui'
+import { Button, Field, IconButton, Input, Notice, Segmented, Select, Switch, Textarea } from '../../ui'
 import { goodUrl, LIMIT } from './checks'
 import { Combo, Duration, FieldKind, NumberInput, Popup, RichText } from './controls'
 import { actionIcon, KindIcon } from './kinds'
@@ -116,14 +116,17 @@ const localTime = (iso: string) => { const date = new Date(iso); if (Number.isNa
 export function DelayForm(form: FormProps & { step: StepOf<'delay'> }) {
   const { step } = form
   const t = useMessages(M)
-  const put = (time: { seconds: number } | { until: string }, key?: string) => form.set((current) => current.type === 'delay' ? { type: 'delay', ...(current.ui ? { ui: current.ui } : {}), next: current.next, ...time } as Step : current, key)
+  const put = (time: { seconds: number; seconds_max?: number } | { until: string }, key?: string) => form.set((current) => current.type === 'delay' ? { type: 'delay', ...(current.ui ? { ui: current.ui } : {}), next: current.next, ...time } as Step : current, key)
   const fixed = step.seconds !== undefined
+  const top = step.seconds_max
   return <>
     <Segmented label={t.kDelay} value={fixed ? 'for' : 'until'} options={[{ value: 'for', label: t.waitFixed }, { value: 'until', label: t.waitUntil }]}
       onChange={(next) => next === 'for' ? !fixed && put({ seconds: 5 }) : fixed && put({ until: `${new Date(Date.now() + 86_400_000).toISOString().slice(0, 13)}:00:00Z` })} />
-    {fixed ? <Duration label={t.howLong} value={step.seconds!} max={604_800} hint={t.delayMax} onChange={(seconds) => put({ seconds }, 'seconds')} />
+    {fixed ? <Duration label={t.howLong} value={step.seconds!} max={604_800} hint={t.delayMax} onChange={(seconds) => put({ seconds, ...(top !== undefined ? { seconds_max: Math.max(top, seconds) } : {}) }, 'seconds')} />
       : <Field label={t.date}>{(props) => <Input {...props} type="datetime-local" value={localTime(step.until ?? '')} onChange={(event) => { const date = new Date(event.target.value); put({ until: Number.isNaN(date.getTime()) ? '' : `${date.toISOString().slice(0, 19)}Z` }) }} />}</Field>}
-    {(!fixed || step.seconds! >= 86_400) && <Notice tone="warn">{t.delayWindow}</Notice>}
+    {fixed && <Switch checked={top !== undefined} label={<span className="switch-text"><b>{t.randomWait}</b><small>{t.randomWaitHint}</small></span>} onChange={(on) => put({ seconds: step.seconds!, ...(on ? { seconds_max: Math.min(604_800, Math.max(step.seconds! * 3, step.seconds! + 5)) } : {}) })} />}
+    {fixed && top !== undefined && <Duration label={t.waitAtMost} value={top} min={step.seconds} max={604_800} onChange={(seconds_max) => put({ seconds: step.seconds!, seconds_max: Math.max(seconds_max, step.seconds!) }, 'seconds_max')} />}
+    {(!fixed || (top ?? step.seconds!) >= 86_400) && <Notice tone="warn">{t.delayWindow}</Notice>}
     <StepSelect label={t.afterwards} form={form} value={step.next} onChange={(target) => form.lead('next', target)} />
   </>
 }

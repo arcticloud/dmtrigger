@@ -1,0 +1,336 @@
+{
+ "id": "lesson",
+ "title": {
+  "ru": "Бесплатный урок и курс",
+  "en": "Free lesson, then the course"
+ },
+ "text": {
+  "ru": "Отдаёт первый урок, через три часа спрашивает, удалось ли посмотреть, и рассказывает о курсе.",
+  "en": "Gives the first lesson, checks in three hours later, then tells about the course."
+ },
+ "goal": "sales",
+ "post": {
+  "ru": "Напиши «[[word]]», и я открою первый урок бесплатно.",
+  "en": "Comment \"[[word]]\" and I will open the first lesson for free."
+ },
+ "params": [
+  {
+   "key": "word",
+   "kind": "words",
+   "label": {
+    "ru": "Кодовое слово. Несколько слов пишутся через запятую",
+    "en": "Code word. Separate several words with commas"
+   },
+   "default": {
+    "ru": "урок",
+    "en": "lesson"
+   }
+  },
+  {
+   "key": "offer",
+   "kind": "text",
+   "label": {
+    "ru": "Что получит человек, одной фразой",
+    "en": "What the person gets, in one sentence"
+   },
+   "default": {
+    "ru": "Первый урок для тебя открыт.",
+    "en": "The first lesson is open for you."
+   }
+  },
+  {
+   "key": "link",
+   "kind": "url",
+   "label": {
+    "ru": "Ссылка на урок",
+    "en": "Link to the lesson"
+   },
+   "default": "https://example.com/lesson"
+  },
+  {
+   "key": "course",
+   "kind": "text",
+   "label": {
+    "ru": "Название курса",
+    "en": "Course name"
+   },
+   "default": {
+    "ru": "Съёмка на телефон",
+    "en": "Phone video basics"
+   }
+  },
+  {
+   "key": "link_course",
+   "kind": "url",
+   "label": {
+    "ru": "Страница курса",
+    "en": "Course page"
+   },
+   "default": "https://example.com/course"
+  }
+ ],
+ "triggers": [
+  {
+   "id": "comment",
+   "type": "comment_keyword",
+   "match": {
+    "whole_word": [
+     "*"
+    ],
+    "first_comment_per_user_per_post": true
+   }
+  },
+  {
+   "id": "dm",
+   "type": "dm_keyword",
+   "match": {
+    "whole_word": [
+     "*"
+    ],
+    "cooldown_s": 600
+   }
+  }
+ ],
+ "hello": {
+  "offer": "[[offer]]",
+  "button": {
+   "ru": "Открыть урок",
+   "en": "Open the lesson"
+  },
+  "next": "lesson",
+  "close": "send",
+  "tone": "informal"
+ },
+ "tags": [
+  {
+   "key": "lesson",
+   "name": {
+    "ru": "Получил урок",
+    "en": "Got the lesson"
+   }
+  },
+  {
+   "key": "lead",
+   "name": {
+    "ru": "Заявка",
+    "en": "Lead"
+   }
+  }
+ ],
+ "fields": [],
+ "nodes": {
+  "lesson": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Вот урок. Лучше смотреть, когда есть полчаса и можно сразу попробовать.",
+      "en": "Here is the lesson. It is best with half an hour free, so you can try it right away."
+     }
+    },
+    {
+     "type": "buttons",
+     "buttons": [
+      {
+       "id": "open",
+       "type": "url",
+       "title": {
+        "ru": "Смотреть урок",
+        "en": "Watch the lesson"
+       },
+       "url": "[[link]]"
+      }
+     ]
+    }
+   ],
+   "next": "mark"
+  },
+  "mark": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "add_tag",
+     "tag": "lesson"
+    }
+   ],
+   "next": "later"
+  },
+  "later": {
+   "type": "delay",
+   "seconds": 10800,
+   "next": "seen"
+  },
+  "seen": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Удалось посмотреть урок?",
+      "en": "Did you get to watch the lesson?"
+     }
+    },
+    {
+     "type": "quick_replies",
+     "replies": [
+      {
+       "id": "yes",
+       "title": {
+        "ru": "Да",
+        "en": "Yes"
+       },
+       "next": "course"
+      },
+      {
+       "id": "no",
+       "title": {
+        "ru": "Ещё нет",
+        "en": "Not yet"
+       },
+       "next": "not_yet"
+      }
+     ]
+    }
+   ]
+  },
+  "course": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Отлично! Если хочешь пойти дальше, у меня есть курс «[[course]]». На странице вся программа и цена.",
+      "en": "Great! If you want to go further, there is my course \"[[course]]\". The page has the full plan and the price."
+     }
+    },
+    {
+     "type": "buttons",
+     "buttons": [
+      {
+       "id": "page",
+       "type": "url",
+       "title": {
+        "ru": "Посмотреть курс",
+        "en": "See the course"
+       },
+       "url": "[[link_course]]"
+      },
+      {
+       "id": "question",
+       "type": "postback",
+       "title": {
+        "ru": "Есть вопрос",
+        "en": "I have a question"
+       },
+       "next": "alert"
+      }
+     ]
+    }
+   ]
+  },
+  "not_yet": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Ничего страшного, урок никуда не денется. Напомнить тебе через пять часов?",
+      "en": "No problem, the lesson is not going anywhere. Shall I remind you in five hours?"
+     }
+    },
+    {
+     "type": "buttons",
+     "buttons": [
+      {
+       "id": "remind",
+       "type": "postback",
+       "title": {
+        "ru": "Да, напомни",
+        "en": "Yes, remind me"
+       },
+       "next": "evening"
+      }
+     ]
+    }
+   ]
+  },
+  "evening": {
+   "type": "delay",
+   "seconds": 18000,
+   "next": "again"
+  },
+  "again": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Напоминаю про урок, как и договаривались. Если появятся вопросы, пиши сюда.",
+      "en": "Here is the reminder about the lesson. If you have questions, write to me here."
+     }
+    },
+    {
+     "type": "buttons",
+     "buttons": [
+      {
+       "id": "open",
+       "type": "url",
+       "title": {
+        "ru": "Смотреть урок",
+        "en": "Watch the lesson"
+       },
+       "url": "[[link]]"
+      }
+     ]
+    }
+   ],
+   "next": "end"
+  },
+  "alert": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "add_tag",
+     "tag": "lead"
+    },
+    {
+     "type": "notify_admin",
+     "text": {
+      "ru": "@{{contact.username}} спрашивает о курсе",
+      "en": "@{{contact.username}} has a question about the course"
+     }
+    }
+   ],
+   "next": "question"
+  },
+  "question": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Спрашивай, я отвечу лично.",
+      "en": "Go ahead, I will answer you myself."
+     }
+    }
+   ],
+   "next": "end"
+  }
+ },
+ "inputs": {
+  "event": {
+   "type": "comment"
+  },
+  "contact": {
+   "username": "anna",
+   "is_follower": true
+  },
+  "presses": [
+   "go",
+   "yes",
+   "question"
+  ],
+  "answers": []
+ }
+}

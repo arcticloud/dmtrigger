@@ -8,7 +8,7 @@ and delete/publish/stop reject request bodies because they take no input.
 """
 from __future__ import annotations
 
-from . import analytics
+from . import analytics, flow_library
 from .api import APIError, Request, Response, Route, json_ok
 from .api_contacts import (
     DEFAULT_LIMIT,
@@ -41,6 +41,9 @@ PUBLISH_PATH = "/api/v1/flows/{flow_id}/publish"
 STOP_PATH = "/api/v1/flows/{flow_id}/stop"
 SIMULATE_FLOW_PATH = "/api/v1/flows/{flow_id}/simulate"
 SIMULATE_DRAFT_PATH = "/api/v1/flows/simulate"
+
+TEMPLATES_PATH = "/api/v1/flow-templates"
+TEMPLATE_PATH = "/api/v1/flow-templates/{template_id}"
 
 _LIST_QUERY_KEYS = frozenset(("limit", "offset"))
 _STATS_QUERY_KEYS = frozenset(("from", "to"))
@@ -227,6 +230,41 @@ def _simulate_draft(req: Request) -> Response:
         raise _api_error(exc) from None
 
 
+def _templates(req: Request) -> Response:
+    """Ready flows to choose from. `spec` is a short preview with one greeting."""
+    try:
+        _check_query(req, frozenset(("lang",)))
+        lang = req.query.get("lang", "en")
+        return json_ok([{**item, "spec": flow_library.build(item["id"], lang=lang, greetings=1)["spec"]}
+                        for item in flow_library.catalogue(lang)])
+    except flow_library.LibraryError as exc:
+        raise APIError(422, "invalid_flow", str(exc)) from None
+    except FlowError as exc:
+        raise _api_error(exc) from None
+
+
+def _build_template(req: Request) -> Response:
+    """A complete flow from a template. Nothing is saved: send `spec` to POST /flows."""
+    try:
+        _check_query(req, _NO_QUERY_KEYS)
+        payload = req.json() if req.body else {}
+        if not isinstance(payload, dict) or payload.keys() - {"lang", "params", "id", "name", "greetings"}:
+            raise FlowError("invalid_flow", "allowed keys: lang, params, id, name, greetings")
+        template_id = req.params["template_id"]
+        if template_id not in flow_library.ids():
+            raise FlowError("not_found", "unknown template")
+        for key in ("lang", "id", "name"):
+            if key in payload and not isinstance(payload[key], str):
+                raise FlowError("invalid_flow", f"{key} must be a string")
+        return json_ok(flow_library.build(
+            template_id, lang=payload.get("lang", "en"), params=payload.get("params"), flow_id=payload.get("id"),
+            name=payload.get("name"), greetings=payload.get("greetings", flow_library.GREETINGS)))
+    except flow_library.LibraryError as exc:
+        raise APIError(422, "invalid_flow", str(exc)) from None
+    except FlowError as exc:
+        raise _api_error(exc) from None
+
+
 def flow_routes() -> tuple[Route, ...]:
     """Return authenticated FlowSpec draft, publication and simulation routes."""
     return (
@@ -241,4 +279,6 @@ def flow_routes() -> tuple[Route, ...]:
         Route("POST", STOP_PATH, "write", _stop_flow),
         Route("POST", SIMULATE_FLOW_PATH, "read", _simulate_flow),
         Route("POST", SIMULATE_DRAFT_PATH, "read", _simulate_draft),
+        Route("GET", TEMPLATES_PATH, "read", _templates),
+        Route("POST", TEMPLATE_PATH, "read", _build_template),
     )

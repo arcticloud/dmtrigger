@@ -1,0 +1,190 @@
+{
+ "id": "giveaway",
+ "title": {
+  "ru": "Розыгрыш для подписчиков",
+  "en": "Giveaway for followers"
+ },
+ "text": {
+  "ru": "Проверяет подписку, записывает участника и собирает готовый список по метке.",
+  "en": "Checks the follow, enters the person and gives you a ready list by tag."
+ },
+ "goal": "followers",
+ "post": {
+  "ru": "Подпишись и напиши «[[word]]», чтобы участвовать в розыгрыше.",
+  "en": "Follow and comment \"[[word]]\" to enter the giveaway."
+ },
+ "params": [
+  {
+   "key": "word",
+   "kind": "words",
+   "label": {
+    "ru": "Кодовое слово. Несколько слов пишутся через запятую",
+    "en": "Code word. Separate several words with commas"
+   },
+   "default": {
+    "ru": "участвую",
+    "en": "enter"
+   }
+  },
+  {
+   "key": "offer",
+   "kind": "text",
+   "label": {
+    "ru": "Что получит человек, одной фразой",
+    "en": "What the person gets, in one sentence"
+   },
+   "default": {
+    "ru": "Остался один шаг до розыгрыша.",
+    "en": "You are one step from the giveaway."
+   }
+  },
+  {
+   "key": "prize",
+   "kind": "text",
+   "label": {
+    "ru": "Приз",
+    "en": "Prize"
+   },
+   "default": {
+    "ru": "набор косметики",
+    "en": "a skincare set"
+   }
+  },
+  {
+   "key": "date",
+   "kind": "text",
+   "label": {
+    "ru": "Когда итоги",
+    "en": "When you announce the winner"
+   },
+   "default": {
+    "ru": "в пятницу",
+    "en": "on Friday"
+   }
+  }
+ ],
+ "triggers": [
+  {
+   "id": "comment",
+   "type": "comment_keyword",
+   "match": {
+    "whole_word": [
+     "*"
+    ],
+    "first_comment_per_user_per_post": true
+   }
+  },
+  {
+   "id": "dm",
+   "type": "dm_keyword",
+   "match": {
+    "whole_word": [
+     "*"
+    ],
+    "cooldown_s": 600
+   }
+  }
+ ],
+ "hello": {
+  "offer": "[[offer]]",
+  "button": {
+   "ru": "Участвовать",
+   "en": "Enter"
+  },
+  "next": "check",
+  "close": "talk",
+  "tone": "informal"
+ },
+ "tags": [
+  {
+   "key": "giveaway",
+   "name": {
+    "ru": "Участник розыгрыша",
+    "en": "In the giveaway"
+   }
+  }
+ ],
+ "fields": [],
+ "nodes": {
+  "check": {
+   "type": "condition",
+   "branches": [
+    {
+     "when": {
+      "field": "contact.is_follower",
+      "op": "is_true"
+     },
+     "next": "enter"
+    }
+   ],
+   "else": "follow"
+  },
+  "enter": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "add_tag",
+     "tag": "giveaway"
+    }
+   ],
+   "next": "entered"
+  },
+  "entered": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Готово, ты участвуешь! Разыгрываем [[prize]], победителя назову [[date]] в историях. Подписку сохрани до конца, я проверю её перед вручением.",
+      "en": "Done, you are in! The prize is [[prize]], and I will name the winner [[date]] in my stories. Keep following until then, I will check before handing it over."
+     }
+    }
+   ],
+   "next": "end"
+  },
+  "follow": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Розыгрыш только для подписчиков, а подписки пока не видно. Подпишись и нажми на кнопку, я проверю ещё раз.",
+      "en": "The giveaway is for followers, and I cannot see your follow yet. Follow the page and tap the button, I will check again."
+     }
+    },
+    {
+     "type": "buttons",
+     "buttons": [
+      {
+       "id": "again",
+       "type": "postback",
+       "title": {
+        "ru": "Проверить ещё раз",
+        "en": "Check again"
+       },
+       "next": "moment"
+      }
+     ]
+    }
+   ]
+  },
+  "moment": {
+   "type": "delay",
+   "seconds": 3,
+   "next": "check"
+  }
+ },
+ "inputs": {
+  "event": {
+   "type": "comment"
+  },
+  "contact": {
+   "username": "anna",
+   "is_follower": true
+  },
+  "presses": [
+   "go"
+  ],
+  "answers": []
+ }
+}

@@ -1,0 +1,484 @@
+{
+ "id": "quiz",
+ "title": {
+  "ru": "Подбор за два вопроса",
+  "en": "Two-question quiz"
+ },
+ "text": {
+  "ru": "Человек отвечает на два вопроса и получает подборку под себя, а вы видите его ответы в карточке.",
+  "en": "Two quick questions, then a pick that fits the answers. You see the answers on the contact."
+ },
+ "goal": "leads",
+ "post": {
+  "ru": "Напиши «[[word]]», и я подберу уход под твою кожу.",
+  "en": "Comment \"[[word]]\" and I will pick a routine for your skin."
+ },
+ "params": [
+  {
+   "key": "word",
+   "kind": "words",
+   "label": {
+    "ru": "Кодовое слово. Несколько слов пишутся через запятую",
+    "en": "Code word. Separate several words with commas"
+   },
+   "default": {
+    "ru": "подбор",
+    "en": "match"
+   }
+  },
+  {
+   "key": "offer",
+   "kind": "text",
+   "label": {
+    "ru": "Что получит человек, одной фразой",
+    "en": "What the person gets, in one sentence"
+   },
+   "default": {
+    "ru": "Подберу уход за два вопроса.",
+    "en": "Two questions and I will pick your routine."
+   }
+  },
+  {
+   "key": "link_dry",
+   "kind": "url",
+   "label": {
+    "ru": "Подборка для сухой кожи",
+    "en": "Picks for dry skin"
+   },
+   "default": "https://example.com/dry"
+  },
+  {
+   "key": "link_oily",
+   "kind": "url",
+   "label": {
+    "ru": "Подборка для жирной кожи",
+    "en": "Picks for oily skin"
+   },
+   "default": "https://example.com/oily"
+  },
+  {
+   "key": "link_mixed",
+   "kind": "url",
+   "label": {
+    "ru": "Подборка для комбинированной кожи",
+    "en": "Picks for combination skin"
+   },
+   "default": "https://example.com/mixed"
+  }
+ ],
+ "triggers": [
+  {
+   "id": "comment",
+   "type": "comment_keyword",
+   "match": {
+    "whole_word": [
+     "*"
+    ],
+    "first_comment_per_user_per_post": true
+   }
+  },
+  {
+   "id": "dm",
+   "type": "dm_keyword",
+   "match": {
+    "whole_word": [
+     "*"
+    ],
+    "cooldown_s": 600
+   }
+  }
+ ],
+ "hello": {
+  "offer": "[[offer]]",
+  "button": {
+   "ru": "Начать",
+   "en": "Start"
+  },
+  "next": "skin",
+  "close": "talk",
+  "tone": "informal"
+ },
+ "tags": [
+  {
+   "key": "quiz",
+   "name": {
+    "ru": "Прошёл подбор",
+    "en": "Took the quiz"
+   }
+  },
+  {
+   "key": "lead",
+   "name": {
+    "ru": "Заявка",
+    "en": "Lead"
+   }
+  }
+ ],
+ "fields": [
+  {
+   "key": "skin",
+   "name": {
+    "ru": "Тип кожи",
+    "en": "Skin type"
+   },
+   "type": "text"
+  },
+  {
+   "key": "worry",
+   "name": {
+    "ru": "Что беспокоит",
+    "en": "Main concern"
+   },
+   "type": "text"
+  }
+ ],
+ "nodes": {
+  "skin": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Какая у тебя кожа?",
+      "en": "What is your skin like?"
+     }
+    },
+    {
+     "type": "quick_replies",
+     "replies": [
+      {
+       "id": "dry",
+       "title": {
+        "ru": "Сухая",
+        "en": "Dry"
+       },
+       "next": "is_dry"
+      },
+      {
+       "id": "oily",
+       "title": {
+        "ru": "Жирная",
+        "en": "Oily"
+       },
+       "next": "is_oily"
+      },
+      {
+       "id": "mixed",
+       "title": {
+        "ru": "Комбинированная",
+        "en": "Combination"
+       },
+       "next": "is_mixed"
+      }
+     ]
+    }
+   ]
+  },
+  "is_dry": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "set_field",
+     "field": "skin",
+     "value": "dry"
+    }
+   ],
+   "next": "worry"
+  },
+  "is_oily": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "set_field",
+     "field": "skin",
+     "value": "oily"
+    }
+   ],
+   "next": "worry"
+  },
+  "is_mixed": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "set_field",
+     "field": "skin",
+     "value": "mixed"
+    }
+   ],
+   "next": "worry"
+  },
+  "worry": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "А что беспокоит больше всего?",
+      "en": "And what bothers you most?"
+     }
+    },
+    {
+     "type": "quick_replies",
+     "replies": [
+      {
+       "id": "spots",
+       "title": {
+        "ru": "Высыпания",
+        "en": "Breakouts"
+       },
+       "next": "is_spots"
+      },
+      {
+       "id": "dull",
+       "title": {
+        "ru": "Тусклый цвет",
+        "en": "Dull tone"
+       },
+       "next": "is_dull"
+      },
+      {
+       "id": "lines",
+       "title": {
+        "ru": "Морщины",
+        "en": "Fine lines"
+       },
+       "next": "is_lines"
+      }
+     ]
+    }
+   ]
+  },
+  "is_spots": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "set_field",
+     "field": "worry",
+     "value": {
+      "ru": "высыпания",
+      "en": "breakouts"
+     }
+    }
+   ],
+   "next": "sort"
+  },
+  "is_dull": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "set_field",
+     "field": "worry",
+     "value": {
+      "ru": "тусклый цвет",
+      "en": "dull tone"
+     }
+    }
+   ],
+   "next": "sort"
+  },
+  "is_lines": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "set_field",
+     "field": "worry",
+     "value": {
+      "ru": "морщины",
+      "en": "fine lines"
+     }
+    }
+   ],
+   "next": "sort"
+  },
+  "sort": {
+   "type": "condition",
+   "branches": [
+    {
+     "when": {
+      "field": "field.skin",
+      "op": "eq",
+      "value": "dry"
+     },
+     "next": "for_dry"
+    },
+    {
+     "when": {
+      "field": "field.skin",
+      "op": "eq",
+      "value": "oily"
+     },
+     "next": "for_oily"
+    }
+   ],
+   "else": "for_mixed"
+  },
+  "for_dry": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Спасибо, теперь всё понятно. Вот подборка для сухой кожи, она собрана по шагам.",
+      "en": "Thanks, that is clear. Here are the picks for dry skin, step by step."
+     }
+    },
+    {
+     "type": "buttons",
+     "buttons": [
+      {
+       "id": "open",
+       "type": "url",
+       "title": {
+        "ru": "Смотреть подборку",
+        "en": "See the picks"
+       },
+       "url": "[[link_dry]]"
+      }
+     ]
+    }
+   ],
+   "next": "mark"
+  },
+  "for_oily": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Спасибо, теперь всё понятно. Вот подборка для жирной кожи, она собрана по шагам.",
+      "en": "Thanks, that is clear. Here are the picks for oily skin, step by step."
+     }
+    },
+    {
+     "type": "buttons",
+     "buttons": [
+      {
+       "id": "open",
+       "type": "url",
+       "title": {
+        "ru": "Смотреть подборку",
+        "en": "See the picks"
+       },
+       "url": "[[link_oily]]"
+      }
+     ]
+    }
+   ],
+   "next": "mark"
+  },
+  "for_mixed": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Спасибо, теперь всё понятно. Вот подборка для комбинированной кожи, она собрана по шагам.",
+      "en": "Thanks, that is clear. Here are the picks for combination skin, step by step."
+     }
+    },
+    {
+     "type": "buttons",
+     "buttons": [
+      {
+       "id": "open",
+       "type": "url",
+       "title": {
+        "ru": "Смотреть подборку",
+        "en": "See the picks"
+       },
+       "url": "[[link_mixed]]"
+      }
+     ]
+    }
+   ],
+   "next": "mark"
+  },
+  "mark": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "add_tag",
+     "tag": "quiz"
+    }
+   ],
+   "next": "later"
+  },
+  "later": {
+   "type": "delay",
+   "seconds": 10800,
+   "next": "more"
+  },
+  "more": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Если хочешь, составлю список под твой бюджет.",
+      "en": "I can also make a list that fits your budget."
+     }
+    },
+    {
+     "type": "buttons",
+     "buttons": [
+      {
+       "id": "budget",
+       "type": "postback",
+       "title": {
+        "ru": "Да, составь",
+        "en": "Yes, please"
+       },
+       "next": "alert"
+      }
+     ]
+    }
+   ]
+  },
+  "alert": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "add_tag",
+     "tag": "lead"
+    },
+    {
+     "type": "notify_admin",
+     "text": {
+      "ru": "@{{contact.username}} хочет подбор под бюджет. Кожа: {{field.skin}}, беспокоит: {{field.worry}}",
+      "en": "@{{contact.username}} wants a list for their budget. Skin: {{field.skin}}, concern: {{field.worry}}"
+     }
+    }
+   ],
+   "next": "budget"
+  },
+  "budget": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Напиши примерную сумму, и я отвечу списком.",
+      "en": "Write a rough amount and I will answer with a list."
+     }
+    }
+   ],
+   "next": "end"
+  }
+ },
+ "inputs": {
+  "event": {
+   "type": "comment"
+  },
+  "contact": {
+   "username": "anna",
+   "is_follower": true
+  },
+  "presses": [
+   "go",
+   "dry",
+   "dull",
+   "budget"
+  ],
+  "answers": []
+ }
+}

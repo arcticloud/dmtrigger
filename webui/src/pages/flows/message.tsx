@@ -1,6 +1,6 @@
 /** Forms for the steps that talk: message, public reply, question. */
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { ArrowDown, ArrowUp, ChevronDown, ExternalLink, ImagePlus, MessageSquareReply, Plus, Reply as ReplyIcon, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronDown, ExternalLink, ImagePlus, MessageSquareReply, Plus, Reply as ReplyIcon, Shuffle, X } from 'lucide-react'
 import { useMessages } from '../../i18n'
 import type { Button as FlowButton, Card, QuickReply } from '../../types'
 import { Button, Field, IconButton, Input, Notice, Segmented, Select, Switch } from '../../ui'
@@ -8,7 +8,7 @@ import { goodUrl, letters, LIMIT, room } from './checks'
 import { Combo, Duration, FieldKind, NumberInput, RichText, type Option } from './controls'
 import { iconOf, KindIcon, colorOf } from './kinds'
 import { useRegistry } from './registry'
-import { freshId, isPublicReply, partsOf, setPresses, waitsForPress, type MessageParts, type MessageStep, type StepOf } from './spec'
+import { freshId, isPublicReply, partsOf, setPresses, waitsForPress, withParts, type MessageParts, type MessageStep, type StepOf } from './spec'
 import { M } from './text'
 import type { FormProps } from './sheet'
 
@@ -56,13 +56,37 @@ export function useFocusOnNew(fresh: boolean, box: RefObject<HTMLDivElement | nu
   }, [fresh, box])
 }
 
+const MAX_VARIANTS = 40
+/** Other wordings of the same message. The bot sends a random one, so a thousand answers do not look copied. */
+function Variants({ step, onChange }: { step: MessageStep; onChange: (variants: string[], key?: string) => void }) {
+  const t = useMessages(M)
+  const { describe } = useRegistry()
+  const variables = useVariables()
+  const { text, variants } = partsOf(step)
+  const put = (index: number, value: string) => onChange(variants.map((item, at) => at === index ? value : item), `variant${index}`)
+  if (!variants.length) return <Button variant="ghost" size="s" icon={Shuffle} className="self-start" onClick={() => onChange([text])}>{t.addVariants}</Button>
+  return (
+    <details className="extras variants" open={variants.length < 4 || undefined}>
+      <summary><Shuffle size={15} aria-hidden />{t.variants(variants.length)}<ChevronDown size={15} aria-hidden /></summary>
+      <p className="field__hint">{t.variantsHint}</p>
+      {variants.map((variant, index) => (
+        <div key={index} className="variants__row">
+          <RichText compact label={t.variant(index + 2)} value={variant} onChange={(value) => put(index, value)} variables={variables} name={describe.variable} placeholder={t.emptyText2} invalid={!variant.trim()} />
+          <IconButton label={`${t.remove}: ${t.variant(index + 2)}`} icon={X} size="s" onClick={() => onChange(variants.filter((_, at) => at !== index))} />
+        </div>))}
+      {variants.length < MAX_VARIANTS && <Button size="s" icon={Plus} className="self-start" onClick={() => onChange([...variants, text])}>{t.addVariant}</Button>}
+    </details>
+  )
+}
+
 function PublicForm({ step, set, fresh }: FormProps & { step: MessageStep }) {
   const t = useMessages(M)
   const box = useRef<HTMLDivElement>(null)
   useFocusOnNew(fresh, box)
   return <>
     <p className="sheet__lead">{t.publicNote}</p>
-    <TextField step={step} label={t.text} placeholder={t.emptyReply} focus={box} onText={(text) => set((current) => current.type === 'message' ? { ...current, blocks: [{ type: 'text', text }] } : current, 'text')} />
+    <TextField step={step} label={t.text} placeholder={t.emptyReply} focus={box} onText={(text) => set((current) => current.type === 'message' ? withParts(current, { text }) : current, 'text')} />
+    <Variants step={step} onChange={(variants, key) => set((current) => current.type === 'message' ? withParts(current, { variants }) : current, key)} />
   </>
 }
 
@@ -84,6 +108,7 @@ function DirectForm(form: FormProps & { step: MessageStep }) {
         : { cards: [], text: parts.cards[0]?.title ?? '', image: parts.cards[0]?.image_url, buttons: parts.cards[0]?.buttons ?? [] })} />}
     {parts.cards.length ? <CardsEditor form={form} cards={parts.cards} onChange={(cards, key) => change({ cards }, key)} /> : <>
       <TextField step={step} label={t.text} placeholder={t.emptyText2} focus={box} onText={(text) => change({ text }, 'text')} />
+      <Variants step={step} onChange={(variants, key) => change({ variants }, key)} />
       {!first && (parts.image === undefined
         ? <Button variant="ghost" size="s" icon={ImagePlus} className="self-start" onClick={() => change({ image: '' })}>{t.addPicture}</Button>
         : <PictureField value={parts.image} onChange={(image) => change({ image }, 'image')} onRemove={() => change({ image: undefined })} />)}

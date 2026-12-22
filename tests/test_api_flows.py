@@ -178,6 +178,8 @@ def test_route_table_exposes_exact_flow_routes():
         ("POST", "/api/v1/flows/{flow_id}/stop", "write"),
         ("POST", "/api/v1/flows/{flow_id}/simulate", "read"),
         ("POST", "/api/v1/flows/simulate", "read"),
+        ("GET", "/api/v1/flow-templates", "read"),
+        ("POST", "/api/v1/flow-templates/{template_id}", "read"),
     ]
     assert (FLOWS_PATH, FLOW_PATH, VERSIONS_PATH, PUBLISH_PATH) == (
         "/api/v1/flows",
@@ -877,3 +879,29 @@ def test_if_match_refuses_to_overwrite_a_newer_draft(db):
         assert quoted["draft"]["nodes"]["greet"]["blocks"][0]["text"] == "three"
         for match in ((), ("*",)):
             api_ok(*put("any", *match))
+
+
+def test_templates_are_listed_built_and_saved(db):
+    tok = token(db, scopes=("read", "write"))
+    with running(db) as (port, _):
+        for lang in ("en", "ru"):
+            listed = api_ok(*json_request(port, "GET", f"/api/v1/flow-templates?lang={lang}", tok=tok))
+            assert len(listed) == 16 and all(parse_spec(item["spec"]) and item["params"] for item in listed)
+        made = api_ok(*json_request(port, "POST", "/api/v1/flow-templates/guide", tok=tok, payload={
+            "lang": "ru", "id": "spring", "params": {"word": "весна", "link": "https://shop.test/a"}}))
+        assert made["spec"]["id"] == "spring" and "весна" in made["post"]
+        assert len(made["spec"]["nodes"]["hello"]["blocks"][0]["variants"]) == 20
+        assert api_ok(*json_request(port, "GET", FLOWS_PATH, tok=tok)) == []          # building saves nothing
+        api_ok(*json_request(port, "POST", FLOWS_PATH, tok=tok, payload=made["spec"]), 201)
+
+
+@pytest.mark.parametrize("target,payload,status,code", [
+    ("nope", {}, 404, "not_found"), ("guide", {"lang": "de"}, 422, "invalid_flow"), ("guide", {"lang": 1}, 422, "invalid_flow"),
+    ("guide", {"extra": 1}, 422, "invalid_flow"), ("guide", [], 422, "invalid_flow"), ("guide", {"params": []}, 422, "invalid_flow"),
+    ("guide", {"params": {"link": "http://a.test"}}, 422, "invalid_flow"), ("guide", {"greetings": 99}, 422, "invalid_flow"),
+])
+def test_bad_template_requests_are_explained(db, target, payload, status, code):
+    tok = token(db)
+    with running(db) as (port, _):
+        assert_error(*json_request(port, "POST", f"/api/v1/flow-templates/{target}", tok=tok, payload=payload), status, code, details=None)
+        assert_error(*json_request(port, "GET", "/api/v1/flow-templates?lang=de", tok=tok), 422, "invalid_flow", details=None)

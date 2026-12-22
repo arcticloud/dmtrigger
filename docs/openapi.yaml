@@ -163,6 +163,125 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/FlowSpec'
+  /api/v1/flow-templates:
+    get:
+      operationId: listFlowTemplates
+      description: Ready flows to choose from. `spec` is a short preview with one greeting.
+      x-required-scope: read
+      parameters:
+      - name: lang
+        in: query
+        schema:
+          type: string
+          enum: [en, ru]
+          default: en
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: {type: string}
+                        title: {type: string}
+                        text: {type: string}
+                        goal: {type: string, enum: [leads, sales, followers, chat]}
+                        post: {type: string, nullable: true, description: What to write under the post}
+                        params:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              key: {type: string}
+                              kind: {type: string, enum: [words, text, url]}
+                              label: {type: string}
+                              default: {type: string}
+                        spec:
+                          $ref: '#/components/schemas/FlowSpec'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/flow-templates/{template_id}:
+    post:
+      operationId: buildFlowTemplate
+      description: >-
+        Fills in a ready flow and returns it with 20 different greetings and 12 replies under the comment. Nothing is
+        saved. Create the `tags` and `fields` first, then send `spec` to `POST /api/v1/flows`.
+      x-required-scope: read
+      parameters:
+      - name: template_id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      spec:
+                        $ref: '#/components/schemas/FlowSpec'
+                      tags: {type: array, items: {type: object}}
+                      fields: {type: array, items: {type: object}}
+                      post: {type: string, nullable: true}
+                      inputs:
+                        $ref: '#/components/schemas/SimulationInput'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                lang: {type: string, enum: [en, ru], default: en}
+                params: {type: object, additionalProperties: {type: string}}
+                id: {type: string}
+                name: {type: string}
+                greetings: {type: integer, minimum: 1, maximum: 20, default: 20}
   /api/v1/flows/{flow_id}:
     get:
       operationId: getFlow
@@ -5794,6 +5913,15 @@ components:
           type: string
           minLength: 1
           maxLength: 2200
+        variants:
+          type: array
+          description: Other wordings of `text`. A random one is sent each time.
+          minItems: 1
+          maxItems: 40
+          items:
+            type: string
+            minLength: 1
+            maxLength: 2200
       required:
       - type
       - text

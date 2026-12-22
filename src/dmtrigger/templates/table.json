@@ -1,0 +1,301 @@
+{
+ "id": "table",
+ "title": {
+  "ru": "Столик в ресторане",
+  "en": "Restaurant table"
+ },
+ "text": {
+  "ru": "Гость пишет слово, бот уточняет число гостей, время и телефон и передаёт бронь.",
+  "en": "The guest writes a word, the bot asks for the party size, time and phone and passes it on."
+ },
+ "goal": "leads",
+ "post": {
+  "ru": "Напишите «[[word]]», и мы забронируем вам столик.",
+  "en": "Comment \"[[word]]\" and we will save you a table."
+ },
+ "params": [
+  {
+   "key": "word",
+   "kind": "words",
+   "label": {
+    "ru": "Кодовое слово. Несколько слов пишутся через запятую",
+    "en": "Code word. Separate several words with commas"
+   },
+   "default": {
+    "ru": "столик, бронь",
+    "en": "table, reservation"
+   }
+  },
+  {
+   "key": "offer",
+   "kind": "text",
+   "label": {
+    "ru": "Что получит человек, одной фразой",
+    "en": "What the person gets, in one sentence"
+   },
+   "default": {
+    "ru": "Поможем забронировать столик.",
+    "en": "We will help you book a table."
+   }
+  },
+  {
+   "key": "link",
+   "kind": "url",
+   "label": {
+    "ru": "Ссылка на меню",
+    "en": "Link to the menu"
+   },
+   "default": "https://example.com/menu"
+  }
+ ],
+ "triggers": [
+  {
+   "id": "comment",
+   "type": "comment_keyword",
+   "match": {
+    "whole_word": [
+     "*"
+    ],
+    "first_comment_per_user_per_post": true
+   }
+  },
+  {
+   "id": "dm",
+   "type": "dm_keyword",
+   "match": {
+    "whole_word": [
+     "*"
+    ],
+    "cooldown_s": 600
+   }
+  },
+  {
+   "id": "story",
+   "type": "story_reply",
+   "match": {
+    "whole_word": [
+     "*"
+    ],
+    "cooldown_s": 600
+   }
+  }
+ ],
+ "hello": {
+  "offer": "[[offer]]",
+  "button": {
+   "ru": "Забронировать",
+   "en": "Book a table"
+  },
+  "next": "guests",
+  "close": "talk",
+  "tone": "formal"
+ },
+ "tags": [
+  {
+   "key": "table",
+   "name": {
+    "ru": "Бронь столика",
+    "en": "Table request"
+   }
+  }
+ ],
+ "fields": [
+  {
+   "key": "guests",
+   "name": {
+    "ru": "Сколько гостей",
+    "en": "Party size"
+   },
+   "type": "text"
+  },
+  {
+   "key": "table_time",
+   "name": {
+    "ru": "День и время",
+    "en": "Day and time"
+   },
+   "type": "text"
+  },
+  {
+   "key": "phone",
+   "name": {
+    "ru": "Телефон",
+    "en": "Phone"
+   },
+   "type": "text"
+  }
+ ],
+ "nodes": {
+  "guests": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Сколько вас будет?",
+      "en": "How many of you will there be?"
+     }
+    },
+    {
+     "type": "quick_replies",
+     "replies": [
+      {
+       "id": "two",
+       "title": "1–2",
+       "next": "is_two"
+      },
+      {
+       "id": "four",
+       "title": "3–4",
+       "next": "is_four"
+      },
+      {
+       "id": "more",
+       "title": {
+        "ru": "5 и больше",
+        "en": "5 or more"
+       },
+       "next": "is_more"
+      }
+     ]
+    }
+   ]
+  },
+  "is_two": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "set_field",
+     "field": "guests",
+     "value": "1–2"
+    }
+   ],
+   "next": "time"
+  },
+  "is_four": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "set_field",
+     "field": "guests",
+     "value": "3–4"
+    }
+   ],
+   "next": "time"
+  },
+  "is_more": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "set_field",
+     "field": "guests",
+     "value": "5+"
+    }
+   ],
+   "next": "time"
+  },
+  "time": {
+   "type": "question",
+   "text": {
+    "ru": "На какой день и время? Напишите, например: пятница, 19:30.",
+    "en": "Which day and time? For example: Friday, 7:30 pm."
+   },
+   "save_to": "field.table_time",
+   "format": "text",
+   "next": "phone"
+  },
+  "phone": {
+   "type": "question",
+   "text": {
+    "ru": "Оставьте номер телефона, мы подтвердим бронь.",
+    "en": "Please leave a phone number and we will confirm the table."
+   },
+   "save_to": "field.phone",
+   "format": "phone",
+   "next": "alert",
+   "retry_text": {
+    "ru": "Похоже, в номере не хватает цифр. Напишите его ещё раз, например +7 900 123-45-67",
+    "en": "Some digits seem to be missing. Please write the number again, for example +1 415 555 0123"
+   },
+   "else": "no_phone"
+  },
+  "alert": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "add_tag",
+     "tag": "table"
+    },
+    {
+     "type": "notify_admin",
+     "text": {
+      "ru": "Столик: @{{contact.username}}, гостей {{field.guests}}, {{field.table_time}}, телефон {{field.phone}}",
+      "en": "Table: @{{contact.username}}, party of {{field.guests}}, {{field.table_time}}, phone {{field.phone}}"
+     }
+    }
+   ],
+   "next": "done"
+  },
+  "done": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Спасибо! Проверим свободные столики и напишем вам. А пока можно посмотреть меню.",
+      "en": "Thank you! We will check the tables and write to you. Meanwhile, here is the menu."
+     }
+    },
+    {
+     "type": "buttons",
+     "buttons": [
+      {
+       "id": "menu",
+       "type": "url",
+       "title": {
+        "ru": "Открыть меню",
+        "en": "See the menu"
+       },
+       "url": "[[link]]"
+      }
+     ]
+    }
+   ],
+   "next": "end"
+  },
+  "no_phone": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "add_tag",
+     "tag": "table"
+    },
+    {
+     "type": "notify_admin",
+     "text": {
+      "ru": "Столик без телефона: @{{contact.username}}, гостей {{field.guests}}, {{field.table_time}}",
+      "en": "Table without a phone: @{{contact.username}}, party of {{field.guests}}, {{field.table_time}}"
+     }
+    }
+   ],
+   "next": "end"
+  }
+ },
+ "inputs": {
+  "event": {
+   "type": "comment"
+  },
+  "contact": {
+   "username": "anna",
+   "is_follower": true
+  },
+  "presses": [
+   "go",
+   "two"
+  ],
+  "answers": [
+   "пятница, 19:30",
+   "+7 900 123-45-67"
+  ]
+ }
+}

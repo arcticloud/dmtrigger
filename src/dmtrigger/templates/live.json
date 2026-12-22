@@ -1,0 +1,214 @@
+{
+ "id": "live",
+ "title": {
+  "ru": "Слово в прямом эфире",
+  "en": "Code word in a live video"
+ },
+ "text": {
+  "ru": "Во время эфира зрители пишут слово и получают ссылку в директ, пока вы говорите.",
+  "en": "Viewers write a word during your live video and get the link while you talk."
+ },
+ "goal": "sales",
+ "post": {
+  "ru": "Напиши «[[word]]» прямо в чат эфира, ссылка придёт в директ.",
+  "en": "Write \"[[word]]\" in the live chat and the link comes to your DMs."
+ },
+ "params": [
+  {
+   "key": "word",
+   "kind": "words",
+   "label": {
+    "ru": "Кодовое слово. Несколько слов пишутся через запятую",
+    "en": "Code word. Separate several words with commas"
+   },
+   "default": {
+    "ru": "ссылка",
+    "en": "link"
+   }
+  },
+  {
+   "key": "offer",
+   "kind": "text",
+   "label": {
+    "ru": "Что получит человек, одной фразой",
+    "en": "What the person gets, in one sentence"
+   },
+   "default": {
+    "ru": "Ссылка из эфира готова.",
+    "en": "The link from the live is ready."
+   }
+  },
+  {
+   "key": "link",
+   "kind": "url",
+   "label": {
+    "ru": "Ссылка, о которой говорите в эфире",
+    "en": "The link you talk about"
+   },
+   "default": "https://example.com/live"
+  }
+ ],
+ "triggers": [
+  {
+   "id": "live",
+   "type": "live_comment",
+   "match": {
+    "whole_word": [
+     "*"
+    ],
+    "first_comment_per_user_per_post": true
+   }
+  },
+  {
+   "id": "dm",
+   "type": "dm_keyword",
+   "match": {
+    "whole_word": [
+     "*"
+    ],
+    "cooldown_s": 600
+   }
+  }
+ ],
+ "hello": {
+  "offer": "[[offer]]",
+  "button": {
+   "ru": "Получить ссылку",
+   "en": "Get the link"
+  },
+  "next": "give",
+  "close": "send",
+  "tone": "informal"
+ },
+ "tags": [
+  {
+   "key": "live",
+   "name": {
+    "ru": "Был на эфире",
+    "en": "Joined a live"
+   }
+  },
+  {
+   "key": "lead",
+   "name": {
+    "ru": "Заявка",
+    "en": "Lead"
+   }
+  }
+ ],
+ "fields": [],
+ "nodes": {
+  "give": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Вот она. Можно открыть сейчас или после эфира, ссылка останется в этом чате.",
+      "en": "Here it is. Open it now or after the live, it stays in this chat."
+     }
+    },
+    {
+     "type": "buttons",
+     "buttons": [
+      {
+       "id": "open",
+       "type": "url",
+       "title": {
+        "ru": "Открыть",
+        "en": "Open"
+       },
+       "url": "[[link]]"
+      }
+     ]
+    }
+   ],
+   "next": "mark"
+  },
+  "mark": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "add_tag",
+     "tag": "live"
+    }
+   ],
+   "next": "later"
+  },
+  "later": {
+   "type": "delay",
+   "seconds": 7200,
+   "next": "ask"
+  },
+  "ask": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Спасибо, что заглядываешь на эфиры! Остались вопросы?",
+      "en": "Thank you for joining the live! Any questions left?"
+     }
+    },
+    {
+     "type": "buttons",
+     "buttons": [
+      {
+       "id": "question",
+       "type": "postback",
+       "title": {
+        "ru": "Да, есть вопрос",
+        "en": "Yes, I have one"
+       },
+       "next": "alert"
+      }
+     ]
+    }
+   ]
+  },
+  "alert": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "add_tag",
+     "tag": "lead"
+    },
+    {
+     "type": "notify_admin",
+     "text": {
+      "ru": "@{{contact.username}} хочет задать вопрос после эфира",
+      "en": "@{{contact.username}} has a question after the live"
+     }
+    }
+   ],
+   "next": "question"
+  },
+  "question": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Пиши его сюда, я отвечу лично.",
+      "en": "Write it here and I will answer you myself."
+     }
+    }
+   ],
+   "next": "end"
+  }
+ },
+ "inputs": {
+  "event": {
+   "type": "live_comment"
+  },
+  "contact": {
+   "username": "anna",
+   "is_follower": true
+  },
+  "presses": [
+   "go",
+   "question"
+  ],
+  "answers": []
+ }
+}

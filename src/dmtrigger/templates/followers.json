@@ -1,0 +1,189 @@
+{
+ "id": "followers",
+ "title": {
+  "ru": "Подарок для подписчиков",
+  "en": "Gift for followers"
+ },
+ "text": {
+  "ru": "Бот проверяет подписку и отдаёт материал тем, кто подписан. Остальных просит подписаться и проверяет ещё раз.",
+  "en": "The bot checks the follow and gives the gift to followers. Others are asked to follow and checked again."
+ },
+ "goal": "followers",
+ "post": {
+  "ru": "Подпишись и напиши «[[word]]» в комментариях, подарок придёт в директ.",
+  "en": "Follow me and comment \"[[word]]\", the gift comes to your DMs."
+ },
+ "params": [
+  {
+   "key": "word",
+   "kind": "words",
+   "label": {
+    "ru": "Кодовое слово. Несколько слов пишутся через запятую",
+    "en": "Code word. Separate several words with commas"
+   },
+   "default": {
+    "ru": "подарок",
+    "en": "gift"
+   }
+  },
+  {
+   "key": "offer",
+   "kind": "text",
+   "label": {
+    "ru": "Что получит человек, одной фразой",
+    "en": "What the person gets, in one sentence"
+   },
+   "default": {
+    "ru": "Подарок для подписчиков готов.",
+    "en": "The gift for followers is ready."
+   }
+  },
+  {
+   "key": "link",
+   "kind": "url",
+   "label": {
+    "ru": "Ссылка на подарок",
+    "en": "Link to the gift"
+   },
+   "default": "https://example.com/gift"
+  }
+ ],
+ "triggers": [
+  {
+   "id": "comment",
+   "type": "comment_keyword",
+   "match": {
+    "whole_word": [
+     "*"
+    ],
+    "first_comment_per_user_per_post": true
+   }
+  },
+  {
+   "id": "dm",
+   "type": "dm_keyword",
+   "match": {
+    "whole_word": [
+     "*"
+    ],
+    "cooldown_s": 600
+   }
+  }
+ ],
+ "hello": {
+  "offer": "[[offer]]",
+  "button": {
+   "ru": "Забрать подарок",
+   "en": "Get the gift"
+  },
+  "next": "check",
+  "close": "send",
+  "tone": "informal"
+ },
+ "tags": [
+  {
+   "key": "follower-gift",
+   "name": {
+    "ru": "Подарок за подписку",
+    "en": "Follower gift"
+   }
+  }
+ ],
+ "fields": [],
+ "nodes": {
+  "check": {
+   "type": "condition",
+   "branches": [
+    {
+     "when": {
+      "field": "contact.is_follower",
+      "op": "is_true"
+     },
+     "next": "gift"
+    }
+   ],
+   "else": "follow"
+  },
+  "gift": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Спасибо за подписку! Вот твой подарок.",
+      "en": "Thank you for following! Here is your gift."
+     }
+    },
+    {
+     "type": "buttons",
+     "buttons": [
+      {
+       "id": "open",
+       "type": "url",
+       "title": {
+        "ru": "Открыть подарок",
+        "en": "Open the gift"
+       },
+       "url": "[[link]]"
+      }
+     ]
+    }
+   ],
+   "next": "mark"
+  },
+  "mark": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "add_tag",
+     "tag": "follower-gift"
+    }
+   ],
+   "next": "end"
+  },
+  "follow": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Пока не вижу подписки. Подпишись на страницу, потом нажми на кнопку, и я проверю ещё раз.",
+      "en": "I cannot see your follow yet. Follow the page, then tap the button and I will check again."
+     }
+    },
+    {
+     "type": "buttons",
+     "buttons": [
+      {
+       "id": "again",
+       "type": "postback",
+       "title": {
+        "ru": "Проверить ещё раз",
+        "en": "Check again"
+       },
+       "next": "moment"
+      }
+     ]
+    }
+   ]
+  },
+  "moment": {
+   "type": "delay",
+   "seconds": 3,
+   "next": "check"
+  }
+ },
+ "inputs": {
+  "event": {
+   "type": "comment"
+  },
+  "contact": {
+   "username": "anna",
+   "is_follower": true
+  },
+  "presses": [
+   "go"
+  ],
+  "answers": []
+ }
+}

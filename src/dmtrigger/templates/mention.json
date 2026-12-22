@@ -1,0 +1,206 @@
+{
+ "id": "mention",
+ "title": {
+  "ru": "Спасибо за отметку",
+  "en": "Thanks for a mention"
+ },
+ "text": {
+  "ru": "Человек отметил вас в истории, и бот благодарит его подарком.",
+  "en": "Someone mentions you in a story, and the bot thanks them with a gift."
+ },
+ "goal": "followers",
+ "post": {
+  "ru": "Отметь меня в истории, и я пришлю тебе подарок.",
+  "en": "Mention me in your story and I will send you a gift."
+ },
+ "params": [
+  {
+   "key": "offer",
+   "kind": "text",
+   "label": {
+    "ru": "Что за подарок",
+    "en": "What the gift is"
+   },
+   "default": {
+    "ru": "промокод на следующий заказ",
+    "en": "a code for your next order"
+   }
+  },
+  {
+   "key": "link",
+   "kind": "url",
+   "label": {
+    "ru": "Ссылка на подарок",
+    "en": "Link to the gift"
+   },
+   "default": "https://example.com/thanks"
+  }
+ ],
+ "triggers": [
+  {
+   "id": "mention",
+   "type": "story_mention",
+   "match": {
+    "cooldown_s": 86400
+   }
+  }
+ ],
+ "first": "pick",
+ "tags": [
+  {
+   "key": "fan",
+   "name": {
+    "ru": "Отмечает в историях",
+    "en": "Mentions me in stories"
+   }
+  }
+ ],
+ "fields": [],
+ "nodes": {
+  "pick": {
+   "type": "randomizer",
+   "variants": [
+    {
+     "weight": 1,
+     "next": "thanks_1"
+    },
+    {
+     "weight": 1,
+     "next": "thanks_2"
+    },
+    {
+     "weight": 1,
+     "next": "thanks_3"
+    }
+   ]
+  },
+  "thanks_1": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Спасибо, что отметили меня в истории! В ответ хочу подарить [[offer]].",
+      "en": "Thank you for the mention in your story! I would like to give you [[offer]]."
+     }
+    },
+    {
+     "type": "buttons",
+     "buttons": [
+      {
+       "id": "take",
+       "type": "postback",
+       "title": {
+        "ru": "Забрать",
+        "en": "Get it"
+       },
+       "next": "gift"
+      }
+     ]
+    }
+   ]
+  },
+  "thanks_2": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Как приятно увидеть себя в твоей истории! Для тебя есть подарок: [[offer]].",
+      "en": "It is lovely to see myself in your story! There is a gift for you: [[offer]]."
+     }
+    },
+    {
+     "type": "buttons",
+     "buttons": [
+      {
+       "id": "take",
+       "type": "postback",
+       "title": {
+        "ru": "Забрать",
+        "en": "Get it"
+       },
+       "next": "gift"
+      }
+     ]
+    }
+   ]
+  },
+  "thanks_3": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Спасибо за историю, мне очень приятно! Хочу подарить тебе [[offer]].",
+      "en": "I just saw your story, thank you! Here is something in return: [[offer]]."
+     }
+    },
+    {
+     "type": "buttons",
+     "buttons": [
+      {
+       "id": "take",
+       "type": "postback",
+       "title": {
+        "ru": "Забрать",
+        "en": "Get it"
+       },
+       "next": "gift"
+      }
+     ]
+    }
+   ]
+  },
+  "gift": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Всё по этой ссылке. И спасибо, что рассказываешь обо мне друзьям!",
+      "en": "It is all behind this link. And thank you for telling your friends about me!"
+     }
+    },
+    {
+     "type": "buttons",
+     "buttons": [
+      {
+       "id": "open",
+       "type": "url",
+       "title": {
+        "ru": "Открыть",
+        "en": "Open"
+       },
+       "url": "[[link]]"
+      }
+     ]
+    }
+   ],
+   "next": "mark"
+  },
+  "mark": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "add_tag",
+     "tag": "fan"
+    }
+   ],
+   "next": "end"
+  }
+ },
+ "inputs": {
+  "event": {
+   "type": "story_mention"
+  },
+  "contact": {
+   "username": "anna",
+   "is_follower": true
+  },
+  "presses": [
+   "take"
+  ],
+  "answers": []
+ }
+}

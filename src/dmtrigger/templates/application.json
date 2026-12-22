@@ -1,0 +1,353 @@
+{
+ "id": "application",
+ "title": {
+  "ru": "Заявка на личную работу",
+  "en": "Application for coaching"
+ },
+ "text": {
+  "ru": "Три вопроса до созвона. Тем, кто подходит, бот сразу даёт выбрать время, остальным предлагает начать с малого.",
+  "en": "Three questions before a call. A good fit gets your calendar, the rest get a smaller first step."
+ },
+ "goal": "leads",
+ "post": {
+  "ru": "Беру несколько человек на личную работу. Напиши «[[word]]», и я пришлю вопросы.",
+  "en": "I am taking a few people for one-to-one work. Comment \"[[word]]\" for the questions."
+ },
+ "params": [
+  {
+   "key": "word",
+   "kind": "words",
+   "label": {
+    "ru": "Кодовое слово. Несколько слов пишутся через запятую",
+    "en": "Code word. Separate several words with commas"
+   },
+   "default": {
+    "ru": "разбор",
+    "en": "apply"
+   }
+  },
+  {
+   "key": "offer",
+   "kind": "text",
+   "label": {
+    "ru": "Что получит человек, одной фразой",
+    "en": "What the person gets, in one sentence"
+   },
+   "default": {
+    "ru": "Расскажи о себе, и я пойму, чем помочь.",
+    "en": "Tell me about yourself and I will see how I can help."
+   }
+  },
+  {
+   "key": "low",
+   "kind": "text",
+   "label": {
+    "ru": "Первый вариант бюджета",
+    "en": "Lowest budget option"
+   },
+   "default": {
+    "ru": "До 30 000 ₽",
+    "en": "Under $500"
+   }
+  },
+  {
+   "key": "middle",
+   "kind": "text",
+   "label": {
+    "ru": "Средний вариант бюджета",
+    "en": "Middle budget option"
+   },
+   "default": {
+    "ru": "30–100 тысяч ₽",
+    "en": "$500–2,000"
+   }
+  },
+  {
+   "key": "high",
+   "kind": "text",
+   "label": {
+    "ru": "Старший вариант бюджета",
+    "en": "Highest budget option"
+   },
+   "default": {
+    "ru": "Больше 100 000 ₽",
+    "en": "Over $2,000"
+   }
+  },
+  {
+   "key": "calendar",
+   "kind": "url",
+   "label": {
+    "ru": "Ссылка на календарь",
+    "en": "Link to your calendar"
+   },
+   "default": "https://example.com/calendar"
+  },
+  {
+   "key": "starter",
+   "kind": "url",
+   "label": {
+    "ru": "С чего начать тем, у кого бюджет меньше",
+    "en": "First step for a smaller budget"
+   },
+   "default": "https://example.com/start"
+  }
+ ],
+ "triggers": [
+  {
+   "id": "comment",
+   "type": "comment_keyword",
+   "match": {
+    "whole_word": [
+     "*"
+    ],
+    "first_comment_per_user_per_post": true
+   }
+  },
+  {
+   "id": "dm",
+   "type": "dm_keyword",
+   "match": {
+    "whole_word": [
+     "*"
+    ],
+    "cooldown_s": 600
+   }
+  }
+ ],
+ "hello": {
+  "offer": "[[offer]]",
+  "button": {
+   "ru": "Ответить",
+   "en": "Answer"
+  },
+  "next": "about",
+  "close": "talk",
+  "tone": "informal"
+ },
+ "tags": [
+  {
+   "key": "application",
+   "name": {
+    "ru": "Заявка на работу",
+    "en": "Application"
+   }
+  },
+  {
+   "key": "lead",
+   "name": {
+    "ru": "Заявка",
+    "en": "Lead"
+   }
+  }
+ ],
+ "fields": [
+  {
+   "key": "about",
+   "name": {
+    "ru": "Чем занимается",
+    "en": "What they do"
+   },
+   "type": "text"
+  },
+  {
+   "key": "goal",
+   "name": {
+    "ru": "Цель",
+    "en": "Goal"
+   },
+   "type": "text"
+  },
+  {
+   "key": "budget",
+   "name": {
+    "ru": "Бюджет",
+    "en": "Budget"
+   },
+   "type": "text"
+  }
+ ],
+ "nodes": {
+  "about": {
+   "type": "question",
+   "text": {
+    "ru": "Чем ты занимаешься? Хватит одного предложения.",
+    "en": "What do you do? One sentence is enough."
+   },
+   "save_to": "field.about",
+   "format": "text",
+   "next": "goal"
+  },
+  "goal": {
+   "type": "question",
+   "text": {
+    "ru": "Какой результат тебе нужен за ближайшие три месяца?",
+    "en": "What result do you want in the next three months?"
+   },
+   "save_to": "field.goal",
+   "format": "text",
+   "next": "budget"
+  },
+  "budget": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "И последнее. На какой бюджет ты рассчитываешь?",
+      "en": "And the last one. What budget do you have in mind?"
+     }
+    },
+    {
+     "type": "quick_replies",
+     "replies": [
+      {
+       "id": "low",
+       "title": "[[low]]",
+       "next": "is_low"
+      },
+      {
+       "id": "middle",
+       "title": "[[middle]]",
+       "next": "is_middle"
+      },
+      {
+       "id": "high",
+       "title": "[[high]]",
+       "next": "is_high"
+      }
+     ]
+    }
+   ]
+  },
+  "is_low": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "add_tag",
+     "tag": "application"
+    },
+    {
+     "type": "set_field",
+     "field": "budget",
+     "value": "[[low]]"
+    }
+   ],
+   "next": "small"
+  },
+  "is_middle": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "set_field",
+     "field": "budget",
+     "value": "[[middle]]"
+    }
+   ],
+   "next": "alert"
+  },
+  "is_high": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "set_field",
+     "field": "budget",
+     "value": "[[high]]"
+    }
+   ],
+   "next": "alert"
+  },
+  "alert": {
+   "type": "action",
+   "actions": [
+    {
+     "type": "add_tag",
+     "tag": "application"
+    },
+    {
+     "type": "add_tag",
+     "tag": "lead"
+    },
+    {
+     "type": "notify_admin",
+     "text": {
+      "ru": "Заявка: @{{contact.username}}. {{field.about}}. Цель: {{field.goal}}. Бюджет: {{field.budget}}",
+      "en": "Application: @{{contact.username}}. {{field.about}}. Goal: {{field.goal}}. Budget: {{field.budget}}"
+     }
+    }
+   ],
+   "next": "call"
+  },
+  "call": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Спасибо, теперь мне понятно, о чём говорить. Выбери время для созвона, а я подготовлюсь по твоим ответам.",
+      "en": "Thanks, now I know what to talk about. Pick a time for a call and I will prepare using your answers."
+     }
+    },
+    {
+     "type": "buttons",
+     "buttons": [
+      {
+       "id": "time",
+       "type": "url",
+       "title": {
+        "ru": "Выбрать время",
+        "en": "Pick a time"
+       },
+       "url": "[[calendar]]"
+      }
+     ]
+    }
+   ],
+   "next": "end"
+  },
+  "small": {
+   "type": "message",
+   "blocks": [
+    {
+     "type": "text",
+     "text": {
+      "ru": "Спасибо за честный ответ! При таком бюджете лучше начать отсюда, а к личной работе вернёмся, когда она окупится.",
+      "en": "Thanks for being open! With this budget it is better to start here, and we can come back to one-to-one work when it pays off."
+     }
+    },
+    {
+     "type": "buttons",
+     "buttons": [
+      {
+       "id": "open",
+       "type": "url",
+       "title": {
+        "ru": "С чего начать",
+        "en": "Where to start"
+       },
+       "url": "[[starter]]"
+      }
+     ]
+    }
+   ],
+   "next": "end"
+  }
+ },
+ "inputs": {
+  "event": {
+   "type": "comment"
+  },
+  "contact": {
+   "username": "anna",
+   "is_follower": true
+  },
+  "presses": [
+   "go",
+   "middle"
+  ],
+  "answers": [
+   "Веду студию танцев",
+   "Набрать две новые группы"
+  ]
+ }
+}

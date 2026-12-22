@@ -127,6 +127,8 @@ export interface NodeUi {
 export interface TextBlock {
   type: 'text'
   text: string
+  /** Other wordings. A random one is sent each time. */
+  variants?: string[]
 }
 
 export interface UrlButton {
@@ -234,8 +236,8 @@ export type FlowNodeSpec =
   | { type: 'condition'; ui?: NodeUi; branches: { when: Predicate; next: string }[]; else: string }
   | { type: 'randomizer'; ui?: NodeUi; variants: { weight: number; next: string }[] }
   | ({ type: 'delay'; ui?: NodeUi; next: string } & (
-    | { seconds: number; until?: undefined }
-    | { seconds?: undefined; until: string }
+    | { seconds: number; seconds_max?: number; until?: undefined }
+    | { seconds?: undefined; seconds_max?: undefined; until: string }
   ))
   | { type: 'action'; ui?: NodeUi; actions: FlowAction[]; next: string }
   | { type: 'goto'; ui?: NodeUi; target: string }
