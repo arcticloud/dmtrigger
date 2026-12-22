@@ -254,7 +254,7 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
     const [side, above, below] = wide < 600 ? [18, 24, 84] : [44, 44, 92]
     // A long flow would open as a row of dots: show its beginning at a size that can be read, the rest is one swipe away.
     const whole = Math.min(1, (wide - 2 * side) / (right - left), (box.height - above - below) / (bottom - top))
-    const zoom = wide < 600 ? Math.max(.56, whole) : readable && whole < .5 ? .75 : Math.max(.18, whole)
+    const zoom = wide < 600 ? Math.max(.56, whole) : readable && whole < .42 ? .75 : Math.max(.18, whole)
     const start = first as Point | null
     if (start && zoom > whole && (right - left) * zoom > wide) {
       const spare = box.height - above - below - (bottom - top) * zoom
