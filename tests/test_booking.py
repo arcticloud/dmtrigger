@@ -131,12 +131,12 @@ def test_a_window_that_closes_inside_the_skipped_hour_closes_with_the_jump():
     assert free(service(days={"sun": [["00:00", "02:30"]]}, **half), now) == {"2027-03-28": ["00:00", "00:30", "01:00"]}
     evening = service(days={"sat": [["23:00", "02:30"]]}, **half)
     assert free(evening, now) == {"2027-03-27": ["23:00", "23:30"], "2027-03-28": ["00:00", "00:30", "01:00"]}
-    # in Havana midnight itself is skipped: 23:59 is followed by 01:00
-    havana, before = "America/Havana", at("2027-03-13T12:00", "America/Havana")
+    # in Havana midnight itself is skipped: 23:59 is followed by 01:00. A past year, because Cuba changes its plans
+    havana, before = "America/Havana", at("2025-03-08T12:00", "America/Havana")
     shift = service(zone=havana, days={"sat": [["22:00", "00:30"]]}, **half)
-    assert free(shift, before) == {"2027-03-13": ["22:00", "22:30", "23:00"]}
+    assert free(shift, before) == {"2025-03-08": ["22:00", "22:30", "23:00"]}
     through = service(zone=havana, days={"sat": [["23:00", "02:00"]]}, **half)
-    assert free(through, before) == {"2027-03-13": ["23:00", "23:30"], "2027-03-14": ["01:00"]}
+    assert free(through, before) == {"2025-03-08": ["23:00", "23:30"], "2025-03-09": ["01:00"]}
 
 
 def test_a_window_with_the_repeated_hour_is_used_to_its_end():
@@ -147,9 +147,9 @@ def test_a_window_with_the_repeated_hour_is_used_to_its_end():
     assert free(long, now) == {"2027-10-31": ["01:00", "01:30"]}
     evening = service(days={"sat": [["23:00", "03:00"]]}, duration=300, step=30, days_ahead=1)
     assert free(evening, now) == {"2027-10-30": ["23:00"]}
-    havana, before = "America/Havana", at("2027-11-06T12:00", "America/Havana")
+    havana, before = "America/Havana", at("2025-11-01T12:00", "America/Havana")
     shift = service(zone=havana, days={"sat": [["23:00", "01:00"]]}, duration=180, step=30, days_ahead=1)
-    assert free(shift, before) == {"2027-11-06": ["23:00"]}
+    assert free(shift, before) == {"2025-11-01": ["23:00"]}
 
 
 def test_a_visit_keeps_its_place_and_the_break_after_it():
