@@ -56,6 +56,9 @@ A session counts when its `payment_status` is `paid`. The free trial of a subscr
 not count. A promotion code, a tax or a quantity that the buyer can change make the amount different, so leave the price
 of such a product empty in the panel.
 
+Stripe may offer buyers their own currency on the payment page. The notification still names the price and the currency
+that you set in Stripe, so enter exactly these in the panel.
+
 ### Prodamus
 
 1. Open the settings of your payment page and paste `<public_url>/pay/prodamus` into the field for notifications.
