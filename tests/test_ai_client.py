@@ -37,6 +37,7 @@ def test_ollama_gets_texts_and_question_as_data(fake):
     assert (reply.exit, reply.text) == ("answered", "We open at ten.")
     path, body = fake.calls[0]
     assert path == "/api/chat" and body["stream"] is False and body["format"] == "json"
+    assert body["think"] is False                       # reasoning before the answer outlasts the timeout
     system, user = body["messages"]
     assert system["role"] == "system" and system["content"].endswith("Be warm") and "sure" in system["content"]
     assert json.loads(user["content"]) == {"texts": [{"title": "Opening hours", "text": PIECES[0]["text"]}],

@@ -17,6 +17,12 @@ url = "http://127.0.0.1:11434"
 model = "qwen3:8b"
 ```
 
+The program asks Ollama to answer without the thinking step (`think: false`), because a model that thinks first can take
+longer than `timeout_s`. Ollama unloads a model after five idle minutes, and the next question then waits while it loads.
+To keep the model in memory, start Ollama with `OLLAMA_KEEP_ALIVE=-1`.
+
+We tried this step with a free model, question by question: [How Gemma 4 12B answered customers](ai-check-gemma.md).
+
 A service with the usual chat interface (`POST <url>/chat/completions`):
 
 ```toml

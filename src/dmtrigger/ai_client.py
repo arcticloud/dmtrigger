@@ -48,6 +48,8 @@ Give a link only if "texts" contain it, and copy it exactly.
 Use at most {limit} characters of plain text without formatting.
 Reply with one JSON object and nothing around it: {{"answer": "...", "sure": true}}
 If "texts" do not answer the question completely, or the question is not about this business, \
+reply {{"answer": "", "sure": false}}
+A sentence that says that "texts" have no information about something is not an answer either: \
 reply {{"answer": "", "sure": false}}"""
 
 
@@ -225,7 +227,8 @@ class Model:
         body: dict = {"model": self.settings.model, "stream": False,
                       "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
         if self.settings.provider == "ollama":
-            answer = self._post("/api/chat", {**body, "format": "json", "options": {"temperature": 0}})
+            # Without "think" a model that can reason does so before every answer, which can outlast timeout_s.
+            answer = self._post("/api/chat", {**body, "format": "json", "think": False, "options": {"temperature": 0}})
             message = answer.get("message") if isinstance(answer, dict) else None
         else:
             answer = self._post("/chat/completions", {**body, "response_format": {"type": "json_object"}})
