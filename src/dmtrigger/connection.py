@@ -1,11 +1,14 @@
-"""The Instagram connection: Business Login for Instagram, the stored token, its refresh, and Meta's callbacks.
+"""The Instagram connection: the login through the panel, the stored token, its refresh, and Meta's callbacks.
 
 One object per instance. The API starts a login and reads the status, the public listener finishes the login and takes
 Meta's deauthorize and data-deletion callbacks, the worker keeps the token alive and runs the queued Meta requests.
 The connected token lives in ``connection.json`` in the state directory (0600, replaced atomically). It is used instead
 of the token from the credentials directory for as long as the file exists.
 
-Meta's facts with links: docs/meta-protocol.md, section 7. Meta's token endpoints take the secret and the token as
+There are two logins. ``unified`` (Facebook Login for Business) is the only one Meta offers to new apps: its token belongs
+to the business of the client and does not expire. ``instagram`` is for apps that were created before that.
+
+Meta's facts with links: docs/meta-protocol.md, sections 7 and 8. Meta's token endpoints take the secret and the token as
 parameters, so URLs, bodies and exception texts of these calls are never logged or returned: only error codes are.
 """
 from __future__ import annotations
@@ -27,7 +30,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import alerts
-from .config import Account, Secrets
+from .config import PANEL_LOGINS, Account, Secrets
 from .contacts import ContactError
 from .delivery import enqueue
 from .erasure import erase_account, erase_contact, forget_older, has_account_data
@@ -36,6 +39,8 @@ from .store import Store
 
 log = logging.getLogger("dmtrigger.connection")
 
+UNIFIED_AUTHORIZE_URL = "https://www.facebook.com/{version}/dialog/oauth"
+UNIFIED_SCOPES = ("instagram_basic", "instagram_manage_messages", "instagram_manage_comments")
 AUTHORIZE_URL = "https://www.instagram.com/oauth/authorize"
 CODE_URL = "https://api.instagram.com/oauth/access_token"
 LONG_LIVED_URL = "https://graph.instagram.com/access_token"
@@ -126,6 +131,7 @@ class Grant:
     expires_at: float | None = None
     connected_at: float | None = None
     subscribed_at: float | None = None
+    login: str = "instagram"           # which login issued the token; files from before this was recorded are of this one
     stored: bool = True                 # False: the token comes from the credentials directory
 
 
@@ -170,9 +176,11 @@ def load_grant(path: Path) -> Grant | None:
         grant = Grant(
             access_token=check_token(raw["access_token"]), ig_user_id=raw["ig_user_id"], username=raw["username"],
             user_ids=tuple(raw["user_ids"]), scopes=tuple(raw["scopes"]),
-            issued_at=float(raw["issued_at"]), expires_at=float(raw["expires_at"]),
+            issued_at=float(raw["issued_at"]),
+            expires_at=None if raw["expires_at"] is None else float(raw["expires_at"]),
             connected_at=float(raw["connected_at"]),
-            subscribed_at=None if raw["subscribed_at"] is None else float(raw["subscribed_at"]))
+            subscribed_at=None if raw["subscribed_at"] is None else float(raw["subscribed_at"]),
+            login=raw.get("login", "instagram"))
     except (KeyError, TypeError, AttributeError, ValueError):
         raise ValueError("damaged connection file") from None
     if not grant.access_token or not _ID.fullmatch(grant.ig_user_id):
@@ -182,8 +190,10 @@ def load_grant(path: Path) -> Grant | None:
 
 def effective(account: Account, secrets: Secrets) -> tuple[Account, Secrets]:
     """Account and secrets with the stored connection applied, for one-off commands without a database."""
-    if account.login == "instagram":
+    if account.login in PANEL_LOGINS:
         grant = load_grant(token_path(account))
+        if grant is not None and grant.login != account.login:
+            return account, replace(secrets, access_token="")
         if grant is not None:
             return (replace(account, ig_user_id=grant.ig_user_id, username=grant.username),
                     replace(secrets, access_token=grant.access_token))
@@ -428,13 +438,16 @@ class Connection(MetaCallbacks):
 
     # ------------------------------------------------------------------ state
     def _load(self) -> Grant | None:
-        if self.login == "instagram":
+        if self.login in PANEL_LOGINS:
             try:
                 grant = load_grant(self._path)
             except (OSError, ValueError):
                 log.error("the stored connection cannot be read; connect the account again")
                 self._damaged = True        # fail closed: silently using another token would be worse
                 return None
+            if grant is not None and grant.login != self.login:
+                log.warning("the stored access is from the login this account used before; connect the account again")
+                return None                 # the other host would refuse the token, so nothing is sent with it
             if grant is not None:
                 return grant
         token = self._secrets.access_token
@@ -507,7 +520,7 @@ class Connection(MetaCallbacks):
 
     # ------------------------------------------------------------------ calls to Meta
     def _call(self, method: str, url: str, *, params: dict | None = None, form: dict | None = None,
-              token: str | None = None) -> dict:
+              token: str | None = None, single: bool = True) -> dict:
         headers, body = {}, None
         if params:
             url += "?" + urllib.parse.urlencode(params)
@@ -534,7 +547,7 @@ class Connection(MetaCallbacks):
             raise ConnectError(502, "meta_error", f"Meta refused the request (code {code})")
         # The documentation shows {"data": [{...}]} for the code exchange and /me; a flat object is accepted as well.
         data = payload.get("data")
-        if isinstance(data, list) and len(data) == 1 and isinstance(data[0], dict):
+        if single and isinstance(data, list) and len(data) == 1 and isinstance(data[0], dict):
             return data[0]
         return payload
 
@@ -553,7 +566,48 @@ class Connection(MetaCallbacks):
             raise ConnectError(502, "meta_error", "Meta sent no usable token lifetime")
         return now + seconds
 
+    def _assigned(self, token: str) -> tuple[str, str]:
+        """The Instagram account a client shared in the Unified login. A client can share several of them."""
+        rows = self._call("GET", f"{self.acc.graph_host}/{self.acc.graph_version}/me/assigned_instagram_accounts",
+                          params={"fields": "id,username", "limit": "100"}, token=token, single=False).get("data")
+        found = [(str(row.get("id") or ""), row.get("username")) for row in rows if isinstance(row, dict)] \
+            if isinstance(rows, list) else []
+        if not found:
+            raise ConnectError(409, "no_account", "No Instagram account was shared with the app")
+        if len(found) > 1:
+            expected, handle = self._expected_id(), self.acc.username.casefold()
+            wanted = [(ig, name) for ig, name in found if (
+                ig == expected if expected else handle and isinstance(name, str) and name.casefold() == handle)]
+            if not wanted and (expected or self.acc.username):
+                raise ConnectError(409, "account_mismatch", "The expected Instagram account was not shared with the app")
+            if not wanted:
+                raise ConnectError(409, "several_accounts", "More than one Instagram account was shared with the app")
+            found = wanted
+        ig_user_id, username = found[0]
+        if not _ID.fullmatch(ig_user_id) or not isinstance(username, str):
+            raise ConnectError(502, "meta_error", "Meta did not identify the account")
+        return ig_user_id, username
+
+    def _token_facts(self, token: str) -> dict:
+        """What Meta knows about a token. The app secret stays out of the address."""
+        data = self._call("GET", f"{self.acc.graph_host}/{self.acc.graph_version}/debug_token",
+                          params={"input_token": token}, token=f"{self.acc.app_id}|{self._secrets.app_secret}").get("data")
+        if not isinstance(data, dict):
+            raise ConnectError(502, "meta_error", "Meta did not describe the access token")
+        return data
+
+    @staticmethod
+    def _holder(facts: dict) -> tuple[str, ...]:
+        """Who holds the token. Without this id a later request to delete the owner's data could not be matched."""
+        holder = _ids(facts.get("user_id"))
+        if not holder:
+            raise ConnectError(502, "meta_error", "Meta did not tell whose token this is")
+        return holder
+
     def _me(self, token: str) -> tuple[str, str, tuple[str, ...]]:
+        if self.login == "unified":
+            ig_user_id, username = self._assigned(token)
+            return ig_user_id, username, _ids(ig_user_id, *self._holder(self._token_facts(token)))
         data = self._call("GET", f"{self.acc.graph_host}/{self.acc.graph_version}/me",
                           params={"fields": "id,user_id,username"}, token=token)
         ig_user_id, username = str(data.get("user_id") or ""), data.get("username")
@@ -596,10 +650,11 @@ class Connection(MetaCallbacks):
 
     @property
     def app_configured(self) -> bool:
-        return bool(self.acc.app_id and self._secrets.app_secret and (self.login == "facebook" or self.acc.public_url))
+        return bool(self.acc.app_id and self._secrets.app_secret and (self.login == "facebook" or self.acc.public_url)
+                    and (self.login != "unified" or self.acc.config_id))
 
-    def _require_instagram(self) -> None:
-        if self.login != "instagram":
+    def _require_panel_login(self) -> None:
+        if self.login not in PANEL_LOGINS:
             raise ConnectError(409, "login_not_supported",
                                "This account uses a Facebook Login token from the credentials directory. "
                                "Replace or remove the token there and restart the service.")
@@ -609,7 +664,7 @@ class Connection(MetaCallbacks):
 
         ``erase_previous`` is the operator's consent to erase the data of another account if one signs in.
         """
-        self._require_instagram()
+        self._require_panel_login()
         if not self.app_configured:
             raise ConnectError(409, "app_not_configured", PROBLEMS["app_not_configured"])
         state = pysecrets.token_urlsafe(32)
@@ -623,6 +678,10 @@ class Connection(MetaCallbacks):
                                        "erase_previous": erase_previous}
             newest = sorted(states.items(), key=lambda kv: kv[1]["expires_at"])[-MAX_STATES:]
             Store.set_state(c, "oauth_states", dict(newest))
+        if self.login == "unified":             # the permissions are part of the configuration
+            return UNIFIED_AUTHORIZE_URL.format(version=self.acc.graph_version) + "?" + urllib.parse.urlencode({
+                "client_id": self.acc.app_id, "config_id": self.acc.config_id, "redirect_uri": self.redirect_uri,
+                "response_type": "code", "override_default_response_type": "true", "state": state})
         return AUTHORIZE_URL + "?" + urllib.parse.urlencode({
             "client_id": self.acc.app_id, "redirect_uri": self.redirect_uri, "response_type": "code",
             "scope": ",".join(SCOPES), "state": state})
@@ -643,8 +702,8 @@ class Connection(MetaCallbacks):
         return entry if valid else None
 
     def callback(self, query: dict[str, str]) -> Reply:
-        """The browser comes back from Instagram. Nothing is sent to Meta before the state has been accepted."""
-        if self.login != "instagram":
+        """The browser comes back from Meta. Nothing is sent to Meta before the state has been accepted."""
+        if self.login not in PANEL_LOGINS:
             return Reply(404)
         started = self._consume_state(query.get("state"))
         if started is None:
@@ -670,6 +729,34 @@ class Connection(MetaCallbacks):
         return Reply(302, location=f"{self.acc.panel_url}/#/settings?{result}")
 
     def _connect(self, code: str, *, erase_previous: bool) -> None:
+        grant = self._unified_grant(code) if self.login == "unified" else self._instagram_grant(code)
+        self._check_owner(grant.ig_user_id, grant.username)
+        self._take_over_data(grant.ig_user_id, erase=erase_previous)
+        self._store(grant, renewed=True)
+        log.info("Instagram account connected")
+        subscribed = self._subscribe(grant)
+        if subscribed is not grant:
+            self._store(subscribed)
+
+    def _unified_grant(self, code: str) -> Grant:
+        now = self.clock()
+        answer = self._call("POST", f"{self.acc.graph_host}/{self.acc.graph_version}/oauth/access_token", form={
+            "client_id": self.acc.app_id, "client_secret": self._secrets.app_secret,
+            "redirect_uri": self.redirect_uri, "code": code})
+        token = self._token_from(answer)
+        facts = self._token_facts(token)
+        if facts.get("is_valid") is not True or str(facts.get("app_id")) != self.acc.app_id:
+            raise ConnectError(502, "meta_error", "Meta did not confirm the access token")
+        scopes = _scopes(facts.get("scopes"))
+        if not set(UNIFIED_SCOPES) <= set(scopes):
+            raise ConnectError(409, "missing_permissions", "Not every requested permission was granted")
+        ends = facts.get("expires_at")          # 0 for a token that does not expire, which is the default
+        expires_at = float(ends) if type(ends) is int and ends > 0 else None
+        holder = self._holder(facts)
+        ig_user_id, username = self._assigned(token)
+        return Grant(token, ig_user_id, username, _ids(ig_user_id, *holder), scopes, now, expires_at, now, login="unified")
+
+    def _instagram_grant(self, code: str) -> Grant:
         now = self.clock()
         short = self._call("POST", CODE_URL, form={
             "client_id": self.acc.app_id, "client_secret": self._secrets.app_secret,
@@ -682,14 +769,11 @@ class Connection(MetaCallbacks):
             "access_token": self._token_from(short)})
         token, expires_at = self._token_from(long), self._expiry_from(long, now)
         ig_user_id, username, ids = self._me(token)
-        self._check_owner(ig_user_id, username)
-        self._take_over_data(ig_user_id, erase=erase_previous)
-        grant = Grant(token, ig_user_id, username, _ids(*ids, short.get("user_id")), scopes, now, expires_at, now)
-        self._store(grant, renewed=True)
-        log.info("Instagram account connected")
-        subscribed = self._subscribe(grant)
-        if subscribed is not grant:
-            self._store(subscribed)
+        return Grant(token, ig_user_id, username, _ids(*ids, short.get("user_id")), scopes, now, expires_at, now)
+
+    def _expected_id(self) -> str:
+        """The account this instance is tied to: the configured one, else the connected one."""
+        return self.acc.ig_user_id or (self._grant.ig_user_id if self._grant is not None else "")
 
     def _check_owner(self, ig_user_id: str, username: str) -> None:
         """Only the expected account may be attached: the configured or current one, else the configured handle.
@@ -697,8 +781,7 @@ class Connection(MetaCallbacks):
         Another account can be connected after DELETE /connection, unless account.toml names one. What happens to the
         data of the previous account is up to ``_take_over_data``.
         """
-        stored = self._grant.ig_user_id if self._grant is not None else ""
-        expected = self.acc.ig_user_id or stored
+        expected = self._expected_id()
         if expected:
             matches = expected == ig_user_id
         else:
@@ -709,7 +792,10 @@ class Connection(MetaCallbacks):
     # ------------------------------------------------------------------ refresh and disconnect
     def refresh(self) -> None:
         """Extend the token for another 60 days now."""
-        self._require_instagram()
+        self._require_panel_login()
+        if self.login == "unified":
+            raise ConnectError(409, "refresh_not_needed", "A token from the Unified login is not refreshed. "
+                               "If Meta rejects it, connect the account again.")
         with self._op:
             grant, now = self._grant, self.clock()
             if grant is None:
@@ -747,7 +833,7 @@ class Connection(MetaCallbacks):
         ``erase``: the people, conversations and statistics of the account go as well. Without a token nothing new
         arrives in between, and after a failure the call can be repeated.
         """
-        self._require_instagram()
+        self._require_panel_login()
         with self._op:
             self._drop()
             if erase:
@@ -794,9 +880,11 @@ class Connection(MetaCallbacks):
                 if subscribed is not grant:
                     self._store(subscribed)
                     grant = subscribed
+            if grant.expires_at is None:
+                return
             left = grant.expires_at - now
             failed = self.db.get_state("connection_refresh") or {}
-            if (0 < left < REFRESH_BELOW and now - grant.issued_at > REFRESH_MIN_AGE
+            if (self.login == "instagram" and 0 < left < REFRESH_BELOW and now - grant.issued_at > REFRESH_MIN_AGE
                     and now - failed.get("failed_at", 0) >= REFRESH_RETRY):
                 try:
                     self.refresh()
@@ -849,13 +937,7 @@ class Connection(MetaCallbacks):
         if self.acc.dry_run:
             raise ConnectError(409, "dry_run", "Meta is not asked in a dry run")
         grant = self._grant
-        data = self._call("GET", f"{self.acc.graph_host}/{self.acc.graph_version}/debug_token",
-                          params={"input_token": grant.access_token},
-                          token=f"{self.acc.app_id}|{self._secrets.app_secret}").get("data")
-        owner = _ids(data.get("user_id")) if isinstance(data, dict) else ()
-        if not owner:
-            raise ConnectError(502, "meta_error", "Meta did not tell whose token this is")
-        ids = _ids(grant.ig_user_id, *owner)
+        ids = _ids(grant.ig_user_id, *self._holder(self._token_facts(grant.access_token)))
         with self.db.tx() as c:
             Store.set_state(c, "connection_identity", {
                 "fp": fingerprint(grant.access_token), "ig_user_id": grant.ig_user_id, "username": grant.username,
@@ -866,6 +948,14 @@ class Connection(MetaCallbacks):
     def _is_owner(self, user_id: str) -> bool:
         return self._grant is not None and user_id in (*self._grant.user_ids, self._grant.ig_user_id)
 
+    def _access_ended(self) -> bool:
+        """Meta does not document whose id its two callbacks carry for the Unified login, so an unknown id may be the owner's.
+
+        Whether our token still works answers that for a removed app. A failure repeats the request later.
+        """
+        return (self.login == "unified" and self._grant is not None and not self.acc.dry_run
+                and self._token_facts(self._grant.access_token).get("is_valid") is False)
+
     def _before_login(self, params: dict) -> bool:
         connected_at, issued_at = self._grant.connected_at, params["issued_at"]
         return bool(connected_at and issued_at and issued_at < connected_at - 60)
@@ -873,7 +963,7 @@ class Connection(MetaCallbacks):
     def _run_deauthorize(self, params: dict, now: float) -> None:
         if not self._owner_known():
             self._ask_owner()                   # a failure repeats the request later: this may be the owner
-        if not self._is_owner(params["user_id"]):
+        if not self._is_owner(params["user_id"]) and not self._access_ended():
             log.warning("Meta reported a deauthorization for an account that is not connected here")
             return
         if self._before_login(params):
@@ -895,6 +985,10 @@ class Connection(MetaCallbacks):
                 if not self._owner_known():
                     self._ask_owner()           # a failure repeats the request later: this may be the owner
                 if not self._is_owner(user_id):
+                    # Behind the router this may as well be another customer, so a person decides and nothing is erased.
+                    if self.login == "unified" and self._data_account() and (self._grant is None or self._access_ended()):
+                        with self.db.tx() as c:
+                            alerts.emit(c, "deletion_unmatched", now=now)
                     return "not_found"
             connected = self._is_owner(user_id) and not self._before_login(params)
             # When this or another account has been connected since, only what is older than that connection is the owner's.
@@ -968,7 +1062,7 @@ class Connection(MetaCallbacks):
             "token_expiry_unknown": self.login == "instagram" and grant is not None and not grant.stored,
             "previous_account_data": self._foreign,
             "webhook_not_subscribed": grant is not None and grant.stored and grant.subscribed_at is None,
-            "webhook_not_verified": self.login == "instagram" and verified_at is None and last_event_at is None
+            "webhook_not_verified": self.login in PANEL_LOGINS and verified_at is None and last_event_at is None
             and not self.acc.router_name,           # the router answers Meta's check
             "webhook_bad_signature": self._bad_signature and last_event_at is None,
         }

@@ -13,7 +13,10 @@ from dmtrigger.meta import Graph
 from dmtrigger.config import Account, Secrets
 
 SECRET = "a1b2C3D4a1b2C3D4a1b2"
-FLAGS = ["--name", "mybrand", "--app-id", "100000000000001", "--public-url", "https://bot.example.com/hooks/ig/"]
+CONFIG = "1200000000000001"
+BASIC = ["--name", "mybrand", "--app-id", "100000000000001", "--public-url", "https://bot.example.com/hooks/ig/"]
+FLAGS = [*BASIC, "--config-id", CONFIG]
+OLD_APP = [*BASIC, "--login", "instagram"]
 
 
 @pytest.fixture(autouse=True)
@@ -27,11 +30,15 @@ def init(root, *flags):
 
 
 @pytest.mark.parametrize("docker", [False, True])
-def test_flags_write_settings_the_server_accepts(tmp_path, capsys, docker):
+@pytest.mark.parametrize("flags, login, host, permission", [
+    (FLAGS, "unified", "https://graph.facebook.com", "instagram_manage_messages"),
+    (OLD_APP, "instagram", "https://graph.instagram.com", "instagram_business_manage_messages")])
+def test_flags_write_settings_the_server_accepts(tmp_path, capsys, docker, flags, login, host, permission):
     root = tmp_path / "ж бот"
-    assert init(root, *FLAGS, "--app-secret", SECRET, "--username", "@my.brand", *(["--docker"] if docker else [])) == 0
+    assert init(root, *flags, "--app-secret", SECRET, "--username", "@my.brand", *(["--docker"] if docker else [])) == 0
     account = load_account(root / "account.toml")
-    assert (account.login, account.graph_host) == ("instagram", "https://graph.instagram.com")
+    assert (account.login, account.graph_host) == (login, host)
+    assert account.config_id == (CONFIG if login == "unified" else "")
     assert (account.ig_user_id, account.username, account.graph_version) == ("", "my.brand", "v26.0")
     assert 'graph_version = "v26.0"' in (root / "account.toml").read_text(encoding="utf-8")
     assert account.public_url == "https://bot.example.com/hooks/ig" and account.dry_run is False
@@ -44,14 +51,14 @@ def test_flags_write_settings_the_server_accepts(tmp_path, capsys, docker):
         assert {stat.S_IMODE(p.stat().st_mode) for p in (root / "credentials").iterdir()} == {0o600}
     printed = capsys.readouterr().out
     for line in ("https://bot.example.com/hooks/ig/webhook", "/hooks/ig/connect/callback", "/hooks/ig/meta/deauthorize",
-                 "/hooks/ig/meta/data-deletion", secrets.verify_token, "instagram_business_manage_messages"):
+                 "/hooks/ig/meta/data-deletion", secrets.verify_token, permission):
         assert line in printed
     assert SECRET not in printed + (root / "account.toml").read_text(encoding="utf-8")
 
 
 def test_questions_repeat_until_the_answer_is_valid(tmp_path, monkeypatch, capsys):
     from dmtrigger import initialize
-    answers = iter(["My Brand", "mybrand", "", "abc", "100000000000001", "http://bot.example.com",
+    answers = iter(["My Brand", "mybrand", "", "abc", "100000000000001", "12", CONFIG, "http://bot.example.com",
                     "https://bot.example.com"])
     args = cli.argparse.Namespace(dir=str(tmp_path), name=None, username=None, app_id=None, app_secret=None,
                                   app_secret_file=None, public_url=None, panel_url=None, dry_run=True, docker=False,
@@ -74,7 +81,7 @@ def test_existing_settings_are_not_overwritten_without_force(tmp_path, capsys):
 @pytest.mark.parametrize("flags", [
     ["--public-url", "https://user:pw@bot.example.com"], ["--public-url", "https://bot.example.com/?x=1"],
     ["--public-url", 'https://bot.example.com/"\nlogin="facebook'], ["--name", 'x"\n'], ["--username", 'a"b'],
-    ["--app-id", "12"], ["--panel-url", "javascript:alert(1)"],
+    ["--app-id", "12"], ["--panel-url", "javascript:alert(1)"], ["--config-id", "12"], ["--login", "instagram"],
 ])
 def test_bad_values_write_nothing(tmp_path, flags):
     assert init(tmp_path / "new", *FLAGS, "--app-secret", SECRET, *flags) == 1
@@ -96,7 +103,11 @@ def test_login_defaults_and_hosts(tmp_path):
     assert load(tmp_path, FACEBOOK).login == "facebook"
     assert load(tmp_path, FACEBOOK + 'graph_host = "https://graph.instagram.com"\n').login == "instagram"
     assert load(tmp_path, BASE + 'login = "instagram"\n').graph_host == "https://graph.instagram.com"
-    for bad in (BASE, BASE + 'login = "tiktok"\n', BASE + 'login = "instagram"\nig_user_id = "x"\n',
+    account = load(tmp_path, BASE + f'login = "unified"\nconfig_id = "{CONFIG}"\n')
+    assert (account.graph_host, account.config_id, account.ig_user_id) == ("https://graph.facebook.com", CONFIG, "")
+    for bad in (BASE, BASE + 'login = "tiktok"\n', BASE + 'login = "unified"\n',
+                BASE + 'login = "unified"\nconfig_id = "x"\n', FACEBOOK + f'config_id = "{CONFIG}"\n',
+                BASE + f'login = "unified"\nconfig_id = "{CONFIG}"\ngraph_host = "https://graph.instagram.com"\n', BASE + 'login = "instagram"\nig_user_id = "x"\n',
                 FACEBOOK + 'login = "instagram"\ngraph_host = "https://graph.facebook.com"\n',
                 FACEBOOK + 'public_url = "http://bot.example.com"\n'):
         with pytest.raises((KeyError, ValueError)):
@@ -107,8 +118,8 @@ def test_the_repository_accounts_still_load():
     from pathlib import Path
     for path in Path(__file__).parents[1].glob("accounts/*/account.toml"):
         account = load_account(path)
-        login = "instagram" if "login =" in path.read_text(encoding="utf-8") else "facebook"
-        assert (account.login, account.graph_host) == (login, f"https://graph.{login}.com")
+        login = "unified" if "login =" in path.read_text(encoding="utf-8") else "facebook"
+        assert (account.login, account.graph_host) == (login, "https://graph.facebook.com")
 
 
 def test_only_instagram_login_may_start_without_a_token(tmp_path):
@@ -122,6 +133,7 @@ def test_only_instagram_login_may_start_without_a_token(tmp_path):
 # ---- Graph calls per login ----
 @pytest.mark.parametrize("login, host, health", [
     ("facebook", "https://graph.facebook.com", "/17841411111111111?fields=id"),
+    ("unified", "https://graph.facebook.com", "/17841411111111111?fields=id"),
     ("instagram", "https://graph.instagram.com", "/me?fields=user_id"),
 ])
 def test_graph_uses_the_host_and_nodes_of_the_login(login, host, health):
@@ -149,12 +161,16 @@ def test_graph_uses_the_host_and_nodes_of_the_login(login, host, health):
     assert graph.dm_text("7", "x").outcome == "retry" and len(calls) == 7
 
 
-def test_check_meta_uses_the_connected_token(tmp_path, monkeypatch, capsys):
-    assert init(tmp_path, *FLAGS, "--app-secret", SECRET) == 0
+@pytest.mark.parametrize("flags, expires, address", [
+    (FLAGS, None, "https://graph.facebook.com/v26.0/17841411111111111?fields=id"),
+    (OLD_APP, 2, "https://graph.instagram.com/v26.0/me?fields=user_id")])
+def test_check_meta_uses_the_connected_token(tmp_path, monkeypatch, capsys, flags, expires, address):
+    assert init(tmp_path, *flags, "--app-secret", SECRET) == 0
     (tmp_path / "state").mkdir()
     (tmp_path / "state" / "connection.json").write_text(json.dumps({
         "access_token": "stored", "ig_user_id": "17841411111111111", "username": "u", "user_ids": [], "scopes": [],
-        "issued_at": 1, "expires_at": 2, "connected_at": 1, "subscribed_at": None}), encoding="utf-8")
+        "issued_at": 1, "expires_at": expires, "connected_at": 1, "subscribed_at": None,
+        **({} if flags is OLD_APP else {"login": "unified"})}), encoding="utf-8")
     seen = []
 
     def transport(method, url, headers, body):
@@ -163,7 +179,7 @@ def test_check_meta_uses_the_connected_token(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr("dmtrigger.meta.urllib_transport", transport)
     assert cli.main(["check-meta", "--account", str(tmp_path / "account.toml"),
                      "--secrets", str(tmp_path / "credentials")]) == 0
-    assert seen == [("https://graph.instagram.com/v26.0/me?fields=user_id", "Bearer stored")]
+    assert seen == [(address, "Bearer stored")]
 
 
 # ---- dmtrigger serve ----

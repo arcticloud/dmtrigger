@@ -118,12 +118,12 @@ def test_the_routes_are_served():
 
 
 # ------------------------------------------------------------------------------------------------ sending to Meta
-@pytest.mark.parametrize("login", ["facebook", "instagram"])
+@pytest.mark.parametrize("login", ["facebook", "unified", "instagram"])
 def test_what_is_sent_for_each_login(env, login):
-    host = f"https://graph.{login}.com"
+    host = f"https://graph.{'instagram' if login == 'instagram' else 'facebook'}.com"
     env.engine.graph = Graph(replace(env.acc, login=login, graph_host=host), SimpleNamespace(access_token="EAAtoken"),
                              transport=env.meta)
-    query = "?platform=instagram" if login == "facebook" else ""
+    query = "?platform=instagram" if login != "instagram" else ""
     flow(env)
     env.drain()
     assert calls(env) == []                             # nothing was ever saved, so nothing is touched

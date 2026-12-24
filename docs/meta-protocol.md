@@ -137,7 +137,31 @@ Unicode whole word `(?<![\p{L}\p{N}])kw(?![\p{L}\p{N}])` after NFC, emoji → sp
 (openreply `lib/utils/keyword-matcher.ts`, comment-to-dm `lib/utils/keyword-matcher.ts`). Do not strip combining marks
 globally: it turns й into и.
 
-## 7. Instagram API with Instagram Login (`login = "instagram"`)
+## 7. Unified login (`login = "unified"`)
+
+New Meta apps get only this login. The dashboard says that the setup with Instagram Login is not available for new apps
+(seen on 2026-12-24). It is Facebook Login for Business with a configuration. The live accounts have used tokens of this
+kind on `graph.facebook.com` since 2026-12-17, put on the server by hand. The login through the panel has not been run
+against the live API yet.
+
+| Step | Request |
+|---|---|
+| Consent screen | `https://www.facebook.com/<version>/dialog/oauth` with `client_id` (**Meta** App ID), `config_id`, `redirect_uri`, `response_type=code`, `override_default_response_type=true`, `state`. The dashboard's own link has the same parameters and adds `display=popup` and `prompt=login` |
+| Code to token | form `POST https://graph.facebook.com/<version>/oauth/access_token`: `client_id`, `client_secret`, `redirect_uri`, `code` |
+| Permissions, app and expiry of the token | `GET /<version>/debug_token?input_token=…` with the app token; `expires_at` 0 means that it does not expire |
+| Which accounts were shared | `GET /<version>/me/assigned_instagram_accounts?fields=id,username`; `/me` itself is the system user |
+| Webhooks for the account | `POST /<version>/<IG_ID>/subscribed_apps?subscribed_fields=…` |
+
+- Permissions: `instagram_basic`, `instagram_manage_comments`, `instagram_manage_messages`. They belong to the
+  configuration, so the link has no `scope`.
+- The token belongs to a system user of the client's business portfolio. The client needs a portfolio, but no Facebook
+  Page.
+- Meta does not document which `user_id` the `signed_request` callbacks carry here. The code compares it with the account
+  id and with the `user_id` from `debug_token`. When neither matches, it asks Meta whether the token still works. If the
+  access has ended, a removal of the app ends the connection, and a deletion request erases nothing but raises the alert
+  `deletion_unmatched`, because the request may also be about another customer of the same app.
+
+## 8. Instagram API with Instagram Login (`login = "instagram"`)
 
 Read in Meta's documentation on 2026-12-21. This login type has not been run against the live API from this repository
 yet: only the Facebook Login setup at the top of this file has.
@@ -206,7 +230,7 @@ app and pressed **Send Request**, so the deauthorize callback comes first.
 - **Unsubscribing an account** is not documented, so disconnecting only forgets the token here. The owner removes the
   app in Instagram's own settings.
 
-## 8. Starters, menu, links and ads
+## 9. Starters, menu, links and ads
 
 Read in Meta's documentation on 2026-12-21. **Nothing in this section has been run against the live API yet.**
 

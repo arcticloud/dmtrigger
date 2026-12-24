@@ -12,6 +12,7 @@ import { SETUP_GUIDE_URL } from './source'
 const M = messages({
   en: {
     connected: 'Connected', notConnected: 'Not connected', connect: 'Connect Instagram', again: 'Connect again', disconnect: 'Disconnect', renew: 'Renew access',
+    unifiedText: 'Meta opens. You sign in with Instagram or Facebook, choose your account, allow the bot to read comments and send messages, and you come back here. You need a business or creator account.',
     connectText: 'Instagram opens, you confirm that the bot may read comments and send messages, and you come back here. You need a business or creator account.',
     access: (days: number): string => days === 0 ? 'Access ends today' : days === 1 ? 'Access is valid for 1 more day' : `Access is valid for ${days} more days`, renews: 'and renews by itself.', renewed: 'Access is renewed',
     notRenewed: 'Meta did not renew the access. If it does not work tomorrow either, connect the account again.',
@@ -26,7 +27,7 @@ const M = messages({
     byHand: 'Access for this account is kept on the server, not in the panel. The bot works with it as usual, you only change it there.', noAccess: 'Put a Facebook Login token on the server, and the account will appear here.',
     replace: 'How to replace the access', r1: 'Create a new access token for this account in your Meta app. It starts with EAA.', r2: 'Put it into the file access_token in the credentials folder. The file must hold only the token.',
     r3: 'Restart the bot.', check: 'This command checks the access and sends nothing:',
-    remove: 'To disconnect the account, delete this file and restart the bot. To connect accounts with a button here, set login = "instagram" in account.toml and follow the setup guide.',
+    remove: 'To disconnect the account, delete this file and restart the bot. To connect accounts with a button here, set login = "unified" and config_id in account.toml and follow the setup guide.',
     details: 'Technical details', accountId: 'Account id', permissions: 'Permissions',
     noUrl: 'The server does not know its public address yet. Write it into account.toml as public_url and restart the bot, then the address for Meta appears here.',
     address: 'Address for events', verify: 'Meta also asks for a verify token. It is on the server, in the file verify_token in the credentials folder.',
@@ -35,6 +36,7 @@ const M = messages({
   },
   ru: {
     connected: 'Подключён', notConnected: 'Не подключён', connect: 'Подключить Instagram', again: 'Подключить заново', disconnect: 'Отключить', renew: 'Продлить доступ',
+    unifiedText: 'Откроется страница Meta. Вы войдёте через Instagram или Facebook, выберете свой аккаунт, разрешите боту читать комментарии и отправлять сообщения и вернётесь сюда. Нужен аккаунт компании или автора.',
     connectText: 'Откроется Instagram, вы разрешите боту читать комментарии и отправлять сообщения и вернётесь сюда. Нужен аккаунт компании или автора.',
     access: (days: number) => days === 0 ? 'Доступ закончится сегодня' : `Доступ действует ещё ${days} ${plural(days, 'день', 'дня', 'дней')}`, renews: 'и продлевается сам.', renewed: 'Доступ продлён',
     notRenewed: 'Meta не продлила доступ. Если завтра тоже не получится, подключите аккаунт заново.',
@@ -49,7 +51,7 @@ const M = messages({
     byHand: 'Доступ этого аккаунта хранится на сервере, а не в панели. Бот работает с ним как обычно, просто менять его нужно там.', noAccess: 'Положите на сервер токен Facebook Login, и аккаунт появится здесь.',
     replace: 'Как заменить доступ', r1: 'Создайте в своём приложении Meta новый токен доступа для этого аккаунта. Он начинается с EAA.', r2: 'Положите его в файл access_token в папке credentials. В файле должен быть только сам токен.',
     r3: 'Перезапустите бота.', check: 'Эта команда проверяет доступ и ничего не отправляет:',
-    remove: 'Чтобы отключить аккаунт, удалите этот файл и перезапустите бота. Чтобы подключать аккаунты кнопкой прямо здесь, поставьте login = "instagram" в account.toml и пройдите инструкцию по настройке.',
+    remove: 'Чтобы отключить аккаунт, удалите этот файл и перезапустите бота. Чтобы подключать аккаунты кнопкой прямо здесь, поставьте login = "unified" и config_id в account.toml и пройдите инструкцию по настройке.',
     details: 'Технические подробности', accountId: 'Номер аккаунта', permissions: 'Разрешения',
     noUrl: 'Сервер пока не знает свой публичный адрес. Впишите его в account.toml как public_url и перезапустите бота, тогда здесь появится адрес для Meta.',
     address: 'Адрес для событий', verify: 'Ещё Meta попросит проверочный токен. Он лежит на сервере, в файле verify_token в папке credentials.',
@@ -116,6 +118,7 @@ export function Instagram({ link, reload, foreign = false }: { link: Link; reloa
   }
 
   const byHand = connection.login === 'facebook'
+  const renews = connection.login === 'instagram'
   const warnings = troubles.filter(({ code }) => code !== 'not_connected')
     .map(({ code, tone, title, text }) => <Notice key={code} tone={tone}><strong>{title}</strong><p className="muted">{text}</p></Notice>)
   if (former && !byHand && connection.app_configured && (foreign || connection.problems.some(({ code }) => code === 'previous_account_data')))
@@ -124,7 +127,7 @@ export function Instagram({ link, reload, foreign = false }: { link: Link; reloa
   const days = connection.token_expires_at ? Math.max(0, Math.floor((connection.token_expires_at - Date.now() / 1000) / 86400)) : null
   const account = name && <div className="account">
     <Avatar name={name} size={44} />
-    <div className="account__name"><strong>@{name}</strong>{days !== null && connection.connected && <span>{t.access(days)}{!troubles.length && ` ${t.renews}`}</span>}</div>
+    <div className="account__name"><strong>@{name}</strong>{days !== null && connection.connected && <span>{t.access(days)}{renews && !troubles.length && ` ${t.renews}`}</span>}</div>
     <Badge tone={connection.connected ? 'ok' : 'danger'}>{connection.connected ? t.connected : t.notConnected}</Badge>
   </div>
 
@@ -149,7 +152,7 @@ export function Instagram({ link, reload, foreign = false }: { link: Link; reloa
 
   if (!name) return !owner ? <>{warnings}<p>{t.ownerOnly}</p></> : <>
     {warnings}
-    <p>{t.connectText}</p>
+    <p>{renews ? t.connectText : t.unifiedText}</p>
     <div><Button variant="primary" icon={Link2} busy={busy === 'start'} onClick={() => void start()}>{t.connect}</Button></div>
   </>
 
@@ -160,7 +163,7 @@ export function Instagram({ link, reload, foreign = false }: { link: Link; reloa
     {!owner && needsLogin && <p>{t.ownerOnly}</p>}
     {owner && <div className="settings__actions">
       {needsLogin && <Button variant="primary" icon={Link2} busy={busy === 'start'} onClick={() => void start()}>{t.again}</Button>}
-      {connection.connected && <Button variant={needsRenewal ? 'primary' : undefined} icon={RefreshCw} busy={busy === 'renew'} onClick={() => void renew()}>{t.renew}</Button>}
+      {renews && connection.connected && <Button variant={needsRenewal ? 'primary' : undefined} icon={RefreshCw} busy={busy === 'renew'} onClick={() => void renew()}>{t.renew}</Button>}
       <Button variant="ghost" icon={Unplug} busy={busy === 'stop'} onClick={() => void stop()}>{t.disconnect}</Button>
       <Button variant="ghost" icon={Trash2} busy={busy === 'wipe'} onClick={() => void wipe()}>{t.wipe}</Button>
       {!connection.app_configured && <Guide />}

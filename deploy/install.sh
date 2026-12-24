@@ -2,7 +2,7 @@
 # Install or update dmtrigger on the server. Run as root from the unpacked release directory:
 #   sh deploy/install.sh <account>
 # Secrets are NOT copied by this script: /etc/dmtrigger/secrets/<account>/{access_token,app_secret,verify_token}
-# must exist (root:root 0600, symlinks to the real files are fine). With login = "instagram" the access token comes
+# must exist (root:root 0600, symlinks to the real files are fine). With login = "unified" or "instagram" the access token comes
 # from the panel, so access_token may be empty. panel_secret is optional: with the same one in several accounts, one key
 # opens all of them.
 # Unpack the release into a folder that only root can change: d=$(mktemp -d /root/dmtrigger-rel.XXXXXX)
@@ -49,7 +49,7 @@ fi
 
 install -d -m 0755 "$ROOT/etc/dmtrigger"
 install -m 0644 "$SRC/accounts/$ACC/account.toml" "$ROOT/etc/dmtrigger/$ACC.toml"
-if grep -Eq '^[[:space:]]*login[[:space:]]*=[[:space:]]*"instagram"' "$ROOT/etc/dmtrigger/$ACC.toml"; then
+if grep -Eq '^[[:space:]]*login[[:space:]]*=[[:space:]]*"(instagram|unified)"' "$ROOT/etc/dmtrigger/$ACC.toml"; then
   FILES="app_secret verify_token"
   # LoadCredential needs the file; an empty one means "not connected yet"
   [ -e "$ROOT/etc/dmtrigger/secrets/$ACC/access_token" ] || (umask 077 && : > "$ROOT/etc/dmtrigger/secrets/$ACC/access_token")

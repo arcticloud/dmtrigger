@@ -653,8 +653,8 @@ export interface TimePoint {
 /** `GET /connection`. */
 export interface Connection {
   connected: boolean
-  /** `server`: a messenger other than Instagram, whose token lies in the credentials directory. */
-  login: 'instagram' | 'facebook' | 'server'
+  /** `unified` and `instagram` sign in here; `server`: a messenger other than Instagram, whose token lies in the credentials directory. */
+  login: 'unified' | 'instagram' | 'facebook' | 'server'
   username: string | null
   ig_user_id: string | null
   /** Account whose data is still stored although it is not the connected one. */

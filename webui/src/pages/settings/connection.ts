@@ -41,6 +41,9 @@ const M = messages({
     crashed: 'Something broke on the server while it was connecting the account. Try again. If it happens again, look at the server log.',
     tooNew: 'Instagram renews access only when it is at least 24 hours old. Try again tomorrow.',
     byHand: 'Access for this account is kept on the server, so it cannot be changed from the panel.',
+    noAccount: 'You did not choose an Instagram account. Connect again and tick the account the bot should answer for. It has to be a business or creator account.',
+    severalAccounts: 'You chose several Instagram accounts, and this panel works with one. Connect again and leave only the account the bot should answer for.',
+    noRenewal: 'This access does not have to be renewed.',
     failed: 'The account could not be connected. Try again.',
   },
   ru: {
@@ -71,6 +74,9 @@ const M = messages({
     crashed: 'Пока сервер подключал аккаунт, на нём что-то сломалось. Попробуйте ещё раз. Если ошибка повторится, загляните в журнал сервера.',
     tooNew: 'Instagram продлевает доступ, только когда ему исполнится хотя бы 24 часа. Попробуйте завтра.',
     byHand: 'Доступ этого аккаунта хранится на сервере, поэтому из панели его не поменять.',
+    noAccount: 'Вы не выбрали аккаунт Instagram. Подключите ещё раз и отметьте аккаунт, за который должен отвечать бот. Нужен аккаунт компании или автора.',
+    severalAccounts: 'Вы выбрали несколько аккаунтов Instagram, а эта панель работает с одним. Подключите ещё раз и оставьте только тот аккаунт, за который должен отвечать бот.',
+    noRenewal: 'Этот доступ продлевать не нужно.',
     failed: 'Не получилось подключить аккаунт. Попробуйте ещё раз.',
   },
 })
@@ -79,6 +85,7 @@ const M = messages({
 const REASONS = {
   access_denied: 'cancelled', missing_permissions: 'permissions', account_mismatch: 'otherAccount', previous_account_data: 'foreignText', meta_error: 'refusedByMeta', meta_unavailable: 'noMeta',
   internal_error: 'crashed', app_not_configured: 'appText', not_connected: 'offText', token_expired: 'endedText', token_too_new: 'tooNew', login_not_supported: 'byHand',
+  no_account: 'noAccount', several_accounts: 'severalAccounts', refresh_not_needed: 'noRenewal',
 } as const
 const isReason = (code: string): code is keyof typeof REASONS => Object.hasOwn(REASONS, code)
 
@@ -99,7 +106,7 @@ export function useTroubles(): (link: Link) => Trouble[] {
   return useCallback(({ health, connection }: Link) => {
     const now = Date.now() / 1000
     const codes = new Set(connection.problems.map(({ code }) => code))
-    const byHand = connection.login !== 'instagram'
+    const byHand = connection.login !== 'instagram' && connection.login !== 'unified'
     const stop = (code: string, title: string, text: string): Trouble[] => [{ code, tone: 'danger', title, text: byHand ? t.ownText : text }]
     // While nothing can work at all, one message is enough.
     if (codes.has('token_file_invalid')) return stop('token_file_invalid', t.damagedTitle, t.damagedText)

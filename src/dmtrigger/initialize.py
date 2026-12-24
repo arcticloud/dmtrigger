@@ -10,8 +10,8 @@ from pathlib import Path
 from typing import Callable
 
 from .config import _ID, _NAME, check_base_url
-from .connection import (CALLBACK_PATH, DEAUTHORIZE_PATH, DELETION_PATH, SCOPES, WEBHOOK_FIELDS, WEBHOOK_PATH,
-                         write_private)
+from .connection import (CALLBACK_PATH, DEAUTHORIZE_PATH, DELETION_PATH, SCOPES, UNIFIED_SCOPES, WEBHOOK_FIELDS,
+                         WEBHOOK_PATH, write_private)
 
 GRAPH_VERSION = "v26.0"
 CONTAINER_USER = (10001, 10001)             # USER in the Dockerfile
@@ -26,6 +26,12 @@ class InitError(ValueError):
 def _app_id(value: str) -> str:
     if not _ID.match(value):
         raise InitError("the app id is a number of 5 to 25 digits")
+    return value
+
+
+def _config_id(value: str) -> str:
+    if not _ID.match(value):
+        raise InitError("the configuration id is a number of 5 to 25 digits")
     return value
 
 
@@ -76,8 +82,10 @@ def _account_toml(v: dict, root: Path, container: bool) -> str:
     lines = [
         "# Written by `dmtrigger init`. No secrets here: they are in the credentials directory.",
         f'name = "{v["name"]}"',
-        'login = "instagram"',
-        f'app_id = "{v["app_id"]}"            # Instagram app ID, not the Meta app ID',
+        f'login = "{v["login"]}"',
+        f'app_id = "{v["app_id"]}"' + ("            # Instagram app ID, not the Meta app ID" if v["login"] == "instagram" else ""),
+        *([f'config_id = "{v["config_id"]}"            # Facebook Login for Business > Configurations']
+          if v["login"] == "unified" else []),
         f'graph_version = "{GRAPH_VERSION}"',
         f'public_url = "{v["public_url"]}"',
         f'panel_url = "{v["panel_url"]}"',
@@ -104,7 +112,22 @@ def _account_toml(v: dict, root: Path, container: bool) -> str:
     return "\n".join(lines) + "\n"
 
 
-def dashboard_text(public_url: str, verify_token: str) -> str:
+def dashboard_text(public_url: str, verify_token: str, login: str = "unified") -> str:
+    if login == "unified":
+        return f"""Paste these into the Meta app dashboard (docs/meta-setup.md shows where):
+
+Instagram API > API setup with Unified login > Configure webhooks
+  Callback URL                {public_url}{WEBHOOK_PATH}
+  Verify token                {verify_token}
+  Fields to subscribe         {", ".join(WEBHOOK_FIELDS)}
+
+Facebook Login for Business > Settings
+  Valid OAuth redirect URI    {public_url}{CALLBACK_PATH}
+  Deauthorize callback URL    {public_url}{DEAUTHORIZE_PATH}
+  Data deletion request URL   {public_url}{DELETION_PATH}
+
+Permissions in the configuration
+  {", ".join(UNIFIED_SCOPES)}"""
     return f"""Paste these into the Meta app dashboard (docs/meta-setup.md shows where):
 
 Configure webhooks
@@ -131,6 +154,12 @@ def run(a, *, ask: Callable[[str], str] = input, ask_secret: Callable[[str], str
             raise InitError(f"already exists: {', '.join(existing)}. Use --force to overwrite the settings")
         given = {"name": (a.name, _name), "app_id": (a.app_id, _app_id), "public_url": (a.public_url, _public_url),
                  "username": (a.username, _username), "panel_url": (a.panel_url, _panel_url)}
+        login = getattr(a, "login", None) or "unified"
+        unified = login == "unified"
+        if unified:
+            given["config_id"] = (getattr(a, "config_id", None), _config_id)
+        elif getattr(a, "config_id", None):
+            raise InitError("--config-id belongs to --login unified")
         secret = a.app_secret
         if a.app_secret_file:
             try:
@@ -143,10 +172,13 @@ def run(a, *, ask: Callable[[str], str] = input, ask_secret: Callable[[str], str
         questions = (
             ("name", "Short name for this account, for example mybrand: "),
             ("username", "Instagram username that will be connected (Enter to accept any): "),
-            ("app_id", "Instagram app ID (Instagram > API setup with Instagram login): "),
+            ("app_id", "App ID (App settings > Basic): " if unified else
+             "Instagram app ID (Instagram > API setup with Instagram login): "),
+            *([("config_id", "Configuration ID (Facebook Login for Business > Configurations): ")] if unified else []),
             ("public_url", "Public HTTPS address of this server, for example https://bot.example.com: "),
         )
-        interactive = secret is None or any(k not in v for k in ("name", "app_id", "public_url"))
+        interactive = secret is None or any(
+            k not in v for k in ("name", "app_id", "public_url", *(["config_id"] if unified else [])))
         for key, prompt in questions:
             if key not in v:
                 if key == "username" and not interactive:
@@ -154,9 +186,9 @@ def run(a, *, ask: Callable[[str], str] = input, ask_secret: Callable[[str], str
                 else:
                     v[key] = _ask(prompt, given[key][1], ask, out)
         if secret is None:
-            secret = _ask("Instagram app secret (not shown while you type): ", _app_secret, ask_secret, out)
+            secret = _ask(f"{'App' if unified else 'Instagram app'} secret (not shown while you type): ", _app_secret, ask_secret, out)
         v.setdefault("panel_url", "http://127.0.0.1:8702")
-        v["dry_run"] = a.dry_run
+        v["dry_run"], v["login"] = a.dry_run, login
         for key, usual in (("listen_port", 8701), ("control_port", 8702), ("router_name", ""), ("static_dir", None)):
             v[key] = getattr(a, key, usual)         # only `router add` sets them
 
@@ -191,7 +223,7 @@ def run(a, *, ask: Callable[[str], str] = input, ask_secret: Callable[[str], str
              f'  dmtrigger --socket "{root / "run" / "admin.sock"}" token create owner --scope admin')
     out(f"""Settings are in {account.name} and {credentials.name}/ (keep that folder private).
 
-{dashboard_text(v["public_url"], verify_token)}
+{dashboard_text(v["public_url"], verify_token, login)}
 
 Start the service first: Meta checks the webhook address when you save it.
   {start}

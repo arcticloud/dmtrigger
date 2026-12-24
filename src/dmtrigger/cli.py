@@ -55,7 +55,7 @@ from .api_sequences import sequence_routes
 from .api_token_routes import token_routes
 from .booking_feed import Feed
 from .channels import channel_class, claim_database, make_channel
-from .config import Account, Secrets, load_account, load_secrets
+from .config import PANEL_LOGINS, Account, Secrets, load_account, load_secrets
 from .connection import Connection, MetaCallbacks, effective
 from .event_hooks import EventSender
 from .flow import Engine
@@ -123,7 +123,7 @@ def _control_routes(connection: Connection | None = None, media: MediaFeed | Non
 
 def _secrets(acc: Account, directory: str | None) -> Secrets:
     if acc.channel == "instagram":
-        return load_secrets(directory, require_token=acc.login != "instagram")
+        return load_secrets(directory, require_token=acc.login not in PANEL_LOGINS)
     cls = channel_class(acc.channel)
     return load_secrets(directory, require_token=cls.needs_secrets, require_verify_token=cls.needs_secrets,
                         require_app_secret=cls.needs_secrets and cls.needs_app_secret)
@@ -289,9 +289,12 @@ def main(argv: list[str] | None = None) -> int:
     n.add_argument("--dir", default=".", help="where to write account.toml and credentials/ (default: here)")
     n.add_argument("--name", help="short account name, also the systemd instance name")
     n.add_argument("--username", help="Instagram username; only this account can then be connected")
-    n.add_argument("--app-id", help="Instagram app ID")
-    n.add_argument("--app-secret", help="Instagram app secret (visible in the shell history: prefer the prompt)")
-    n.add_argument("--app-secret-file", help="file with the Instagram app secret")
+    n.add_argument("--login", choices=PANEL_LOGINS, default="unified",
+                   help="unified for every new Meta app, instagram for an older app with API setup with Instagram login")
+    n.add_argument("--app-id", help="App ID")
+    n.add_argument("--config-id", help="ID of the configuration in Facebook Login for Business (login unified)")
+    n.add_argument("--app-secret", help="App secret (visible in the shell history: prefer the prompt)")
+    n.add_argument("--app-secret-file", help="file with the app secret")
     n.add_argument("--public-url", help="public HTTPS address that reaches the webhook listener")
     n.add_argument("--panel-url", help="address of the web panel (default: http://127.0.0.1:8702)")
     n.add_argument("--dry-run", action="store_true", help="log messages instead of sending them")

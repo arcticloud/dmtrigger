@@ -12,6 +12,7 @@ SYSTEM_CODES = frozenset({
     "rate_limit", "account_blocked", "meta_token_rejected", "private_replies_blocked", "no_deliveries", "queue_backlog",
     "token_refresh_failed", "token_expiring", "meta_deauthorized", "meta_request_failed",
     "payment_review",
+    "deletion_unmatched",       # Unified login: a deletion request that may be the owner's, see connection.py
     "event_hook_changed",       # an address that receives events was added, or its address or personal data changed
     "ai_needs_person", "ai_daily_limit",
 })
@@ -21,6 +22,9 @@ TEXTS = {                       # sent along with the code
                        "that were waiting are kept and will be tried again. Please open Account Status in the settings "
                        "of the Instagram app or the quality page of your Facebook Page, and check in the Meta "
                        "dashboard that your app still has its permissions.",
+    "deletion_unmatched": "Meta sent a request to delete data, and its id belongs to nobody we know. The access to this "
+                          "account has ended, so the request may be from its owner. If the owner has asked for it, open "
+                          "Settings and choose Disconnect and delete all data.",
 }
 
 

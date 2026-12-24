@@ -5539,11 +5539,12 @@ paths:
     post:
       operationId: startConnection
       x-required-scope: admin
-      description: Starts Business Login for Instagram. Open authorize_url in a browser. The link works once, for 10 minutes,
-        while the API token that asked for it is valid. Instagram returns the browser to GET /connect/callback on the
+      description: Starts the login at Meta. Open authorize_url in a browser. The link works once, for 10 minutes,
+        while the API token that asked for it is valid. Meta returns the browser to GET /connect/callback on the
         public webhook listener, which redirects to the panel with /#/settings?connected=1 or
         /#/settings?connect_error=CODE. CODE is access_denied, missing_permissions, account_mismatch,
-        previous_account_data, meta_error, meta_unavailable or internal_error. Answers 409 app_not_configured or
+        previous_account_data, no_account or several_accounts (with the Unified login, when the person shared no Instagram
+        account or more than one), meta_error, meta_unavailable or internal_error. Answers 409 app_not_configured or
         login_not_supported. When previous_username in the answer is set, the database holds contacts, conversations
         and statistics of that account. Signing in to the same account keeps them. Signing in to a different one ends
         with previous_account_data and changes nothing, unless the login was started with erase_previous=true. Then
@@ -5607,7 +5608,8 @@ paths:
       operationId: refreshConnection
       x-required-scope: admin
       description: Extends the access token now. Answers 409 not_connected, token_expired, token_too_new (Meta refreshes a
-        token only once it is 24 hours old), account_mismatch or login_not_supported, and 502 meta_error or
+        token only once it is 24 hours old), refresh_not_needed (a token of the Unified login), account_mismatch or
+        login_not_supported, and 502 meta_error or
         meta_unavailable when Meta refuses or cannot be reached.
       responses:
         '200':
@@ -8737,6 +8739,7 @@ components:
         login:
           type: string
           enum:
+          - unified
           - instagram
           - facebook
           - server

@@ -66,7 +66,7 @@ FORGET_REMOVED_S = 86400        # how long a request waits for an instance that 
 FIRST_PORT = 8711
 PANEL_FILES = Path("/opt/dmtrigger/webui")
 
-_KEYS = {"listen_port", "public_url", "app_id", "credentials_dir", "state_dir", "instance"}
+_KEYS = {"listen_port", "public_url", "app_id", "config_id", "credentials_dir", "state_dir", "instance"}
 # Never passed on: they belong to one connection, or this server writes its own.
 _OWN_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "proxy-connection", "te", "trailer",
                 "transfer-encoding", "upgrade", "server", "date", "content-length", "content-type"}
@@ -95,6 +95,7 @@ class Config:
     credentials_dir: Path
     state_dir: Path
     instances: tuple[tuple[str, int], ...]
+    config_id: str = ""         # with it, new instances use the Unified login
 
 
 def _port(value: object, name: str) -> int:
@@ -112,6 +113,9 @@ def parse_config(text: str, folder: Path) -> Config:
     listen_port = _port(raw["listen_port"], "listen_port")
     if not _ID.fullmatch(str(raw["app_id"])):
         raise RouterError("app_id is a number of 5 to 25 digits")
+    config_id = str(raw.get("config_id", ""))
+    if config_id and not _ID.fullmatch(config_id):
+        raise RouterError("config_id is a number of 5 to 25 digits")
     folders = {}
     for key, default in (("credentials_dir", "credentials"), ("state_dir", "router-state")):
         value = raw.get(key, default)
@@ -134,7 +138,7 @@ def parse_config(text: str, folder: Path) -> Config:
     if len({listen_port, *(port for _, port in found)}) != len(found) + 1:
         raise RouterError("two instances have the same port, or one has the port of the router")
     return Config(listen_port, check_base_url(raw["public_url"], "public_url"), str(raw["app_id"]),
-                  folders["credentials_dir"], folders["state_dir"], tuple(found))
+                  folders["credentials_dir"], folders["state_dir"], tuple(found), config_id)
 
 
 def load_config(path: Path) -> Config:
@@ -921,6 +925,7 @@ def add(a: Namespace, out: Callable[[str], None] = print) -> int:
         status = initialize.run(Namespace(
             dir=str(new or folder), name=a.name, username=a.username, app_id=config.app_id, app_secret=secrets.app_secret,
             app_secret_file=None, public_url=config.public_url, panel_url=a.panel_url or f"http://127.0.0.1:{panel_port}",
+            login="unified" if config.config_id else "instagram", config_id=config.config_id or None,
             dry_run=a.dry_run, docker=False, force=False, listen_port=port, control_port=panel_port, router_name=a.name,
             static_dir=str(PANEL_FILES) if (PANEL_FILES / "index.html").is_file() else None), out=said.append)
         if status != 0:

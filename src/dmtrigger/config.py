@@ -16,7 +16,9 @@ _NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 ROUTER_NAME = re.compile(r"[a-z0-9_-]{1,32}")
 _VERSION = re.compile(r"^v[0-9]{2}\.[0-9]$")
 _URL_PATH = re.compile(r"(?:/[A-Za-z0-9._~-]+)*")
-LOGIN_HOSTS = {"facebook": "https://graph.facebook.com", "instagram": "https://graph.instagram.com"}
+LOGIN_HOSTS = {"facebook": "https://graph.facebook.com", "instagram": "https://graph.instagram.com",
+               "unified": "https://graph.facebook.com"}
+PANEL_LOGINS = ("unified", "instagram")                    # the account signs in through the panel
 PAYMENT_PROVIDERS = ("stripe", "prodamus", "generic")       # credential files payment_<name>, see payments.py
 CHANNELS = ("instagram", "telegram", "messenger", "whatsapp", "tiktok", "vk", "max", "web")
 _ACCOUNT_ID = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}")      # TikTok ids can start with "_"
@@ -158,6 +160,7 @@ class Account:
     http_hosts: tuple[str, ...] = ()
     retention_days: int = 365    # messages and personal events older than this are removed; 0 keeps them for good
     login: str = "facebook"      # which Meta login issued the token: decides host, app id/secret and token refresh
+    config_id: str = ""          # Facebook Login for Business configuration, only with login = "unified"
     public_url: str = ""         # HTTPS base of the public (webhook) listener, no trailing slash
     panel_url: str = ""          # where the web panel lives when it is not on the same origin as public_url
     channel: str = "instagram"   # which messenger; ig_user_id then holds the id of our account there
@@ -329,7 +332,7 @@ def _load_control(raw: object, *, listen_port: int, account_dir: Path) -> Contro
 def _instagram_ids(raw: dict, login: str) -> tuple[str, str, str]:
     if not _ID.match(str(raw["app_id"])):
         raise ValueError("bad app_id")
-    # Instagram Login reports the account id itself; with Facebook Login it has to be configured.
+    # A login through the panel reports the account id itself; with a token from the server it has to be configured.
     ig_user_id = str(raw["ig_user_id"] if login == "facebook" else raw.get("ig_user_id", ""))
     if not _ID.match(ig_user_id) and (ig_user_id or login == "facebook"):
         raise ValueError("bad ig_user_id")
@@ -344,7 +347,7 @@ def load_account(path: Path, *, state_dir: str | None = None, runtime_dir: str |
         raise ValueError(f"bad account name {name!r}")
     login = raw.get("login")
     if login is not None and login not in LOGIN_HOSTS:
-        raise ValueError('login must be "facebook" or "instagram"')
+        raise ValueError('login must be "unified", "instagram" or "facebook"')
     host = str(raw.get("graph_host", LOGIN_HOSTS[login or "facebook"]))
     if host not in LOGIN_HOSTS.values():
         raise ValueError("graph_host must be a Meta Graph host")
@@ -352,6 +355,11 @@ def load_account(path: Path, *, state_dir: str | None = None, runtime_dir: str |
         login = "instagram" if host == LOGIN_HOSTS["instagram"] else "facebook"
     elif host != LOGIN_HOSTS[login]:
         raise ValueError(f'graph_host does not belong to login = "{login}"')
+    config_id = str(raw.get("config_id", ""))
+    if login == "unified" and not _ID.match(config_id):
+        raise ValueError('login = "unified" needs config_id, the number of the configuration in Facebook Login for Business')
+    if config_id and login != "unified":
+        raise ValueError('config_id is a setting of login = "unified"')
     channel = raw.get("channel", "instagram")
     if channel not in CHANNELS:
         raise ValueError(f"channel must be one of {', '.join(CHANNELS)}")
@@ -406,6 +414,7 @@ def load_account(path: Path, *, state_dir: str | None = None, runtime_dir: str |
         http_hosts=tuple(check_host(host) for host in http_hosts),
         retention_days=retention_days,
         login=login,
+        config_id=config_id,
         public_url=check_base_url(raw["public_url"], "public_url") if raw.get("public_url") else "",
         panel_url=(check_base_url(raw["panel_url"], "panel_url", schemes=("https", "http"))
                    if raw.get("panel_url") else ""),

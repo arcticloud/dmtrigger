@@ -4,9 +4,9 @@ This guide takes you from nothing to a bot that answers comments on your own Ins
 seen the Meta dashboard before. Your Meta app stays in Development mode, and for an account you own Meta does not ask
 for App Review.
 
-Meta renames buttons from time to time. The names below were checked against Meta's documentation on 21 December 2026:
-[creating the app](https://developers.facebook.com/documentation/instagram-platform/create-an-instagram-app) and
-[the Instagram use case](https://developers.facebook.com/documentation/development/create-an-app/instagram-use-case).
+Meta renames buttons from time to time. The names below are the ones the dashboard showed on 24 December 2026. New apps
+can use only the **Unified login**, and this guide describes it. If you have an older app with "API setup with Instagram
+login", see [Apps with the older Instagram login](#apps-with-the-older-instagram-login).
 
 ## What you need
 
@@ -16,7 +16,8 @@ Meta renames buttons from time to time. The names below were checked against Met
 - A server with Docker, or with Python 3.12 or newer.
 - A domain name that points to this server, with HTTPS. The examples use `https://bot.example.com`.
 
-You do not need a Facebook Page.
+You do not need a Facebook Page. The Unified login shares your Instagram account through a Meta business portfolio. If
+you have none, create one for free at <https://business.facebook.com>.
 
 ## 1. Make the server reachable
 
@@ -55,28 +56,36 @@ It does not matter whether your proxy removes the path before it passes the requ
 1. Open <https://developers.facebook.com/apps> and sign in with Facebook. On the first visit Meta asks you to register
    as a developer. Follow the steps.
 2. Click **Create App** in the upper right.
-3. If you are asked for a business, choose one or continue without it, then click **Next**.
-4. When you are asked for a use case, choose **Other** and click **Next**.
-5. For the app type choose **Business** and click **Next**.
-6. Enter a name, for example "My comment bot", and your email address, and finish.
+3. Enter a name, for example "My comment bot", and your email address.
+4. As the use case choose **Manage messaging & content on Instagram**.
+5. Choose your business portfolio and finish. Meta may ask for your Facebook password.
 
-You are now in the dashboard of your app. Find the **Instagram** product in the list and click **Set up**.
+Now give the app its permissions. Open **Use cases**, click **Customize** next to the Instagram use case and open
+**Permissions and features**. Click **Add** next to these three and no others: `instagram_basic`,
+`instagram_manage_comments` and `instagram_manage_messages`.
 
-Some accounts see a newer screen without **Other**. In that case choose the use case **Manage messaging and content on
-Instagram**, open it with **Customize**, and select **API setup with Instagram login** on the left.
+## 3. Create the login configuration and copy three values
 
-## 3. Copy the two values
+The configuration tells Meta what the login window asks for. Open **Facebook Login for Business > Configurations** in the
+menu on the left and click **Create configuration**:
 
-Open **Instagram > API setup with Instagram login** in the menu on the left. At the top you see:
+| Step | What to choose |
+|---|---|
+| Name | Any name, for example "Instagram" |
+| Login variation | **General** |
+| Products | Nothing |
+| Access token | **System-user access token**, expiration **Never** |
+| Assets | **Instagram accounts** only |
+| Permissions | `instagram_basic`, `instagram_manage_comments`, `instagram_manage_messages` |
 
-- **Instagram app ID**
-- **Instagram app secret** (click **Show**)
+If the list of permissions is empty, the app does not have them yet. Add them as described in step 2.
 
-These are not the same as the *App ID* and *App secret* under **App settings > Basic**. You need the two with the word
-"Instagram". Treat the secret like a password. Leave this page open.
+Meta shows the **Configuration ID** when you finish. Copy it. Then open **App settings > Basic** and copy the other two:
 
-If there is a button **Add all required permissions**, click it. The bot needs these three and no others:
-`instagram_business_basic`, `instagram_business_manage_messages` and `instagram_business_manage_comments`.
+- **App ID**
+- **App secret** (click **Show**)
+
+Treat the secret like a password.
 
 ## 4. Create the settings on your server
 
@@ -92,7 +101,7 @@ Without Docker, after `python -m pip install .`:
 dmtrigger init
 ```
 
-The command asks for a short name for the account, your Instagram username, the two values from step 3 and your public
+The command asks for a short name for the account, your Instagram username, the three values from step 3 and your public
 address. If you enter the username, nobody can connect a different account to this server by mistake.
 
 It creates `account.toml` and a folder `credentials/`, and then prints a list of addresses and a **verify token**. You
@@ -121,7 +130,8 @@ curl https://bot.example.com/health
 
 ## 6. Tell Meta where to send comments and messages
 
-In the dashboard, on the page **API setup with Instagram login**, find the section **Configure webhooks**.
+In the dashboard open **Use cases > Customize > API setup with Unified login** and find the section **Configure
+webhooks**.
 
 1. Paste the **Callback URL** that `dmtrigger init` printed. It ends in `/webhook`.
 2. Paste the **Verify token**.
@@ -131,35 +141,34 @@ In the dashboard, on the page **API setup with Instagram login**, find the secti
 
 ## 7. Allow the login
 
-On the same page, find the section **Set up Instagram business login**.
+Open **Facebook Login for Business > Settings** in the menu on the left.
 
-1. Click **Set up**, paste the **OAuth redirect URI** that `dmtrigger init` printed, and click **Save**. It ends in
-   `/connect/callback`.
-2. Click **Business login settings**.
-3. Check that the address in **OAuth redirect URIs** is exactly the same, without an additional `/` at the end.
-4. Paste the **Deauthorize callback URL** and the **Data deletion request URL**.
-5. Click **Save**.
+1. Paste the **OAuth redirect URI** that `dmtrigger init` printed into **Valid OAuth Redirect URIs** and press Enter. It ends
+   in `/connect/callback`. The address has to be exactly the same, without an additional `/` at the end.
+2. Paste the **Deauthorize callback URL** and the **Data deletion request URL**.
+3. Click **Save changes**.
 
 ## 8. Add your own account to the app
 
 While the app is in Development mode, only accounts that you add to it can sign in.
 
-1. On the same page, find **Generate access tokens** and click **Add account**.
-2. Sign in to your Instagram account in the window that opens and confirm.
+1. Open **App roles > Roles**, click **Add people**, choose **Instagram Tester** and enter your Instagram username.
+2. Accept the invitation in Instagram, on the website under *Settings > Website permissions > Apps and websites > Tester
+   invites*.
 
-You can see and remove accounts under **App roles > Roles**. You do not need the token that Meta can generate here.
+You do not need the token that Meta can generate in the dashboard.
 
 ## 9. Connect
 
 1. Open the panel at <http://127.0.0.1:8702>. If it runs on a remote server, open a tunnel on your computer first:
    `ssh -L 8702:127.0.0.1:8702 you@your-server`.
 2. Sign in with the token from step 5.
-3. Open **Settings** and click **Connect Instagram**. Instagram asks for the three permissions. Leave all of
-   them on and confirm.
+3. Open **Settings** and click **Connect Instagram**. Meta opens. Sign in, choose the one Instagram account the bot
+   should answer for, leave all permissions on and confirm.
 4. You come back to **Settings**, and it shows "Instagram is connected" and your username.
 
-The service starts to work at once, without a restart. The access token is stored on your server only. It is valid for
-60 days, and the service renews it by itself when fewer than 20 days are left.
+The service starts to work at once, without a restart. The access token is stored on your server only. With the
+configuration from step 3 it does not expire.
 
 ## 10. Try it
 
@@ -187,9 +196,9 @@ The panel explains these problems in words under **Settings**, and `GET /api/v1/
 | `webhook_not_verified` | Do step 6. |
 | `webhook_not_subscribed` | Meta did not confirm the subscription. The service tries again every hour. If it stays, click **Connect again** and leave all permissions on. |
 | `webhook_bad_signature` | See "Two app secrets" below. |
-| `token_refresh_failed` | The service tries again every 6 hours. If it stays, click **Connect again**. |
+| `token_refresh_failed` | Only with the older Instagram login. The service tries again every 6 hours. If it stays, click **Connect again**. |
 | `token_expiring`, `token_expired`, `token_rejected` | Click **Connect again**. A password change or removing the app in Instagram also ends the access. |
-| `token_expiry_unknown` | The token was put into `credentials/` by hand. Click **Renew access** once, when the token is at least 24 hours old. |
+| `token_expiry_unknown` | Only with the older Instagram login: the token was put into `credentials/` by hand. Click **Renew access** once, when the token is at least 24 hours old. |
 | `token_file_invalid` | The stored connection is damaged. Click **Connect Instagram** to replace it. |
 
 If the login itself fails, the panel shows "Instagram was not connected" and the reason. The server sends the browser back
@@ -199,9 +208,11 @@ with the reason as `connect_error=` in the address:
 |---|---|
 | `access_denied` | You cancelled the login. |
 | `missing_permissions` | One of the three permissions was switched off. |
+| `no_account` | You shared no Instagram account with the app. Connect again and choose your professional account. |
+| `several_accounts` | You shared several Instagram accounts. Connect again and leave only one, or write its name as `username` into `account.toml`. |
 | `account_mismatch` | You signed in to a different account than the one expected here. Sign out of Instagram in this browser. To move to another account, click **Disconnect** first and check `username` in `account.toml`. |
 | `previous_account_data` | You signed in to a different account, but the contacts and conversations of the previous one are still stored. Nothing was changed. Click **Erase and connect another account** in Settings, or sign in to the previous account. |
-| `meta_error` | Meta refused. Most often the Instagram app secret is wrong. The log has Meta's error number. |
+| `meta_error` | Meta refused. Most often the app secret or the configuration ID is wrong. The log has Meta's error number. |
 | `meta_unavailable` | The server cannot reach Meta. |
 
 "This login link is not valid any more" means that the link was used twice or is older than 10 minutes. Start again from
@@ -209,8 +220,9 @@ the panel. If Instagram itself shows an error about the redirect address, compar
 
 ### Two app secrets
 
-A Meta app has an Instagram app secret (step 3) and a Meta app secret (**App settings > Basic**). Meta does not document
-which of them signs the webhooks. If the panel reports `webhook_bad_signature`, save the second one as
+This concerns only apps with the older Instagram login. Such an app has an Instagram app secret and a Meta app secret
+(**App settings > Basic**), and Meta does not document which of them signs the webhooks. With the Unified login there is
+only one, so check that you copied it completely. With the older login, if the panel reports `webhook_bad_signature`, save the second one as
 `credentials/meta_app_secret` with the same owner and permissions as the other files there, and restart. The service
 then accepts both. With the systemd unit in `deploy/`, also add
 `LoadCredential=meta_app_secret:/etc/dmtrigger/secrets/%i/meta_app_secret` in a drop-in.
@@ -219,8 +231,9 @@ then accepts both. With the systemd unit in `deploy/`, also add
 
 | Setting | Meaning |
 |---|---|
-| `login` | `"instagram"` for this guide. Without it, the account uses Facebook Login as before. |
-| `app_id` | The Instagram app ID. |
+| `login` | `"unified"` for this guide, `"instagram"` for an app with the older Instagram login. Without it, the token is replaced by hand on the server. |
+| `app_id` | The App ID. With `"instagram"` it is the Instagram app ID. |
+| `config_id` | The configuration ID from step 3. Only with `"unified"`. |
 | `public_url` | The public HTTPS address of port 8701. |
 | `panel_url` | Where the browser returns to after the login. |
 | `username`, `ig_user_id` | Optional. Only this account can be connected. |
@@ -332,6 +345,20 @@ titles of services, no people. Whoever has the address can read it, so create a 
 - Previews and pages that a browser loads in advance do not count, and neither do presses of the same link within
   three seconds.
 - The condition **Opened the link** in a flow uses the same count. Without it everybody goes to "Otherwise".
+
+## Apps with the older Instagram login
+
+Apps in which the dashboard still offers **API setup with Instagram login** can keep using it. The guide is the same with
+these differences:
+
+- Steps 2 and 3: you need no configuration. On the page **API setup with Instagram login** copy the **Instagram app ID**
+  and the **Instagram app secret**. They are not the same as the two values under **App settings > Basic**. The
+  permissions are called `instagram_business_basic`, `instagram_business_manage_messages` and
+  `instagram_business_manage_comments`.
+- Step 4: add `--login instagram` to `dmtrigger init`.
+- Step 6: the section **Configure webhooks** is on the same page.
+- Step 7: the addresses belong into **Set up Instagram business login > Business login settings** on the same page.
+- The access is valid for 60 days. The service renews it by itself when fewer than 20 days are left.
 
 ## Accounts that already use a Facebook Login token
 

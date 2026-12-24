@@ -646,6 +646,15 @@ def test_router_add_creates_an_instance(folder, capsys):
         assert (root / "credentials").stat().st_mode & 0o777 == 0o700 and root.stat().st_mode & 0o777 == 0o755
 
 
+def test_router_add_hands_on_the_configuration_of_the_unified_login(folder):
+    folder.write_text(BASE + 'config_id = "1200000000000001"\n', encoding="utf-8", newline="\n")
+    assert cli.main(["router", "add", "anna", "--config", str(folder)]) == 0
+    acc = load_account(folder.parent / "instances" / "anna" / "account.toml")
+    assert (acc.login, acc.config_id, acc.graph_host) == ("unified", "1200000000000001", "https://graph.facebook.com")
+    folder.write_text(BASE + 'config_id = "x"\n', encoding="utf-8", newline="\n")
+    assert cli.main(["router", "add", "boris", "--config", str(folder)]) == 1
+
+
 def test_router_add_refuses_an_existing_name(folder, capsys):
     assert cli.main(["router", "add", "anna", "--config", str(folder)]) == 0
     before = folder.read_bytes(), (folder.parent / "instances/anna/account.toml").read_bytes()

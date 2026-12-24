@@ -13,7 +13,7 @@ Advanced Access, see [app-review.md](app-review.md). If you run DM Trigger for o
 | Request | What happens |
 |---|---|
 | Webhooks | The router checks Meta's signature and looks up which instance has the account. If one delivery contains events of several accounts, each instance gets only its own part. |
-| The Instagram login | The login link contains the name of the instance, so the browser comes back to the instance where the login began. The instance itself decides whether the link is valid. |
+| The login | The login link contains the name of the instance, so the browser comes back to the instance where the login began. The instance itself decides whether the link is valid. |
 | Somebody removes the app or asks for their data to be deleted | The router keeps the request on disk and brings it to every instance. An instance that is down is asked again until it accepts. After that the router deletes the request, which contains the id of the person. |
 | The status page of a deletion | It shows one status for all instances together. It says "in progress" until every instance has finished. |
 
@@ -25,8 +25,8 @@ gets an error and delivers the webhook again later.
 These steps are for a Linux server with systemd, where the program is already installed in `/opt/dmtrigger`. Run them as root
 in the folder of the release.
 
-1. Create the folder and put the two secrets into it. `app_secret` is the **Instagram app secret** of your Meta app. You
-   choose `verify_token` yourself, the second command creates a random one.
+1. Create the folder and put the two secrets into it. `app_secret` is the **App secret** of your Meta app from
+   **App settings > Basic**. You choose `verify_token` yourself, the command with `openssl` creates a random one.
 
    ```
    install -d -m 0755 /etc/dmtrigger-router
@@ -36,18 +36,22 @@ in the folder of the release.
    nano /etc/dmtrigger-router/credentials/app_secret
    ```
 
-2. Create `/etc/dmtrigger-router/router.toml` with your own address and Instagram app ID. The file contains no secrets, and
-   the service has to be able to read it.
+2. Create `/etc/dmtrigger-router/router.toml` with your own address, the App ID and the configuration ID from step 3 of
+   [meta-setup.md](meta-setup.md). The file contains no secrets, and the service has to be able to read it.
 
    ```toml
    listen_port = 8700
    public_url = "https://bot.example.com"
-   app_id = "100000000000001"
+   app_id = "1234567890123456"
+   config_id = "1234567890123457"
    ```
 
    ```
    chmod 644 /etc/dmtrigger-router/router.toml
    ```
+
+   In an app with the older Instagram login, leave `config_id` out and use the Instagram app ID and the Instagram app
+   secret.
 
 3. Start the router:
 
@@ -104,14 +108,14 @@ This creates the instance in `/etc/dmtrigger-router/instances/anna`, chooses two
 new instance by itself. Start the instance right away, because the router cannot be sure about unknown accounts while one
 of its instances does not answer.
 
-`--panel-url` is the address under which the customer opens the panel. After the Instagram login the browser goes there.
+`--panel-url` is the address under which the customer opens the panel. After the login the browser goes there.
 Your HTTPS server has to pass this address on to the panel port that the command prints, and [SECURITY.md](../SECURITY.md)
 explains how to protect a panel that is reachable from the internet. With `--username` only the account with this name can
 be connected.
 
 You can also move an instance that already runs behind the router. Set `public_url` in its `account.toml` to the address
-of the router, add the line `router_name = "anna"`, use the same Instagram app ID and secret as the router, and restart
-it. Then add it to `router.toml`:
+of the router, add the line `router_name = "anna"`, use the same `login`, `app_id`, `config_id` and
+secret as the router, and restart it. Then add it to `router.toml`:
 
 ```toml
 [[instance]]

@@ -195,8 +195,8 @@ class Graph(Channel):
         return self._messenger_profile("DELETE", {"fields": [part]})
 
     def _messenger_profile(self, method: str, body: dict) -> Result:
-        # The Facebook host documents the platform as a query parameter (docs/meta-protocol.md, section 8).
-        params = {"platform": "instagram"} if self.login == "facebook" else None
+        # The Facebook host documents the platform as a query parameter (docs/meta-protocol.md, section 9).
+        params = {"platform": "instagram"} if self.login != "instagram" else None
         return self._call(method, f"{self.ig}/messenger_profile", params=params, body=body)
 
     # ---- reads ----

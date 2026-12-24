@@ -50,7 +50,7 @@ instance with their own database and panel. [router.md](router.md) explains how 
    - The platform **Website**, with the address of your site. If it is not in the list, add it with **Add platform**.
 
    All these pages must open without a login.
-3. Set the redirect, deauthorize and data deletion addresses of the Instagram login, as in step 7 of the setup guide.
+3. Set the redirect, deauthorize and data deletion addresses of the login, as in step 7 of the setup guide.
 4. Use each permission successfully at least once within the 30 days before you submit. Going through the three
    screencasts below does this. Meta needs up to two days to register the calls.
 5. Leave the app in Development mode until the review is finished. A published app can request only approved
@@ -58,8 +58,12 @@ instance with their own database and panel. [router.md](router.md) explains how 
    ([submission guide](https://developers.facebook.com/documentation/resp-plat-initiatives/individual-processes/app-review/submission-guide)).
 6. Prepare an instance for the reviewers, as described below.
 
-Then open **Instagram > API setup with Instagram login > Complete app review > Continue to app review**, and click
-**Edit** under **App Review > Requests**. Meta usually decides within a week.
+Then open **Use cases > Customize > API setup with Unified login > Complete app review**, and continue from there to the
+request. If the dashboard offers **Become a Tech Provider**, finish this step first. Meta usually decides within a week.
+
+This page describes the Unified login, the only one for new apps. In an app with the older Instagram login, the
+permissions are called `instagram_business_basic`, `instagram_business_manage_comments` and
+`instagram_business_manage_messages`.
 
 ## The permissions
 
@@ -67,7 +71,7 @@ Request exactly these three. Meta rejects a submission with permissions that the
 separate text for each one. Use the texts as a start and describe your own service in your own words: Meta asks you not
 to copy the same description from one permission to the next.
 
-### `instagram_business_basic`
+### `instagram_basic`
 
 **Why it is needed.** The other two depend on it. DM Trigger reads the id and username of the connected account, to show
 which account is connected and to accept events for this account only. It reads the list of recent posts and their captions,
@@ -82,11 +86,11 @@ one. Without this permission the owner could not connect an account."
 **The screencast must show**
 
 1. The panel without a connected account.
-2. A click on "Connect Instagram", the complete Instagram login, and the consent screen with the name of your app and
-   all three permissions.
+2. A click on "Connect Instagram", the complete login at Meta with the choice of the Instagram account, and the consent
+   screen with the name of your app and all three permissions.
 3. The return to the panel, where the username of the account appears.
 
-### `instagram_business_manage_comments`
+### `instagram_manage_comments`
 
 **Why it is needed.** DM Trigger receives comments on the owner's posts and live broadcasts, looks for the keyword the
 owner has chosen, sends one private reply to the person who wrote the comment, and answers publicly under the comment on
@@ -102,7 +106,7 @@ owner which comments it has hidden, and makes a comment visible again when the o
 
 **The screencast must show**
 
-1. The consent screen of the Instagram login, with the name of your app and the three permissions.
+1. The consent screen of the login, with the name of your app and the three permissions.
 2. The flow in the panel: the keyword, the private reply and the public answer.
 3. A comment with the keyword, written from a second Instagram account.
 4. The public answer under the comment, in Instagram.
@@ -110,7 +114,7 @@ owner which comments it has hidden, and makes a comment visible again when the o
 6. A stop word in the section "Spam under posts" of the settings, a comment with this word from the second account, and
    the same post in Instagram, where the comment is hidden. The panel lists it under "Found comments".
 
-### `instagram_business_manage_messages`
+### `instagram_manage_messages`
 
 **Why it is needed.** DM Trigger receives direct messages and taps on buttons and continues the conversation within the
 24-hour window. The owner's flows can use these functions:
@@ -136,7 +140,7 @@ Leave out what you do not offer, and adapt the last sentence to the flows you ru
 
 **The screencast must show**
 
-1. The consent screen of the Instagram login, with the name of your app and the three permissions.
+1. The consent screen of the login, with the name of your app and the three permissions.
 2. The first message in the chat, with the sentence that an automated assistant writes.
 3. The second account taps the button and receives the answer.
 4. The second account sends a message with the keyword and receives the answer.
@@ -196,22 +200,22 @@ Instagram test account (professional): <USERNAME> / <PASSWORD>
 1. Open the website. On the screen "Sign in to your panel", paste the access key into the field "Access key" and click
    "Sign in".
 2. Open "Settings" and click "Connect Instagram".
-   Sign in with the test account above and allow all three permissions.
+   Meta opens. Sign in with the test account above, choose this Instagram account and allow all three permissions.
    -> You return to the website. It says "Instagram is connected" and shows the username of the account with the mark
-      "Connected" (instagram_business_basic).
+      "Connected" (instagram_basic).
 3. In the Instagram app, use a second account and write the comment GUIDE under the latest post of the test account.
    -> A public answer appears under the comment, and a private reply with a button arrives in the messages of the
-      second account (instagram_business_manage_comments). The private reply says that an automated assistant writes.
+      second account (instagram_manage_comments). The private reply says that an automated assistant writes.
       The answer usually comes within a minute, and at the latest after the next check for missed comments. This
       check runs every <5> minutes and picks up comments that are at least two minutes old.
    To see how spam is hidden, open "Settings", find "Spam under posts", write the word casino into the field
    "Stop words", choose "Hide at once" and click "Save". Then write the comment casino from the second account.
    -> The comment is hidden in Instagram, and the website lists it under "Found comments" with the mark "Hidden"
-      (instagram_business_manage_comments).
+      (instagram_manage_comments).
 4. Tap the button in the private reply.
-   -> A message with a link arrives (instagram_business_manage_messages).
+   -> A message with a link arrives (instagram_manage_messages).
 5. On the website, open "Inbox", open this conversation, write a text into the field "Write an answer" and click "Send".
-   -> The answer arrives in Instagram (instagram_business_manage_messages).
+   -> The answer arrives in Instagram (instagram_manage_messages).
 6. To delete the data, open "Settings", click "Disconnect and delete all data" and confirm.
    -> The account is disconnected, and its contacts, conversations and statistics are deleted. Only the flows and
       settings stay. The separate button "Disconnect" ends the access but keeps the data.
