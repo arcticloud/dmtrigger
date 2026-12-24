@@ -27,6 +27,7 @@ _CONTROL_KEYS = frozenset(("port", "host", "origins", "static_dir"))
 @dataclass(frozen=True)
 class Limits:
     private_replies_per_hour: int = 90      # Meta documents 750, Instagram blocked accounts at ~85-134
+    private_replies_max_per_hour: int = 0   # above the line before: climb to it step by step (ramp.py); 0 = stay
     dms_per_hour: int = 600                 # answers, manual replies and API sends; Meta documents no hourly DM limit
     campaign_dms_per_hour: int = 200        # broadcasts and sequences, counted apart so that answers never wait for them
     sends_min_gap_s: float = 1.5            # between any two Graph sends of this account
@@ -53,6 +54,9 @@ class Limits:
         for name in ("dms_per_hour", "campaign_dms_per_hour"):
             if type(getattr(self, name)) is not int or getattr(self, name) < 0:
                 raise ValueError(f"{name} must be a whole number, 0 for no limit")
+        top = self.private_replies_max_per_hour
+        if type(top) is not int or not 0 <= top <= 750:
+            raise ValueError("private_replies_max_per_hour must be a whole number in 0..750, 0 to keep the cap fixed")
         if type(self.reconcile_comment_pages) is not int or not 1 <= self.reconcile_comment_pages <= 20:
             raise ValueError("reconcile_comment_pages must be an integer in 1..20")
         if type(self.reconcile_comment_page_size) is not int or not 1 <= self.reconcile_comment_page_size <= 50:

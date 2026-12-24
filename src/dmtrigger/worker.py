@@ -15,7 +15,7 @@ import time
 from typing import Any, Callable
 
 from . import ai_answers, alerts, analytics
-from . import booking, broadcast_delivery, mailings, messaging_profile, moderation
+from . import booking, broadcast_delivery, mailings, messaging_profile, moderation, ramp
 from .ai_client import Reply
 from .broadcasts import BroadcastError
 from .contacts import ContactError, _valid_id
@@ -217,7 +217,7 @@ class Worker:
             blocked.add("action_http")
         if float(self.db.get_state("pause_private_until", 0) or 0) > now:
             blocked.update(PRIVATE_KINDS)
-        caps = [(PRIVATE_KINDS, self.lim.private_replies_per_hour, PRIVATE_KINDS),
+        caps = [(PRIVATE_KINDS, ramp.cap(self.lim, self.db.get_state(ramp.KEY), now), PRIVATE_KINDS),
                  (("comment_reply", "send_comment"), self.lim.comment_replies_per_hour, ("comment_reply", "send_comment")),
                 (("greet_catchup",), self.lim.catchup_per_hour, ("greet_catchup",)),
                 ((moderation.KIND,), self.lim.hide_comments_per_hour, (moderation.KIND,))]

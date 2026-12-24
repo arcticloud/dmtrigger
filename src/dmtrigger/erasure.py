@@ -81,7 +81,7 @@ def erase_account(db: Store, *, now: float) -> None:
         c.execute("UPDATE broadcasts SET status = 'cancelled', finished_at = ? "
                   "WHERE status IN ('scheduled', 'running', 'paused')", (now,))
         c.execute("DELETE FROM account_state WHERE key IN "
-                  "('refusals', 'pause_private_until', 'catchup_next_due', 'connection_former_ids', 'data_account', "
+                  "('refusals', 'pause_private_until', 'private_ramp', 'catchup_next_due', 'connection_former_ids', 'data_account', "
                   "'payment_notifications', 'booking_feed')")
     db.q("PRAGMA wal_checkpoint(TRUNCATE)")
 

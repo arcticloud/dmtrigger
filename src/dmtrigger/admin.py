@@ -149,6 +149,7 @@ def status(db: Store, now: float) -> dict:
     return {
         "pause_all_until": db.get_state("pause_all_until", 0),
         "pause_private_until": db.get_state("pause_private_until", 0),
+        "private_ramp": db.get_state("private_ramp"),
         "token_blocked": bool(db.get_state("token_blocked")),
         "now": now,
         "last_webhook_at": (db.q1("SELECT MAX(received_at) t FROM inbox") or {"t": None})["t"],

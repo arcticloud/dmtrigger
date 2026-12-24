@@ -229,6 +229,7 @@ then accepts both. With the systemd unit in `deploy/`, also add
 | `signature` | `true` adds the line "Answered by DM Trigger" under the first flow message a person gets, once per person. `init` writes `true`; without the line in the file it is off. |
 | `track_links` | `true` counts how many people open the links on the buttons of your flows. The button then leads to `<public_url>/r/...`, which sends the person on to your address. Needs `public_url`, and the web server has to pass this path to port 8701 as well. Off by default. See "Counted links" below. |
 | `retention_days` | Messages and personal events older than this are removed. Default 365, 0 keeps them. See `PRIVACY.md`. |
+| `[limits]` `private_replies_per_hour`, `private_replies_max_per_hour` | Highest number of first messages to commenters per hour (90). With the second setting, up to 750, the number climbs in steps after each full hour without a refusal, and goes one step back for a day when Meta refuses. |
 | `[limits]` `dms_per_hour`, `campaign_dms_per_hour` | Highest number of DMs per hour for answers (600) and for broadcasts and sequences (200). 0 means no limit. |
 | `[limits]` `hide_comments_per_hour` | Highest number of spam comments hidden per hour (60). 0 means no limit. |
 | `[ai]` | The model for the flow step "AI answer". Without this table the step is off. See [ai-answers.md](ai-answers.md). |

@@ -32,7 +32,7 @@ from typing import Callable
 
 from . import events as ev
 from . import (ai_answers, alerts, analytics, booking, broadcast_delivery, event_hooks, links, mailings,
-               messaging_profile, moderation, next_media, payments)
+               messaging_profile, moderation, next_media, payments, ramp)
 from .channels.refs import PAYLOAD_KEEP
 from .config import Account
 from .contacts import (ContactError, _cancel_contact_work, _valid_id, ensure_contact, erased_since, is_start, is_stop, opted_out,
@@ -1321,6 +1321,8 @@ class Engine:
             if not 0 < r.retry_after < 60:       # a short exact wait is everyday flow control, not a problem
                 alerts.emit(c, "rate_limit", now=now)
             log.warning("rate limited (code %s/%s): account paused", r.code, r.subcode)
+            if job["kind"] in PRIVATE_KINDS:
+                self._slow_down(c, now)
         if r.outcome == "blocked" or meta and r.code == POLICY_BLOCK:
             self._account_blocked(c, now, r)
         if r.outcome == "token" or meta and r.code == 190:
@@ -1333,6 +1335,7 @@ class Engine:
     def _account_blocked(self, c, now: float, r: Result) -> None:
         pause(c, "pause_all_until", now + POLICY_PAUSE_S)
         alerts.emit(c, "account_blocked", now=now)
+        self._slow_down(c, now)
         log.error("Meta blocks this account (code %s/%s): all sends paused for %d s", r.code, r.subcode, POLICY_PAUSE_S)
 
     def _token_rejected(self, c, now: float, r: Result) -> None:
@@ -1347,6 +1350,11 @@ class Engine:
         """3 refusals 2534001 from different people within 10 min, no delivery between = account block."""
         if r.ok:
             Store.set_state(c, "refusals", [])
+            sent = c.execute(f"SELECT COUNT(*) n FROM sends WHERE kind IN ({','.join('?' * len(PRIVATE_KINDS))}) "
+                             "AND at>?", (*PRIVATE_KINDS, now - 3600)).fetchone()["n"]
+            climbed = ramp.delivered(c, self.lim, now, sent)
+            if climbed:
+                log.info("an hour near the cap without a refusal: up to %d private replies per hour", climbed)
             return
         if r.outcome != "thread_refused":
             return
@@ -1356,9 +1364,15 @@ class Engine:
         if len({x[1] for x in hist}) >= self.lim.block_burst:
             pause(c, "pause_private_until", now + self.lim.block_pause_s)
             alerts.emit(c, "private_replies_blocked", now=now)
+            self._slow_down(c, now)
             hist = []
             log.warning("Instagram refuses new conversations: private replies paused %d s", self.lim.block_pause_s)
         Store.set_state(c, "refusals", hist)
+
+    def _slow_down(self, c, now: float) -> None:
+        cap = ramp.refused(c, self.lim, now)
+        if cap:
+            log.warning("back to %d private replies per hour for a day", cap)
 
     # ------------------------------------------------------------------ helpers
     def expire_job(self, c, job: sqlite3.Row, now: float) -> None:
