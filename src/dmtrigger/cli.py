@@ -3,6 +3,8 @@
   dmtrigger demo                                              # try the panel with sample data, no Meta account needed
   dmtrigger init                                              # create account.toml and credentials for a Meta app
   dmtrigger serve   --account /etc/dmtrigger/studio.toml            # run one account (systemd dmtrigger@studio)
+  dmtrigger router  --config router.toml                      # one Meta app for several accounts, docs/router.md
+  dmtrigger router add NAME --config router.toml              # create the instance of a new customer
   dmtrigger check   word.toml                                 # validate a word spec offline
   dmtrigger --socket /run/dmtrigger/studio/admin.sock word add word.toml [--replace]
   dmtrigger --socket ... word list | word disable KEY | word enable KEY | status | flows
@@ -295,6 +297,16 @@ def main(argv: list[str] | None = None) -> int:
     n.add_argument("--dry-run", action="store_true", help="log messages instead of sending them")
     n.add_argument("--docker", action="store_true", help="write settings for the Docker image")
     n.add_argument("--force", action="store_true", help="overwrite existing settings")
+    r = sub.add_parser("router", help="pass the requests of one Meta app on to several instances")
+    r.add_argument("--config", help="router.toml")
+    r.add_argument("--secrets", help="directory with app_secret, verify_token (default: credentials_dir in router.toml)")
+    radd = r.add_subparsers(dest="router_action").add_parser("add", help="create the instance of a new customer")
+    radd.add_argument("name", help="short name of the customer, also the systemd instance name")
+    radd.add_argument("--config", default=argparse.SUPPRESS, help="router.toml")
+    radd.add_argument("--secrets", default=argparse.SUPPRESS, help="as above")
+    radd.add_argument("--panel-url", help="address of the web panel (default: its port on this computer)")
+    radd.add_argument("--username", help="Instagram username; only this account can then be connected")
+    radd.add_argument("--dry-run", action="store_true", help="log messages instead of sending them")
     d = sub.add_parser("demo")
     d.add_argument("--host", default="127.0.0.1")
     d.add_argument("--port", type=int, default=8702)
@@ -354,6 +366,11 @@ def main(argv: list[str] | None = None) -> int:
     if a.cmd == "init":
         from .initialize import run as run_init
         return run_init(a)
+    if a.cmd == "router":
+        from . import router
+        if not a.config:
+            ap.error("router needs --config")
+        return router.add(a) if a.router_action == "add" else router.serve(Path(a.config).resolve(), a.secrets)
     if a.cmd == "demo":
         from .demo import run as run_demo
         return run_demo(host=a.host, port=a.port, lang=a.lang, static_dir=a.static)

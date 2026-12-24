@@ -32,9 +32,10 @@ Two points where Meta's pages are not consistent:
 
 ### One app for several accounts
 
-An DM Trigger instance serves one Instagram account, and a Meta app has one webhook address. If one app serves several
-accounts, you need something in front that passes each webhook to the right instance. DM Trigger does not include this. An
-instance ignores events for accounts other than its own.
+A DM Trigger instance serves one Instagram account, and a Meta app has one webhook address, one login address and one
+address each for its two callbacks. If one app serves several accounts, put the router in front of the instances. It is
+part of DM Trigger, and it passes each webhook, login and callback on to the right instance. Each customer keeps their own
+instance with their own database and panel. [router.md](router.md) explains how to set it up and how to add a customer.
 
 ## Before you submit
 

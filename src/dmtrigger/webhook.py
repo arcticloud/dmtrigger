@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import webchat
 from .channels.base import Channel
-from .connection import Reply
+from .connection import IDENTITY_PATH, Reply
 from .events import verify_signature
 from .http_limits import BoundedHTTPServer, headers_done, limit_headers
 from .links import is_prefetch, is_robot
@@ -343,6 +343,10 @@ def make_server(host: str, port: int, *, app_secret: str | tuple[str, ...], veri
         def _received(self, form, raw: bytes) -> None:
             if form:
                 return self._send(form(raw))
+            if connection is not None and self.path == IDENTITY_PATH:
+                identity = connection.router_identity(raw)
+                if identity is not None:        # anything else gets the answer of a path that does not exist
+                    return self._send(identity)
             if channel is not None:
                 genuine = channel.verify(self.headers, raw)
             else:

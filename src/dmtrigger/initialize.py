@@ -85,16 +85,20 @@ def _account_toml(v: dict, root: Path, container: bool) -> str:
     if v["username"]:
         lines.append(f'username = "{v["username"]}"            # only this account can be connected')
     lines.append(f'listen_host = "{"0.0.0.0" if container else "127.0.0.1"}"')
-    lines.append("listen_port = 8701")
+    lines.append(f"listen_port = {v['listen_port']}")
+    if v["router_name"]:
+        lines.append(f'router_name = "{v["router_name"]}"            # as in router.toml, see docs/router.md')
     lines.append(f"dry_run = {str(v['dry_run']).lower()}")
     lines.append('# One line "Answered by DM Trigger" under the first message a person gets. false turns it off.')
     lines.append("signature = true")
     if not container:                        # systemd and Docker set these directories through the environment
         for key, folder in (("state_dir", "state"), ("runtime_dir", "run")):
             lines.append(f"{key} = {json.dumps((root / folder).as_posix(), ensure_ascii=False)}")
-    lines += ["", "[control]", f'host = "{"0.0.0.0" if container else "127.0.0.1"}"', "port = 8702"]
+    lines += ["", "[control]", f'host = "{"0.0.0.0" if container else "127.0.0.1"}"', f"port = {v['control_port']}"]
     if container:
         lines.append('static_dir = "/app/webui/dist"')
+    elif v["static_dir"]:
+        lines.append(f"static_dir = {json.dumps(v['static_dir'], ensure_ascii=False)}")
     elif Path("webui/dist/index.html").is_file():
         lines.append(f"static_dir = {json.dumps(Path('webui/dist').resolve().as_posix(), ensure_ascii=False)}")
     return "\n".join(lines) + "\n"
@@ -153,6 +157,8 @@ def run(a, *, ask: Callable[[str], str] = input, ask_secret: Callable[[str], str
             secret = _ask("Instagram app secret (not shown while you type): ", _app_secret, ask_secret, out)
         v.setdefault("panel_url", "http://127.0.0.1:8702")
         v["dry_run"] = a.dry_run
+        for key, usual in (("listen_port", 8701), ("control_port", 8702), ("router_name", ""), ("static_dir", None)):
+            v[key] = getattr(a, key, usual)         # only `router add` sets them
 
         verify_token = secrets.token_urlsafe(24)
         root.mkdir(parents=True, exist_ok=True)

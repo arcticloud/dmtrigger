@@ -13,6 +13,7 @@ from .outbound_http import check_host
 
 _ID = re.compile(r"^[0-9]{5,25}$")
 _NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+ROUTER_NAME = re.compile(r"[a-z0-9_-]{1,32}")
 _VERSION = re.compile(r"^v[0-9]{2}\.[0-9]$")
 _URL_PATH = re.compile(r"(?:/[A-Za-z0-9._~-]+)*")
 LOGIN_HOSTS = {"facebook": "https://graph.facebook.com", "instagram": "https://graph.instagram.com"}
@@ -159,6 +160,7 @@ class Account:
     options: dict = field(default_factory=dict)      # the table named after the channel, checked by its class
     ai: AI | None = None         # the model behind AI answers, off without the table [ai]
     panel_accounts: tuple[PanelAccount, ...] = ()    # panels between which one key may switch; may name this one too
+    router_name: str = ""        # the name of this instance in router.toml, when it runs behind router.py
 
     @property
     def counts_links(self) -> bool:
@@ -372,6 +374,12 @@ def load_account(path: Path, *, state_dir: str | None = None, runtime_dir: str |
         raise ValueError("retention_days must be a whole number of days, 0 to keep everything")
     listen_port = int(raw.get("listen_port", 8701))
     control = _load_control(raw.get("control"), listen_port=listen_port, account_dir=path.parent)
+    router_name = raw.get("router_name", "")
+    if not isinstance(router_name, str) or router_name and not ROUTER_NAME.fullmatch(router_name):
+        raise ValueError("router_name is 1 to 32 characters: lower-case letters, digits, - and _")
+    if router_name and channel != "instagram":
+        # A notice that the app was removed goes to every instance, and the other channels stop sending on any of them.
+        raise ValueError("router_name is a setting of Instagram accounts")
     http_hosts = raw.get("http_hosts", [])
     if not isinstance(http_hosts, list):
         raise ValueError("http_hosts must be an array of HTTPS hostnames")
@@ -401,6 +409,7 @@ def load_account(path: Path, *, state_dir: str | None = None, runtime_dir: str |
         options=options,
         ai=_load_ai(raw.get("ai")),
         panel_accounts=_load_panel_accounts(raw.get("panel"), panel_url=raw.get("panel_url")),
+        router_name=router_name,
     )
 
 

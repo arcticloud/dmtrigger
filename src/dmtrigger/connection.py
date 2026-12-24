@@ -49,6 +49,8 @@ DEAUTHORIZE_PATH = "/meta/deauthorize"
 DELETION_PATH = "/meta/data-deletion"
 DELETION_STATUS_PATH = "/meta/deletion-status"
 WEBHOOK_PATH = "/webhook"
+IDENTITY_PATH = "/router/identity"
+IDENTITY_TTL = 60                   # seconds in which the router's question must arrive
 
 DAY = 86400.0
 STATE_TTL = 600
@@ -74,7 +76,7 @@ REQUEST_ATTEMPTS = 10
 _ID = re.compile(r"[0-9]{5,25}")
 _USER_ID = re.compile(r"[0-9]{1,25}")
 _CODE = re.compile(r"[0-9a-f]{32}")
-_STATE = re.compile(r"[A-Za-z0-9_-]{20,100}")
+_STATE = re.compile(r"(?:[a-z0-9_-]{1,32}\.)?[A-Za-z0-9_-]{20,100}")       # the router reads the part before the dot
 
 PROBLEMS = {
     "app_not_configured": "Set public_url in account.toml: Meta needs an HTTPS address for the login and webhooks.",
@@ -216,6 +218,12 @@ def parse_signed_request(value: object, secrets: tuple[str, ...]) -> dict | None
     return data
 
 
+def identity_signature(secret: str, name: str, timestamp: int, nonce: str) -> str:
+    """What proves to the instance ``name`` that router.py is asking for its account ids."""
+    message = f"dmtrigger-router-identity:v1\n{name}\n{timestamp}\n{nonce}"
+    return hmac.new(secret.encode(), message.encode(), hashlib.sha256).hexdigest()
+
+
 class MetaCallbacks:
     """The two forms Meta posts when somebody removes the app, the status page, and the queued work behind them.
 
@@ -240,6 +248,10 @@ class MetaCallbacks:
 
     def webhook_bad_signature(self) -> None:
         """The listener reports a refused webhook. Only the status of an Instagram connection shows it."""
+
+    def router_identity(self, body: bytes) -> Reply | None:
+        """None means that the path does not exist here. Only an Instagram account can run behind the router."""
+        return None
 
     def _signed(self, body: bytes) -> dict | None:
         try:
@@ -397,6 +409,8 @@ class Connection(MetaCallbacks):
         self._damaged = False
         self._foreign = False               # the token in the credentials directory is of another account
         self._bad_signature = False
+        self._router_nonces: dict[str, float] = {}
+        self._router_lock = threading.Lock()
         self._next_lookup = 0.0
         self._next_subscribe = 0.0
         self._grant = self._load()
@@ -599,6 +613,8 @@ class Connection(MetaCallbacks):
         if not self.app_configured:
             raise ConnectError(409, "app_not_configured", PROBLEMS["app_not_configured"])
         state = pysecrets.token_urlsafe(32)
+        if self.acc.router_name:
+            state = f"{self.acc.router_name}.{state}"
         now = self.clock()
         with self.db.tx() as c:
             states = {k: v for k, v in (self.db.get_state("oauth_states") or {}).items()
@@ -952,7 +968,8 @@ class Connection(MetaCallbacks):
             "token_expiry_unknown": self.login == "instagram" and grant is not None and not grant.stored,
             "previous_account_data": self._foreign,
             "webhook_not_subscribed": grant is not None and grant.stored and grant.subscribed_at is None,
-            "webhook_not_verified": self.login == "instagram" and verified_at is None and last_event_at is None,
+            "webhook_not_verified": self.login == "instagram" and verified_at is None and last_event_at is None
+            and not self.acc.router_name,           # the router answers Meta's check
             "webhook_bad_signature": self._bad_signature and last_event_at is None,
         }
         return {
@@ -977,6 +994,34 @@ class Connection(MetaCallbacks):
         }
 
     # ------------------------------------------------------------------ public listener
+    def router_identity(self, body: bytes) -> Reply | None:
+        """The account ids of this instance for router.py, or None when the question is not a genuine, fresh one."""
+        name, secret = self.acc.router_name, self._secrets.app_secret
+        if not name or not secret:
+            return None
+        try:
+            asked = json.loads(body)
+            timestamp, nonce, signature = asked["timestamp"], asked["nonce"], asked["signature"]
+        except (KeyError, TypeError, ValueError, RecursionError):
+            return None
+        if (type(timestamp) is not int or not isinstance(nonce, str) or not _CODE.fullmatch(nonce)
+                or not isinstance(signature, str) or not signature.isascii()):
+            return None
+        now = self.clock()
+        if (not hmac.compare_digest(identity_signature(secret, name, timestamp, nonce), signature)
+                or abs(now - timestamp) > IDENTITY_TTL):
+            return None
+        with self._router_lock:
+            self._router_nonces = {n: until for n, until in self._router_nonces.items() if until >= now}
+            if nonce in self._router_nonces:
+                return None
+            self._router_nonces[nonce] = timestamp + IDENTITY_TTL
+        grant = self._grant
+        ids = _ids(grant.ig_user_id, *grant.user_ids) if grant is not None else ()
+        if self._damaged or grant is not None and not ids:
+            return Reply(503)                   # whose account this is will be known later: "none" would lose webhooks
+        return _json_reply({"user_ids": ids})
+
     def public_get(self, path: str, query: dict[str, str]) -> Reply | None:
         if self.local_path(path) == CALLBACK_PATH:
             return self.callback(query)

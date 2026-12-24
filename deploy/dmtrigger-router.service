@@ -1,0 +1,53 @@
+[Unit]
+Description=DM Trigger router
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# one process in front of all instances of one Meta app, docs/router.md
+DynamicUser=yes
+StateDirectory=dmtrigger-router
+StateDirectoryMode=0700
+LoadCredential=app_secret:/etc/dmtrigger-router/credentials/app_secret
+LoadCredential=verify_token:/etc/dmtrigger-router/credentials/verify_token
+ExecStart=/usr/bin/python3 -I /opt/dmtrigger/bin/dmtrigger-run router --config /etc/dmtrigger-router/router.toml
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=5
+
+# hardening
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# the HTTPS proxy and the instances are on this computer, and it talks to nobody else
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+UMask=0077
+MemoryMax=256M
+# 128 connections, and one thread for each instance that a request is passed on to
+TasksMax=1024
+
+[Install]
+WantedBy=multi-user.target
