@@ -30,6 +30,8 @@ log = logging.getLogger("dmtrigger.payments")
 
 # where the link of each service carries our order id
 ORDER_FIELDS = {"stripe": "client_reference_id", "prodamus": "order_id", "generic": "order"}
+# The buyer or the script behind the address names the sum, so without a price any sum would do. Stripe sets its own.
+PRICED = ("prodamus", "generic")
 KEEP = 365 * 86400.0                # an unpaid order; later its notification counts as unknown
 TOLERANCE_S = 300                   # between our clock and the time a service signed
 WAIT_S = 5.0                        # for a busy database; the service repeats a notification that got a 503
@@ -68,6 +70,15 @@ class Notice:
     amount: Decimal | None
     currency: str
     test: bool = False              # nobody was charged
+    intent: str = ""                # what a refund at Stripe names
+
+
+@dataclass(frozen=True)
+class Refund:
+    """A genuine notification that the money went back, or that the buyer asks their bank for it."""
+
+    intent: str
+    test: bool = False
 
 
 def _decimals(currency: str) -> int:
@@ -85,6 +96,8 @@ def list_products(db: Store) -> list[dict[str, Any]]:
 def _price(payload: Mapping[str, Any]) -> tuple[str | None, str | None]:
     amount, currency = payload.get("amount"), payload.get("currency")
     if amount is None and currency is None:
+        if payload["provider"] in PRICED:
+            raise PaymentError("invalid_product", "a product of this service needs an amount and a currency", "amount")
         return None, None
     if not isinstance(currency, str) or not _CURRENCY.fullmatch(currency):
         raise PaymentError("invalid_product", "currency must be a code of three capital letters", "currency")
@@ -232,7 +245,12 @@ def _object(raw: bytes) -> dict:
     return value
 
 
-def read_stripe(headers: Mapping[str, str], raw: bytes, secret: str, now: float) -> Notice | None:
+def _live(event: dict, thing: dict) -> bool:
+    """https://docs.stripe.com/api/events/object: false in the test mode, whose secret may be the one in the file."""
+    return event.get("livemode") is True and thing.get("livemode") is True
+
+
+def read_stripe(headers: Mapping[str, str], raw: bytes, secret: str, now: float) -> Notice | Refund | None:
     """https://docs.stripe.com/webhooks#verify-manually. While a secret is being replaced there are several v1."""
     stamp, given = "", []
     for item in headers.get("Stripe-Signature", "").split(","):
@@ -246,6 +264,12 @@ def read_stripe(headers: Mapping[str, str], raw: bytes, secret: str, now: float)
         raise Refused
     _check_time(stamp, now)
     event = _object(raw)
+    if event.get("type") in ("charge.refunded", "charge.dispute.created"):
+        money = event["data"]["object"]
+        # `refunded` of a charge is false while only a part went back; a dispute does not have it
+        if not isinstance(money.get("payment_intent"), str) or money.get("refunded") is False:
+            return None
+        return Refund(money["payment_intent"], test=not _live(event, money))
     if event.get("type") not in ("checkout.session.completed", "checkout.session.async_payment_succeeded"):
         return None
     session = event["data"]["object"]
@@ -254,9 +278,8 @@ def read_stripe(headers: Mapping[str, str], raw: bytes, secret: str, now: float)
     currency, total = _currency(session.get("currency")), session.get("amount_total")
     amount = Decimal(total).scaleb(-_decimals(currency)) if type(total) is int and 0 <= total < 10 ** 12 else None
     notice = _notice(session.get("client_reference_id"), session.get("id"), amount, currency)
-    # https://docs.stripe.com/api/events/object: false in the test mode, whose secret may be the one in the file
-    live = event.get("livemode") is True and session.get("livemode") is True
-    return notice if live else replace(notice, test=True)
+    intent = session.get("payment_intent")                  # a subscription has none
+    return replace(notice, test=not _live(event, session), intent=intent if isinstance(intent, str) else "")
 
 
 def read_generic(headers: Mapping[str, str], raw: bytes, secret: str, now: float) -> Notice | None:
@@ -347,13 +370,32 @@ def read_prodamus(headers: Mapping[str, str], raw: bytes, secret: str, now: floa
     return _notice(data.get("order_num"), data.get("order_id"), _amount(data.get("sum")), data.get("currency"))
 
 
-READERS: dict[str, Callable[[Mapping[str, str], bytes, str, float], Notice | None]] = {
+READERS: dict[str, Callable[[Mapping[str, str], bytes, str, float], Notice | Refund | None]] = {
     "stripe": read_stripe, "prodamus": read_prodamus, "generic": read_generic}
 
 
 # ------------------------------------------------------------------------------------------------ a paid order
 def payment_hash(provider: str, payment_id: str) -> str:
     return hashlib.sha256(f"dmtrigger-payment:{provider}:{payment_id}".encode("utf-8", "replace")).hexdigest()
+
+
+def _intent_hash(intent: str) -> str:
+    return payment_hash("stripe-intent", intent)            # only for comparing, so the number itself is not kept
+
+
+def give_back(c, refund: Refund, *, now: float) -> str:
+    """The payment no longer counts for a condition. The tag stays: whether to take it back is up to the owner."""
+    row = c.execute("SELECT id, order_id, status FROM payments WHERE intent_hash=? AND status<>'refunded'",
+                    (_intent_hash(refund.intent),)).fetchone()
+    if row is None:
+        return "ignored"
+    c.execute("UPDATE payments SET status='refunded' WHERE id=?", (row["id"],))
+    if row["status"] == "paid":                             # whoever paid twice and got one payment back has still paid
+        order = row["order_id"] or row["id"]
+        c.execute("UPDATE payments SET status='paid' WHERE id=(SELECT id FROM payments WHERE (id=? OR order_id=?) "
+                  "AND status='again' ORDER BY rowid LIMIT 1)", (order, order))
+    alerts.emit(c, "payment_review", now=now, cooldown=0)
+    return "refunded"
 
 
 def settle(c, provider: str, notice: Notice, *, now: float) -> str:
@@ -379,16 +421,18 @@ def settle(c, provider: str, notice: Notice, *, now: float) -> str:
     can_get = product is not None and c.execute(
         "SELECT 1 FROM contacts, tags WHERE igsid=? AND deleted_at IS NULL AND key=?",
         (contact_id, product["tag"])).fetchone() is not None
-    right = expected and can_get and (product["amount"] is None or (
+    counted = provider != "generic" or notice.amount is not None    # a product of an older version may have no price
+    right = expected and can_get and counted and (product["amount"] is None or (
         notice.amount == Decimal(product["amount"]) and notice.currency == product["currency"]))
     amount = notice.amount
     if amount is not None:                                  # a JSON number loses its zeros: 19.9 is 19.90
         cents = _decimals(notice.currency) if notice.currency else 0
         amount = f"{amount:.{max(cents, -amount.as_tuple().exponent)}f}"
     status = "review" if not right else "again" if again else "paid"
-    c.execute("UPDATE payments SET status=?, provider=?, amount=?, currency=?, payment_id=?, payment_hash=?, paid_at=? "
-              "WHERE id=?",
-              (status, provider, amount, notice.currency or None, notice.payment_id, known_as, now, order["id"]))
+    c.execute("UPDATE payments SET status=?, provider=?, amount=?, currency=?, payment_id=?, payment_hash=?, paid_at=?, "
+              "intent_hash=? WHERE id=?",
+              (status, provider, amount, notice.currency or None, notice.payment_id, known_as, now,
+               _intent_hash(notice.intent) if notice.intent else None, order["id"]))
     if not right:
         alerts.emit(c, "payment_review", now=now, cooldown=0)
         return status
@@ -461,6 +505,7 @@ class Payments:
         try:
             with self.store.tx(wait=WAIT_S) as c:
                 outcome = ("ignored" if notice is None else "test" if notice.test
+                           else give_back(c, notice, now=now) if isinstance(notice, Refund)
                            else settle(c, provider, notice, now=now))
                 row = c.execute("SELECT value FROM account_state WHERE key=?", (SEEN_KEY,)).fetchone()
                 seen = json.loads(row[0]) if row else {}
@@ -477,7 +522,7 @@ class Payments:
             log.error("a payment notification failed: %s", type(exc).__name__)
             return 503
         log.info("a payment notification of %s: %s", provider, outcome)
-        if outcome in ("paid", "review"):                   # there may be a flow or an alert to send
+        if outcome in ("paid", "review", "refunded"):                   # there may be a flow or an alert to send
             self._wake()
         return 200
 

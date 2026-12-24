@@ -31,7 +31,7 @@ def max_(e, text, start):
 @pytest.fixture(params=["telegram", "max"])
 def e(request, tmp_path):
     token = {"telegram": "77:AAHdq-made_up_token_of_a_test_bot00", "max": "made-up"}[request.param]
-    e = channel_env(tmp_path, request.param, account_id="77", token=token, app_secret="", verify_token="made-up-secret")
+    e = channel_env(tmp_path, request.param, account_id="77", token=token, app_secret="", verify_token="made-up-secret-of-the-webhook")
     e.n, update = 0, {"telegram": telegram, "max": max_}[request.param]
 
     def go(text=None, start=None):

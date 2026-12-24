@@ -24,6 +24,7 @@ MEDIA_PATH = "/api/v1/media"
 DEFAULT_LIMIT, MAX_LIMIT = 30, 50
 CACHE_S = 60
 CACHE_PAGES = 64
+KEPT_CURSORS = 64       # how many of the latest `next` values may come back as `after`
 
 _CURSOR = re.compile(r"[A-Za-z0-9_=-]{1,512}")
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -33,7 +34,7 @@ _TYPES = {"IMAGE": "image", "VIDEO": "video", "CAROUSEL_ALBUM": "carousel"}
 def _refusal(result: Result) -> APIError:
     if result.outcome == "token":
         return APIError(409, "token_rejected", "Meta rejected the access token. Connect the account again.")
-    if result.outcome == "rate_limit":
+    if result.outcome in ("rate_limit", "blocked"):
         return APIError(503, "meta_rate_limited", "Meta asks to wait before the next request. Try again later.")
     if result.outcome in ("retry", "unconfirmed") and result.code is None:
         return APIError(502, "meta_unavailable", "Meta could not be reached")
@@ -60,6 +61,10 @@ def _post(raw: object) -> dict | None:
             "thumbnail_url": _link(cover), "permalink": _link(raw.get("permalink")), "timestamp": timestamp}
 
 
+def bad_cursor() -> APIError:
+    return APIError(422, "invalid_query", "after must be the value of next from the previous page")
+
+
 class MediaFeed:
     """Pages of recent posts with a short memory, so that opening the picker again does not spend Meta's quota."""
 
@@ -67,6 +72,16 @@ class MediaFeed:
         self._graph, self._db, self._clock = graph, db, clock
         self._lock = threading.Lock()           # held during the call: two open pickers make one request
         self._pages: dict[tuple, tuple[float, dict]] = {}
+        self._cursors: dict[tuple[str, str], None] = {}         # (account, cursor) handed out here, oldest first
+
+    def _hand_out(self, page: dict) -> dict:
+        if page["next"] is not None:
+            key = (self._graph.ig, page["next"])
+            self._cursors.pop(key, None)
+            self._cursors[key] = None
+            if len(self._cursors) > KEPT_CURSORS:
+                del self._cursors[next(iter(self._cursors))]
+        return page
 
     def page(self, *, limit: int, after: str | None) -> dict:
         graph = self._graph
@@ -75,10 +90,12 @@ class MediaFeed:
                 raise APIError(409, "not_connected", "No Instagram account is connected.")
             if self._db.get_state("token_blocked"):
                 raise _refusal(Result("token"))
+            if after is not None and (graph.ig, after) not in self._cursors:
+                raise bad_cursor()              # an invented cursor would cost the account a request to Meta
             now, key = self._clock(), (graph.ig, graph.token_fp, limit, after)
             self._pages = {k: v for k, v in self._pages.items() if 0 <= now - v[0] < CACHE_S}
             if key in self._pages:
-                return self._pages[key][1]
+                return self._hand_out(self._pages[key][1])
             result = graph.media(limit, after)
             data = result.data.get("data") if result.ok and isinstance(result.data, dict) else None
             if not isinstance(data, list):
@@ -93,7 +110,7 @@ class MediaFeed:
             if len(self._pages) >= CACHE_PAGES:
                 del self._pages[min(self._pages, key=lambda k: self._pages[k][0])]
             self._pages[key] = (now, page)
-            return page
+            return self._hand_out(page)
 
 
 def media_routes(feed: MediaFeed) -> tuple[Route, ...]:
@@ -105,7 +122,7 @@ def media_routes(feed: MediaFeed) -> tuple[Route, ...]:
             raise APIError(422, "invalid_query", str(exc)) from None
         after = req.query.get("after")
         if after is not None and not _CURSOR.fullmatch(after):
-            raise APIError(422, "invalid_query", "after must be the value of next from the previous page")
+            raise bad_cursor()
         return json_ok(feed.page(limit=limit, after=after))
 
     # only an editor chooses posts, and every page may cost the account one of its requests to Meta

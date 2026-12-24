@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from 'react'
-import { BookOpen, Link2, RefreshCw, Unplug } from 'lucide-react'
+import { BookOpen, Link2, RefreshCw, Trash2, Unplug } from 'lucide-react'
 import { ApiError, request } from '../../client'
 import { messages, plural, useFormat, useMessages } from '../../i18n'
+import { COMMAND } from '../../lib/base'
 import { useRole } from '../../lib/role'
 import { Avatar, Badge, Button, Notice, useFeedback } from '../../ui'
 import { CopyField } from '../../ui/CopyField'
@@ -15,6 +16,7 @@ const M = messages({
     access: (days: number): string => days === 0 ? 'Access ends today' : days === 1 ? 'Access is valid for 1 more day' : `Access is valid for ${days} more days`, renews: 'and renews by itself.', renewed: 'Access is renewed',
     notRenewed: 'Meta did not renew the access. If it does not work tomorrow either, connect the account again.',
     offTitle: 'Disconnect Instagram?', offText: 'The bot stops answering comments and messages at once. Your flows, contacts and conversations stay.', offDone: 'Instagram is disconnected',
+    wipe: 'Disconnect and delete all data', wipeNow: 'Disconnect and delete', wipeTitle: 'Disconnect Instagram and delete all data?', wipeText: 'The bot stops at once. All contacts, conversations and statistics about people are deleted forever, and you cannot undo this. Your flows and settings stay.', wipeDone: 'Instagram is disconnected and the data is deleted',
     badLink: 'The server returned a wrong sign-in address, so the panel did not open it.',
     welcome: 'Instagram is connected', welcomeText: 'The bot now receives comments and messages. Publish a flow, and it starts to answer.', notDone: 'Instagram was not connected',
     foreignTitle: (name: string) => `The server still keeps the data of @${name}`, foreignText: 'You signed in to a different account, so nothing was changed. To go on with the previous account, sign in to it. To use the new one, erase the old data first, because people from two accounts must not mix.',
@@ -37,6 +39,7 @@ const M = messages({
     access: (days: number) => days === 0 ? 'Доступ закончится сегодня' : `Доступ действует ещё ${days} ${plural(days, 'день', 'дня', 'дней')}`, renews: 'и продлевается сам.', renewed: 'Доступ продлён',
     notRenewed: 'Meta не продлила доступ. Если завтра тоже не получится, подключите аккаунт заново.',
     offTitle: 'Отключить Instagram?', offText: 'Бот сразу перестанет отвечать на комментарии и сообщения. Сценарии, контакты и диалоги останутся.', offDone: 'Instagram отключён',
+    wipe: 'Отключить и удалить все данные', wipeNow: 'Отключить и удалить', wipeTitle: 'Отключить Instagram и удалить все данные?', wipeText: 'Бот сразу остановится. Все контакты, диалоги и статистика по людям удалятся навсегда, и вернуть их будет нельзя. Сценарии и настройки останутся.', wipeDone: 'Instagram отключён, данные удалены',
     badLink: 'Сервер вернул неправильный адрес для входа, поэтому панель его не открыла.',
     welcome: 'Instagram подключён', welcomeText: 'Теперь бот получает комментарии и сообщения. Опубликуйте сценарий, и он начнёт отвечать.', notDone: 'Instagram не подключился',
     foreignTitle: (name: string) => `На сервере остались данные @${name}`, foreignText: 'Вы вошли в другой аккаунт, поэтому ничего не изменилось. Если хотите продолжить с прежним аккаунтом, войдите в него. Если нужен новый, сначала сотрите старые данные, потому что людей из двух аккаунтов нельзя смешивать.',
@@ -107,6 +110,10 @@ export function Instagram({ link, reload, foreign = false }: { link: Link; reloa
     if (!await confirm({ title: t.offTitle, text: t.offText, action: t.disconnect, danger: true })) return
     await run('stop', async () => { await request('DELETE', '/connection'); toast(t.offDone); reload() })
   }
+  const wipe = async () => {
+    if (!await confirm({ title: t.wipeTitle, text: t.wipeText, action: t.wipeNow, danger: true })) return
+    await run('wipe', async () => { await request('DELETE', '/connection', { query: { erase: 'true' } }); toast(t.wipeDone); reload() })
+  }
 
   const byHand = connection.login === 'facebook'
   const warnings = troubles.filter(({ code }) => code !== 'not_connected')
@@ -127,7 +134,7 @@ export function Instagram({ link, reload, foreign = false }: { link: Link; reloa
     <details className="more-info" open={!connection.connected}><summary>{t.replace}</summary>
       <ol className="manual">{[t.r1, t.r2, t.r3].map((step) => <li key={step}>{step}</li>)}</ol>
       <p className="muted">{t.check}</p>
-      <CopyField label={t.check} value="dmtrigger check-meta --account account.toml --secrets credentials" />
+      <CopyField label={t.check} value={`${COMMAND} check-meta --account account.toml --secrets credentials`} />
       <p className="muted manual__more">{t.remove}</p>
       <Guide />
     </details>
@@ -136,7 +143,7 @@ export function Instagram({ link, reload, foreign = false }: { link: Link; reloa
   if (!connection.app_configured && !connection.connected) return <>
     {account}{warnings}
     <p>{t.prepare}</p>
-    <CopyField label={t.command} value="dmtrigger init" />
+    <CopyField label={t.command} value={`${COMMAND} init`} />
     <div><Guide /></div>
   </>
 
@@ -155,6 +162,7 @@ export function Instagram({ link, reload, foreign = false }: { link: Link; reloa
       {needsLogin && <Button variant="primary" icon={Link2} busy={busy === 'start'} onClick={() => void start()}>{t.again}</Button>}
       {connection.connected && <Button variant={needsRenewal ? 'primary' : undefined} icon={RefreshCw} busy={busy === 'renew'} onClick={() => void renew()}>{t.renew}</Button>}
       <Button variant="ghost" icon={Unplug} busy={busy === 'stop'} onClick={() => void stop()}>{t.disconnect}</Button>
+      <Button variant="ghost" icon={Trash2} busy={busy === 'wipe'} onClick={() => void wipe()}>{t.wipe}</Button>
       {!connection.app_configured && <Guide />}
     </div>}
     <details className="more-info"><summary>{t.details}</summary>

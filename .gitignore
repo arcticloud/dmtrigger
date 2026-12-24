@@ -5,4 +5,10 @@ __pycache__/
 *.db-*
 .pytest_cache/
 /account.toml
-/credentials/
+credentials/
+.env*
+*.pem
+*.key
+*-token
+/state/
+/run/

@@ -82,6 +82,7 @@ class AI:
     model: str
     daily_limit: int = 200       # calls to the model in one day (UTC), tests in the panel included
     timeout_s: int = 30
+    per_person_limit: int = 20   # questions of one person that reach the model within 24 hours
 
     def __post_init__(self) -> None:
         if self.provider not in AI_PROVIDERS:
@@ -95,6 +96,8 @@ class AI:
             raise ValueError("ai.model must be the name of a model")
         if type(self.daily_limit) is not int or not 1 <= self.daily_limit <= 100_000:
             raise ValueError("ai.daily_limit must be a whole number from 1 to 100000")
+        if type(self.per_person_limit) is not int or not 1 <= self.per_person_limit <= 100_000:
+            raise ValueError("ai.per_person_limit must be a whole number from 1 to 100000")
         if type(self.timeout_s) is not int or not 1 <= self.timeout_s <= 60:
             raise ValueError("ai.timeout_s must be a whole number of seconds from 1 to 60")
 

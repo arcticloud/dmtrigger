@@ -24,20 +24,20 @@ const M = messages({
     title: 'Name', titleHint: 'Only you see it.', titleExample: 'Consultation', service: 'Payment service', other: 'Another service',
     link: 'Link to the payment page', stripeLink: 'Create a Payment Link in Stripe and paste it here.', prodamusLink: 'The full address of your Prodamus page with the product in it.', genericLink: 'The bot adds the order number to the end of this link.',
     badLink: 'The link must start with https://', tag: 'Tag after the payment', tagHint: 'A flow can start as soon as a person gets this tag.', chooseTag: 'Choose a tag or write a new one',
-    price: 'Price', currency: 'Currency', priceHint: 'You can leave the price empty. If you fill it in, the bot compares it with every payment and asks you to look at a payment with another amount.', badPrice: 'Write a price like 1990 or 19.90.', badCurrency: 'Use three letters.',
+    price: 'Price', currency: 'Currency', priceHint: 'Only a product of Stripe can be saved without a price. The bot compares the price with every payment and asks you to look at a payment with another amount.', badPrice: 'Write a price like 1990 or 19.90.', badCurrency: 'Use three letters.',
     saved: 'The product is saved', removed: 'The product is deleted', remove: 'Delete', removeTitle: (name: string) => `Delete “${name}”?`,
     removeText: 'Flows that sell this product will stop at the message with its button. If somebody still pays through an old link, you will have to look at that payment yourself.',
     services: 'Payment services', servicesText: 'The bot learns about a payment when the service sends a notification to the address of the bot. Set up only the service that you use.',
     ready: 'The key is in place', noKey: 'Not set up', address: 'Address for notifications',
     noAddress: 'The bot does not know its own address yet. Add the line public_url with the public address of the bot to account.toml and restart the bot.',
-    stripeHow: 'In Stripe, open Developers, then Webhooks, and add an endpoint with this address. Choose the events checkout.session.completed and checkout.session.async_payment_succeeded.',
+    stripeHow: 'In Stripe, open Developers, then Webhooks, and add an endpoint with this address. Choose the events checkout.session.completed, checkout.session.async_payment_succeeded, charge.refunded and charge.dispute.created.',
     prodamusHow: 'In Prodamus, open the settings of your payment page and paste this address into the field for notifications.',
     genericHow: 'Your own script, n8n or Make can report payments here. The guide shows what to send and how to sign it.',
     keyMissing: (file: string) => `The bot does not have the key of this service, so it does not accept its notifications. Put the key into the file ${file} on the server, next to the other keys, and restart the bot.`,
     guide: 'Open the full guide', received: (ago: string) => `The last notification came ${ago}.`, never: 'No notification has come yet.',
     tested: (ago: string) => `A test payment came ${ago}. The connection works. The bot did not count this payment, because no real money was paid.`,
     refused: (ago: string) => `A notification with a wrong signature came ${ago}. If the service sent it, compare the key on the server with the key in the service.`,
-    recent: 'Latest payments', noPayments: 'Nobody has paid yet. Payments will appear here.', paid: 'Paid', review: 'Needs a look', again: 'Paid once more', sorted: 'Sorted out', sortOut: 'Mark as sorted out', sortText: 'When you are done, mark the payment as sorted out.',
+    recent: 'Latest payments', noPayments: 'Nobody has paid yet. Payments will appear here.', paid: 'Paid', review: 'Needs a look', again: 'Paid once more', sorted: 'Sorted out', refunded: 'Refunded or disputed', sortOut: 'Mark as sorted out', sortText: 'When you are done, mark the payment as sorted out.',
     againText: 'Somebody has paid once more through a link that was already paid. The flow did not start again. If it was a mistake, give the money back in your payment service.',
     empty: 'There are no products yet.', payments: 'Payments', countPaid: (n: number) => `Paid: ${n}.`, countReview: (n: number) => `Need a look: ${n}.`, countAgain: (n: number) => `Paid once more through the same link: ${n}.`,
     reviewText: 'A payment needs a look when its amount or service is not the one of the product, or when the product, its tag or the contact was deleted. This payment did not give the tag. Find the payment in your payment service, and if it is right, add the tag to the person yourself.',
@@ -51,20 +51,20 @@ const M = messages({
     title: 'Название', titleHint: 'Его видите только вы.', titleExample: 'Консультация', service: 'Сервис оплаты', other: 'Другой сервис',
     link: 'Ссылка на страницу оплаты', stripeLink: 'Создайте в Stripe ссылку Payment Link и вставьте её сюда.', prodamusLink: 'Полный адрес вашей страницы Prodamus вместе с товаром.', genericLink: 'Бот добавит в конец этой ссылки номер заказа.',
     badLink: 'Ссылка должна начинаться с https://', tag: 'Тег после оплаты', tagHint: 'Сценарий может начаться сразу, как только человек получит этот тег.', chooseTag: 'Выберите тег или напишите новый',
-    price: 'Цена', currency: 'Валюта', priceHint: 'Цену можно не указывать. Если вы её укажете, бот сверит с ней каждую оплату и попросит вас посмотреть ту, где сумма другая.', badPrice: 'Напишите цену, например 1990 или 19.90.', badCurrency: 'Нужны три буквы.',
+    price: 'Цена', currency: 'Валюта', priceHint: 'Без цены можно сохранить только товар Stripe. Бот сверит с ценой каждую оплату и попросит вас посмотреть ту, где сумма другая.', badPrice: 'Напишите цену, например 1990 или 19.90.', badCurrency: 'Нужны три буквы.',
     saved: 'Товар сохранён', removed: 'Товар удалён', remove: 'Удалить', removeTitle: (name: string) => `Удалить «${name}»?`,
     removeText: 'Сценарии, которые продают этот товар, остановятся на сообщении с его кнопкой. Если кто-то заплатит по старой ссылке, эту оплату вам придётся проверить самостоятельно.',
     services: 'Сервисы оплаты', servicesText: 'Бот узнаёт об оплате, когда сервис присылает уведомление на адрес бота. Настройте только тот сервис, которым пользуетесь.',
     ready: 'Ключ на месте', noKey: 'Не настроен', address: 'Адрес для уведомлений',
     noAddress: 'Бот пока не знает своего адреса. Добавьте в account.toml строку public_url с публичным адресом бота и перезапустите его.',
-    stripeHow: 'Откройте в Stripe раздел Developers, затем Webhooks, и добавьте там этот адрес. Выберите события checkout.session.completed и checkout.session.async_payment_succeeded.',
+    stripeHow: 'Откройте в Stripe раздел Developers, затем Webhooks, и добавьте там этот адрес. Выберите события checkout.session.completed, checkout.session.async_payment_succeeded, charge.refunded и charge.dispute.created.',
     prodamusHow: 'Откройте в Prodamus настройки своей страницы оплаты и вставьте этот адрес в поле для уведомлений.',
     genericHow: 'Сюда могут сообщать об оплате ваш скрипт, n8n или Make. В инструкции написано, что отправлять и как это подписать.',
     keyMissing: (file: string) => `У бота нет ключа этого сервиса, поэтому он не принимает его уведомления. Положите ключ на сервер в файл ${file} рядом с остальными ключами и перезапустите бота.`,
     guide: 'Открыть подробную инструкцию', received: (ago: string) => `Последнее уведомление пришло ${ago}.`, never: 'Уведомлений пока не было.',
     tested: (ago: string) => `Тестовая оплата пришла ${ago}. Связь работает. Бот не засчитал эту оплату, потому что настоящих денег в ней не было.`,
     refused: (ago: string) => `Уведомление с неверной подписью пришло ${ago}. Если его отправил сервис, сравните ключ на сервере с ключом в самом сервисе.`,
-    recent: 'Последние оплаты', noPayments: 'Пока никто не заплатил. Оплаты появятся здесь.', paid: 'Оплачено', review: 'Нужно проверить', again: 'Оплачено ещё раз', sorted: 'Разобрано', sortOut: 'Отметить как разобранную', sortText: 'Когда разберётесь, отметьте эту оплату как разобранную.',
+    recent: 'Последние оплаты', noPayments: 'Пока никто не заплатил. Оплаты появятся здесь.', paid: 'Оплачено', review: 'Нужно проверить', again: 'Оплачено ещё раз', sorted: 'Разобрано', refunded: 'Возврат или спор', sortOut: 'Отметить как разобранную', sortText: 'Когда разберётесь, отметьте эту оплату как разобранную.',
     againText: 'Кто-то ещё раз заплатил по ссылке, которая уже была оплачена. Сценарий заново не запускался. Если это ошибка, верните деньги в своём сервисе оплаты.',
     empty: 'Товаров пока нет.', payments: 'Оплаты', countPaid: (n: number) => `Оплачено: ${n}.`, countReview: (n: number) => `Нужно проверить: ${n}.`, countAgain: (n: number) => `Оплачено ещё раз по той же ссылке: ${n}.`,
     reviewText: 'Оплату нужно проверить, если у неё другая сумма или другой сервис, чем у товара, или если вы удалили товар, его тег или контакт. За эту оплату человек не получил тег. Найдите оплату в своём сервисе, и если с ней всё в порядке, поставьте человеку тег вручную.',
@@ -80,7 +80,7 @@ interface Overview {
 }
 /** GET /payments/recent, for keys that may answer people */
 interface Payment {
-  id: string; product_id: string; title: string | null; provider: ProviderId; status: 'paid' | 'review' | 'again' | 'sorted'; amount: string | null; currency: string | null
+  id: string; product_id: string; title: string | null; provider: ProviderId; status: 'paid' | 'review' | 'again' | 'sorted' | 'refunded'; amount: string | null; currency: string | null
   payment_id: string | null; contact_id: string | null; username: string | null; first_name: string | null; created_at: number; paid_at: number
 }
 type T = typeof M.en
@@ -254,7 +254,7 @@ function Counts({ overview }: { overview: Overview }) {
   )
 }
 
-const BADGES = { paid: 'ok', review: 'warn', again: 'info', sorted: undefined } as const
+const BADGES = { paid: 'ok', review: 'warn', again: 'info', sorted: undefined, refunded: 'warn' } as const
 
 function Recent({ recent, overview, reload }: { recent: Payment[]; overview: Overview; reload: () => void }) {
   const t = useMessages(M)

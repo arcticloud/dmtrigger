@@ -645,6 +645,7 @@ def test_malformed_last_event_id_rejected_before_streaming(db):
 
 def test_cap_returns_503_before_headers_and_ordinary_api_responds(db):
     tok = token(db, scopes=("read",))
+    keys = [token(db, f"key {n}") for n in range(4)]          # one key gets two streams
 
     def echo(req):
         return json_ok({"one": req.store.q1("SELECT 1 AS one")["one"]})
@@ -661,8 +662,8 @@ def test_cap_returns_503_before_headers_and_ordinary_api_responds(db):
     with running(db, routes=routes) as (_, port, _, _):
         clients = []
         try:
-            for _ in range(8):
-                client = open_stream(port, tok)
+            for n in range(8):
+                client = open_stream(port, keys[n // 2])
                 clients.append(client)
                 assert client.status == 200
                 assert client.headers["content-type"] == SSE_CONTENT_TYPE
@@ -908,7 +909,6 @@ def test_events_of_a_period(db):
     ((400, {"error": {"code": 100, "error_subcode": 2018001}}), "user_unavailable"),
     ((400, {"error": {"code": 551}}), "user_unavailable"),
     ((403, {"error": {"code": 200, "error_subcode": 2534037}}), "other_app"),
-    ((403, {"error": {"code": 200}}), "no_permission"),
     ((400, {"error": {"code": 100, "message": "SECRET https://meta.example/token"}}), "rejected"),
 ])
 def test_a_failed_message_names_its_reason_without_the_text_of_meta(env, answer, reason):
@@ -931,3 +931,29 @@ def test_a_message_that_never_left_and_our_own_error_have_reasons(env):
     assert list_events(env.store, type="message_failed")[0]["meta"] == {"reason": "internal_error"}
     env.store.q("UPDATE jobs SET result = 'not sent after retries' WHERE id = ?", (job["id"],))
     assert list_events(env.store, type="message_failed")[0]["meta"] == {"reason": "not_sent"}
+
+
+def test_one_key_cannot_take_every_stream(db):
+    viewer, owner = token(db, "viewer"), token(db, "owner", ("admin",))
+    routes = (events_stream_route(idle_wait=0.02, heartbeat_interval=0.05, max_lifetime=30.0),)
+    with running(db, routes=routes) as (_, port, _, _):
+        clients = [SSEClient(port, viewer) for _ in range(MAX_STREAMS)]
+        try:
+            assert [client.status for client in clients] == [200, 200] + [429] * 6
+            assert json_body(clients[2].body)["error"]["code"] == "rate_limited"
+            assert clients[2].headers["retry-after"] == "1"
+            with open_stream(port, owner) as other:
+                assert other.status == 200
+        finally:
+            for client in clients:
+                client.close()
+        assert wait_stream_available(port, viewer, timeout=4.0)
+
+
+def test_a_page_that_is_loaded_again_gets_its_stream(db):
+    tok = token(db)
+    routes = (events_stream_route(heartbeat_interval=30.0),)
+    with running(db, routes=routes) as (_, port, _, _):
+        for _ in range(6):
+            with open_stream(port, tok) as client:
+                assert client.status == 200

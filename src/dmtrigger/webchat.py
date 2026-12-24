@@ -17,6 +17,7 @@ import secrets
 import threading
 import time
 from collections import Counter, OrderedDict, deque
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from email.message import Message
 from functools import cached_property
@@ -34,11 +35,21 @@ TEXT_MAX = 1000
 WAIT_S = 20.0                       # one long poll
 LOOK_S = 1.0                        # how often a poll looks whether its browser is still there
 MAX_WAITING = 12                    # browsers that wait at once; the others are answered at once and ask again
-MAX_WAITING_EACH = 3                # tabs of one visitor
+MAX_WAITING_EACH = 3                # tabs of one visitor, and browsers of one address
+MAX_BODIES_EACH = 2                 # messages of one address that are still arriving; one visitor has one at a time
 SESSIONS_PER_HOUR = 5               # of one address
+SESSIONS_PER_HOUR_NETWORK = 50      # of one network, see _network
+LIVE_PER_ADDRESS = 20               # conversations of one address in which somebody wrote within a day
 MESSAGES_PER_MINUTE = 20            # of one visitor
+MESSAGES_PER_DAY = 300              # of one visitor
+MESSAGES_PER_HOUR_ADDRESS = 400     # of all visitors with one address
+MESSAGES_PER_HOUR_NETWORK = 800     # of all visitors from one network, see _network
+MESSAGES_PER_HOUR = 2000            # of all visitors together
 POLLS_PER_MINUTE = 120              # of one visitor
-VISITORS_PER_DAY = 2000
+MAX_SILENT = 2000                   # conversations in which the visitor has not written yet
+SILENT_S = 900                      # the script writes right after it opens one, so older ones are of no use
+DAY = 86400
+KEY_IDLE_S = 30 * DAY               # a key nobody has written with for so long opens nothing any more
 PAGE = 100                          # messages in one answer
 ADDRESSES_KEPT = 10_000
 PATHS = {"/chat.js": "script", "/chat/session": "session", "/chat/messages": "messages", "/chat/preview": "preview"}
@@ -73,6 +84,14 @@ class Rate:
         self.limit, self.window, self._clock = limit, window, clock
         self._seen: OrderedDict[str, deque[float]] = OrderedDict()
         self._lock = threading.Lock()
+
+    def check(self, key: str) -> None:
+        """Refuse like ``take``, and count nothing."""
+        now = self._clock()
+        with self._lock:
+            times = [at for at in self._seen.get(key, ()) if at > now - self.window]
+        if len(times) >= self.limit:
+            raise Refused(429, "too_many", retry_after=times[0] + self.window - now)
 
     def take(self, key: str) -> None:
         now = self._clock()
@@ -129,10 +148,18 @@ class WebChat:
         # where the preview lives, as a browser writes it: without the port that https has anyway
         self._own = f"{site.scheme}://{site.netloc}".lower().removesuffix(":443") if site.netloc else ""
         self._sessions = Rate(SESSIONS_PER_HOUR, 3600, monotonic)
+        self._sessions_network = Rate(SESSIONS_PER_HOUR_NETWORK, 3600, monotonic)
         self._polls = Rate(POLLS_PER_MINUTE, 60, monotonic)
+        self._from_address = Rate(MESSAGES_PER_HOUR_ADDRESS, 3600, monotonic)
+        self._from_network = Rate(MESSAGES_PER_HOUR_NETWORK, 3600, monotonic)
+        self._from_all = Rate(MESSAGES_PER_HOUR, 3600, monotonic)
+        self._opened: OrderedDict[str, list[str]] = OrderedDict()      # address: its visitors; in memory only, like Rate
         self._changed = threading.Condition()
         self._generation = 0
         self._waiting: Counter[str] = Counter()
+        self._waiting_at: Counter[str] = Counter()          # the same by address
+        self._bodies: Counter[str] = Counter()              # by the hash of the key and by address
+        self._bodies_lock = threading.Lock()
         self._stopped = False
         self._told = False
         self.channel.arrived = self.arrived
@@ -161,10 +188,26 @@ class WebChat:
             return 0
         try:
             self._origin(headers)
-            self._visitor(self.db.q1("SELECT visitor FROM web_sessions WHERE key_hash=?", (self._key(headers),)))
+            self._visitor(self._key(headers))
         except Refused:
             return 0
         return MAX_BODY
+
+    @contextmanager
+    def body_place(self, headers: Message, peer: str) -> Iterator[bool]:
+        """Whether this visitor may send a body now. Nobody holds the places of the others with slow requests."""
+        key, address = self._key(headers), self._address(peer, headers)
+        with self._bodies_lock:
+            free = not self._bodies[key] and self._bodies[address] < MAX_BODIES_EACH
+            if free:
+                self._bodies.update((key, address))
+        try:
+            yield free
+        finally:
+            with self._bodies_lock:
+                if free:
+                    self._bodies.subtract((key, address))
+                self._bodies += Counter()                   # drops the zeros
 
     def handle(self, method: str, name: str, query: dict[str, str], headers: Message, body: bytes,
                peer: str, gone: Callable[[], bool] = lambda: False) -> Answer:
@@ -187,9 +230,9 @@ class WebChat:
             if name == "session":
                 status, out = 201, self._open(self._address(peer, headers))
             elif method == "POST":
-                status, out = 202, self._receive(self._key(headers), body)
+                status, out = 202, self._receive(self._key(headers), body, self._address(peer, headers))
             else:
-                status, out = 200, self._messages(self._key(headers), query, gone)
+                status, out = 200, self._messages(self._key(headers), query, gone, self._address(peer, headers))
         except Refused as exc:
             if exc.retry_after:
                 shared["Retry-After"] = str(max(1, round(exc.retry_after)))
@@ -231,28 +274,49 @@ class WebChat:
     # ------------------------------------------------------------------ visitors
     def _open(self, address: str) -> dict:
         now = self.db.clock()
+        self._sessions_network.check(_network(address))     # who is refused here uses up nothing of the others
         self._sessions.take(address)
+        self._sessions_network.take(_network(address))
         key, visitor = secrets.token_urlsafe(32), derived_id("web:" + secrets.token_hex(16))
-        with self.db.tx() as c:
-            today = c.execute("SELECT COUNT(*) FROM web_sessions WHERE created_at>?", (now - 86400,)).fetchone()[0]
-            if today >= VISITORS_PER_DAY:
-                log.warning("no more new visitors today: %d already", today)
-                raise Refused(429, "full", retry_after=3600)
+        with self.db.tx() as c:                 # its lock also guards self._opened
+            living = self._living(c, address, now)
+            c.execute("DELETE FROM web_sessions WHERE last_at IS NULL AND created_at<=?", (now - SILENT_S,))
+            silent, oldest = c.execute("SELECT COUNT(*), MIN(created_at) FROM web_sessions WHERE last_at IS NULL").fetchone()
+            if silent >= MAX_SILENT:
+                log.warning("no more new visitors for now: %d have not written yet", silent)
+                raise Refused(429, "full", retry_after=oldest + SILENT_S - now)
             c.execute("INSERT INTO web_sessions (visitor, key_hash, created_at) VALUES (?, ?, ?)",
                       (visitor, _hash(key), now))
+            self._opened[address] = [*living, visitor]
+            self._opened.move_to_end(address)
+            while len(self._opened) > ADDRESSES_KEPT:
+                self._opened.popitem(last=False)
         return {"key": key}
 
-    @staticmethod
-    def _visitor(row: Any) -> str:
+    def _living(self, c: Any, address: str, now: float) -> list[str]:
+        """The visitors of this address whose conversations go on. Refuses when there are too many of them."""
+        known = self._opened.get(address, [])
+        living = [row[0] for row in c.execute(
+            f"SELECT visitor FROM web_sessions WHERE visitor IN ({','.join('?' * len(known))}) "
+            "AND COALESCE(last_at, created_at)>?", (*known, now - DAY))]
+        if len(living) >= LIVE_PER_ADDRESS:
+            raise Refused(429, "too_many", retry_after=3600)
+        return living
+
+    def _visitor(self, key: str) -> str:
+        """Whose key it is. The lock of the database is taken again inside a transaction."""
+        row = self.db.q1("SELECT visitor FROM web_sessions WHERE key_hash=? AND COALESCE(last_at, created_at)>?",
+                         (key, self.db.clock() - KEY_IDLE_S))
         if row is None:
             raise Refused(401, "session")
         return row[0]
 
-    def _receive(self, key: str, body: bytes) -> dict:
+    def _receive(self, key: str, body: bytes, address: str) -> dict:
         now = self.db.clock()
+        self._visitor(key)                                  # first: the body of a stranger was not even read
         client_id, text, press = _parse(body)
         with self.db.tx() as c:
-            visitor = self._visitor(c.execute("SELECT visitor FROM web_sessions WHERE key_hash=?", (key,)).fetchone())
+            visitor = self._visitor(key)
             known = c.execute("SELECT id FROM web_messages WHERE visitor=? AND client_id=?",
                               (visitor, client_id)).fetchone()
             if known:
@@ -261,11 +325,20 @@ class WebChat:
                                "AND created_at>?", (visitor, VISITOR, now - 60)).fetchone()
             if recent[0] >= MESSAGES_PER_MINUTE:
                 raise Refused(429, "too_many", retry_after=recent[1] + 60 - now)
+            today = c.execute("SELECT COUNT(*), MIN(created_at) FROM web_messages WHERE visitor=? AND kind=? "
+                              "AND created_at>?", (visitor, VISITOR, now - DAY)).fetchone()
+            if today[0] >= MESSAGES_PER_DAY:
+                raise Refused(429, "too_many", retry_after=today[1] + DAY - now)
             event = {"visitor": visitor, "id": client_id, "at": now}
             if press is not None:
                 button = _pressed(c, visitor, *press)
                 text, event["payload"] = button["title"], button["payload"]
             event["text"] = text
+            self._from_all.check("")                        # who is refused here uses up nothing of the others
+            self._from_network.check(_network(address))
+            self._from_address.take(address)
+            self._from_network.take(_network(address))
+            self._from_all.take("")
             number = c.execute("INSERT INTO web_messages (visitor, kind, payload, client_id, created_at) "
                                "VALUES (?, ?, ?, ?, ?)", (visitor, VISITOR, json.dumps({"text": text}, ensure_ascii=False),
                                                           client_id, now)).lastrowid
@@ -275,7 +348,7 @@ class WebChat:
         self.arrived()                                      # for the other tabs of this visitor
         return {"id": number}
 
-    def _messages(self, key: str, query: dict[str, str], gone: Callable[[], bool]) -> dict:
+    def _messages(self, key: str, query: dict[str, str], gone: Callable[[], bool], address: str) -> dict:
         after = query.get("after", "0")
         if not _NUMBER.fullmatch(after):
             raise Refused(422, "after")
@@ -293,9 +366,11 @@ class WebChat:
                     return {"messages": [_view(row) for row in rows]}
                 with self._changed:
                     if not holds:
-                        if self._waiting.total() >= MAX_WAITING or self._waiting[visitor] >= MAX_WAITING_EACH:
+                        if (self._waiting.total() >= MAX_WAITING or self._waiting[visitor] >= MAX_WAITING_EACH
+                                or self._waiting_at[address] >= MAX_WAITING_EACH):
                             return {"messages": []}
                         self._waiting[visitor] += 1
+                        self._waiting_at[address] += 1
                         holds = True
                     while not self._stopped and self._generation == generation:
                         left = deadline - time.monotonic()
@@ -312,10 +387,13 @@ class WebChat:
                     self._waiting[visitor] -= 1
                     if not self._waiting[visitor]:
                         del self._waiting[visitor]
+                    self._waiting_at[address] -= 1
+                    if not self._waiting_at[address]:
+                        del self._waiting_at[address]
 
     def _read(self, key: str, after: int) -> tuple[list[Any], str]:
         """The next messages; from the start only the newest ones."""
-        visitor = self._visitor(self.db.q1("SELECT visitor FROM web_sessions WHERE key_hash=?", (key,)))
+        visitor = self._visitor(key)
         rows = self.db.q("SELECT id, kind, payload, client_id, created_at FROM web_messages WHERE visitor=? AND id>? "
                          f"ORDER BY id {'' if after else 'DESC'} LIMIT ?", (visitor, after, PAGE))
         return (rows if after else rows[::-1]), visitor
@@ -349,6 +427,12 @@ class WebChat:
 
 def _hash(key: str) -> str:
     return hashlib.sha256(key.encode("ascii")).hexdigest()
+
+
+def _network(address: str) -> str:
+    """The network around an address of WebChat._address: what one customer of a provider can easily have."""
+    network = ipaddress.ip_network(address)
+    return str(network.supernet(new_prefix=48 if network.version == 6 else 24))
 
 
 def _parse(body: bytes) -> tuple[str, str, tuple[int, int] | None]:

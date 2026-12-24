@@ -49,9 +49,15 @@ class FakeNet:
         return status, {}, json.dumps(payload).encode()
 
 
-def channel_env(tmp_path, channel, *, account_id, token="token", app_secret="s3cret", verify_token="vt",
+# where it is the only proof that a webhook is genuine, a short one is refused
+VERIFY_TOKENS = dict.fromkeys(("telegram", "vk", "max"), "made-up-secret-of-the-webhook")
+
+
+def channel_env(tmp_path, channel, *, account_id, token="token", app_secret="s3cret", verify_token=None,
                 options=None, limits=None, **account):
     clock, net = Clock(), FakeNet()
+    if verify_token is None:
+        verify_token = VERIFY_TOKENS.get(channel, "vt")
     acc = Account(name="test", username="shop", ig_user_id=account_id, app_id="", state_dir=tmp_path,
                   runtime_dir=tmp_path, channel=channel, options=options or {},
                   limits=Limits(**{"sends_min_gap_s": 0, "reconcile_every_s": 0, **(limits or {})}), **account)

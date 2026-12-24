@@ -40,7 +40,7 @@ class NotSent(Exception):
 @dataclass(frozen=True)
 class Result:
     outcome: str            # ok | rate_limit | thread_refused | not_allowed | too_long | permanent | token |
-                            # unconfirmed | retry
+                            # blocked | unconfirmed | retry
     status: int = 0
     code: int | None = None
     subcode: int | None = None
@@ -63,7 +63,12 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _opener(context: ssl.SSLContext) -> urllib.request.OpenerDirector:
-    return urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=context))
+    """Only https and no proxy. `build_opener` would add the proxies of the environment, plain http, ftp and files."""
+    opener = urllib.request.OpenerDirector()
+    for handler in (urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context), _NoRedirect(),
+                    urllib.request.HTTPDefaultErrorHandler(), urllib.request.HTTPErrorProcessor()):
+        opener.add_handler(handler)
+    return opener
 
 
 _OPENER = _opener(ssl.create_default_context())
@@ -71,6 +76,8 @@ _OPENER = _opener(ssl.create_default_context())
 
 def urllib_transport(method: str, url: str, headers: dict, body: bytes | None, *,
                      opener: urllib.request.OpenerDirector = _OPENER) -> tuple[int, dict, bytes]:
+    if not url.startswith("https://"):
+        raise NotSent("not an https address")
     req = urllib.request.Request(url, data=body, method=method, headers=headers)
     try:
         with opener.open(req, timeout=TIMEOUT) as r:

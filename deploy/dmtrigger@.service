@@ -1,5 +1,5 @@
 [Unit]
-Description=dmtrigger Instagram code words for %i
+Description=DM Trigger (%i)
 After=network-online.target
 Wants=network-online.target
 

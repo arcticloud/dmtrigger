@@ -38,6 +38,7 @@ model = "model-name"
 | `url` | Ollama may use `http://` on this machine or at a private IP address, written as digits. A host name with `http://` is refused. The other provider needs `https://`, except on this machine. |
 | `model` | The name of the model, as the provider writes it. |
 | `daily_limit` | Calls to the model per day in UTC, 200 by default. Questions you try in the panel count as well. |
+| `per_person_limit` | Questions of one person that reach the model within 24 hours, 20 by default. It keeps one person from using up the daily limit of everybody. |
 | `timeout_s` | Seconds to wait for an answer, 1 to 60, 30 by default. |
 
 A service that needs a key gets it from the file `ai_key` in the credentials directory, next to `access_token`. The key
@@ -60,8 +61,10 @@ Then write the texts in the panel under **Settings > AI answers** and try a few 
 3. The model gets the rules, at most 6,000 characters of your texts, your wishes about the tone and the question.
 4. The program checks the answer. It is dropped, and the step goes to **Not sure**, when the model is not sure, when the
    answer is empty, longer than 600 characters or not in the agreed form, when it contains a link, an address or an
-   @name that is not in the paragraphs used, when it names a price, a percentage or a phone number that is not there,
-   or when it repeats the rules given to the model.
+   @name that is not in the paragraphs used, when it names an account in a messenger ("Telegram: some_name") that is not
+   there, when it names a price, a percentage or a phone number that is not there,
+   or when it repeats the rules given to the model or four words in a row from your wishes about the tone. Words that your
+   texts contain as well may be repeated. An address counts however its dot is written: `shop[.]com`, `shop dot com`.
 5. The answer is sent like any other message of a flow. The 24-hour window, the stop word, pauses and `dry_run` work as
    always. In `dry_run` the model is still asked, and only the message to the person is not sent.
 
@@ -78,10 +81,11 @@ answer from one flow only, even when several flows lead to an AI answer. When th
 during the call, it asks once more.
 
 The step has three ways out. **Answered** follows the answer. **Not sure** is used when there is no good answer.
-**Failed** is used when the model does not work, the daily limit is reached or the messaging window is closed. When
+**Failed** is used when the model does not work, the daily limit is reached, this person has asked `per_person_limit`
+questions within 24 hours, or the messaging window is closed. When
 **Not sure** or **Failed** leads nowhere, the conversation is marked as waiting for your reply and you get the alert
 `ai_needs_person`, at most once an hour for each person. When the daily limit is reached you get `ai_daily_limit`, once a
-day.
+day. There is no such alert when only one person has reached their own limit.
 
 A model can still be wrong about what your texts say. Read the answers in the inbox during the first days, and keep prices
 and dates in the texts up to date.

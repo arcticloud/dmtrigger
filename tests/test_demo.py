@@ -82,6 +82,8 @@ def test_demo_serves_accounts_and_has_no_calendar_address(tmp_path):
             with urlopen(Request(f"{base}/api/v1{path}", headers={"Authorization": f"Bearer {token}"}), timeout=10) as answer:
                 return json.load(answer)["data"]
 
+        with urlopen(f"{base}/health", timeout=10) as answer:
+            assert json.load(answer) == {"ok": True, "demo": True}     # the panel takes a key from a link only then
         assert read("/accounts")
         assert read("/bookings/feed")["available"] is False
     finally:

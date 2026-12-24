@@ -3,6 +3,14 @@ services:
     build: .
     image: dmtrigger
     init: true
+    restart: unless-stopped
+    healthcheck:
+      # a direct request without the proxy of the environment; any answer other than 200 is a failure
+      test: [CMD, python, -c, "import sys, urllib.request as u; sys.exit(u.build_opener(u.ProxyHandler({})).open('http://127.0.0.1:8701/health', timeout=4).status != 200)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     read_only: true
     cap_drop: [ALL]
     security_opt: ['no-new-privileges:true']

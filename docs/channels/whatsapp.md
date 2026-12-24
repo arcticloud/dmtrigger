@@ -82,6 +82,25 @@ Customize > Configuration** (in older apps **WhatsApp > Configuration**):
 
 Now write to the number from another phone.
 
+### When somebody removes the app
+
+Meta tells your server when a person removes the app from their Facebook account, and when they ask to have their data
+deleted. Enter these addresses in the app, with your own `public_url`:
+
+| Field of the app | Address |
+|---|---|
+| **Deauthorize callback URL**, in the settings of Facebook Login | `https://bot.example.com/wa/meta/deauthorize` |
+| **Data deletion request URL**, in **App settings > Basic** | `https://bot.example.com/wa/meta/data-deletion` |
+
+The first address stops all sending and raises the alert `meta_deauthorized`. Meta does not say whose token ended, so
+this happens after every such request. To go on, create a new token, put it into `access_token` and restart. A restart
+with the old token does not help.
+
+The second address deletes the person whose id is in the request and answers with a code and a link to a status page.
+Meta signs these requests with the id of a Facebook user, and the people who write to your number have other ids. For
+most requests the status page therefore says that nothing is stored under this id, and it suggests writing to the number. When
+somebody asks you there, delete the contact in the panel or with `DELETE /api/v1/contacts/{id}?erase=true`.
+
 ## Prices and the 24-hour window
 
 When a person writes to you, a 24-hour window opens, and every new message from them starts it again. The bot can send

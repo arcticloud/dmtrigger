@@ -33,7 +33,7 @@ The secrets are files in one folder, and each file holds nothing but the value.
 | File | Content |
 |---|---|
 | `access_token` | The access key |
-| `verify_token` | A random string that you make up. VK repeats it in every event, and that is how the bot knows that an event is genuine. 1-50 characters: Latin letters, digits, `_` and `-` ([limit](https://dev.vk.ru/ru/method/groups.addCallbackServer)) |
+| `verify_token` | A random string that you make up. VK repeats it in every event, and that is how the bot knows that an event is genuine. 24-50 characters: Latin letters, digits, `_` and `-` ([upper limit](https://dev.vk.ru/ru/method/groups.addCallbackServer)). A shorter one is refused at the start, because whoever guesses it can invent events. |
 
 ```sh
 mkdir -m 700 credentials

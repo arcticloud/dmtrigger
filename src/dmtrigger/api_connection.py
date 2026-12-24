@@ -20,9 +20,9 @@ def _token_id(req: Request) -> int:
 
 
 def connection_routes(connection: Connection) -> tuple[Route, ...]:
-    def route(method: str, path: str, scope: str, action) -> Route:
+    def route(method: str, path: str, scope: str, action, *, query: frozenset[str] = frozenset()) -> Route:
         def handler(req: Request) -> Response:
-            if req.query:
+            if req.query.keys() - query:
                 raise APIError(422, "invalid_query", "unknown query parameter")
             try:
                 return json_ok(action(req), headers=_NO_STORE)
@@ -44,12 +44,15 @@ def connection_routes(connection: Connection) -> tuple[Route, ...]:
         return connection.status()
 
     def disconnect(req: Request) -> dict:
-        connection.disconnect()
+        erase = req.query.get("erase", "false")
+        if erase not in ("true", "false"):
+            raise APIError(422, "invalid_query", "erase must be true or false")
+        connection.disconnect(erase=erase == "true")
         return connection.status()
 
     return (
         route("GET", CONNECTION_PATH, "read", lambda req: connection.status()),
         route("POST", CONNECTION_PATH + "/start", "admin", start),
         route("POST", CONNECTION_PATH + "/refresh", "admin", refresh),
-        route("DELETE", CONNECTION_PATH, "admin", disconnect),
+        route("DELETE", CONNECTION_PATH, "admin", disconnect, query=frozenset(("erase",))),
     )

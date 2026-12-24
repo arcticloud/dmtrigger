@@ -35,16 +35,16 @@ from . import (ai_answers, alerts, analytics, booking, broadcast_delivery, event
                messaging_profile, moderation, next_media, payments)
 from .channels.refs import PAYLOAD_KEEP
 from .config import Account
-from .contacts import (ContactError, _cancel_contact_work, _valid_id, ensure_contact, erased_since, is_stop, opted_out,
+from .contacts import (ContactError, _cancel_contact_work, _valid_id, ensure_contact, erased_since, is_start, is_stop, opted_out,
                        remember_stop, restart_bot, set_consent, stop_bot)
-from .delivery import CAMPAIGN_KEYS
+from .delivery import CAMPAIGN_KEYS, CAMPAIGN_PRIORITY
 from .entrypoints import ITEM_PREFIX, REF_MAX, REF_MAX_KEY
 from .erasure import forget_older, forget_strangers
 from .flow_messages import SIGNATURE_KEY
 from .flow_spec import TEXT_BUTTONS_CHARS
 from .inbox import _check_reply_text, clean_inbound, is_paused, mark_taken, record_inbound
 from .matching import find, find_home, normalize
-from .meta import RATE_CODES, Graph, Result
+from .meta import POLICY_BLOCK, RATE_CODES, Graph, Result
 from .store import Store
 from .texts import WordSpec, press_delay_s, render_greeting, spec_from_json
 from .window import DM_WINDOW, STATE_KEY as WINDOW_KEY
@@ -59,6 +59,7 @@ RECHECK_AFTER_RECHECK = [20, 20]            # "check again": +20 s, +40 s (Meta 
 MAX_RETRIES = 5
 INBOX_KEEP = 7 * DAY
 SEEN_KEEP = 9 * DAY
+ABANDONED_AFTER = 30 * DAY         # a run that waits for a button nobody pressed
 HOME_RECHECK_S = 6 * 3600                   # a caption without a code word is re-read at most every 6 h
 CAPTION_BACKOFF_S = 60                      # after a failed caption read, so comments do not wait on Meta one by one
 NEXT_MEDIA_LIMIT = 100                      # posts read at once to find the next one: Meta's largest page
@@ -70,6 +71,7 @@ HOLD_EVERY_S = 60
 HOLD_MAX_S = 30 * 60                        # then other flows may answer the comment
 HOLD_MAX_ROWS = 2000
 HOLD_TRIES = 5                              # when answering fails on our side: again after 1, 2, 4 and 8 minutes
+POLICY_PAUSE_S = 3600                       # after Meta has blocked the account or taken a permission away
 CLOCK_SKEW_S = 5                            # less between our clock and Meta's is not worth correcting
 
 # Caption "comment 'BAKTOOL'" / 'напиши «промпт»' / 'слово "гайд"' ... -- the word a reel advertises,
@@ -131,6 +133,9 @@ class Engine:
         if bool(store.get_state(ai_answers.READY_KEY)) != (account.ai is not None):
             with store.tx() as c:
                 store.set_state(c, ai_answers.READY_KEY, account.ai is not None)
+        if account.ai and store.get_state(ai_answers.PERSON_KEY) != account.ai.per_person_limit:
+            with store.tx() as c:
+                store.set_state(c, ai_answers.PERSON_KEY, account.ai.per_person_limit)
         need_consent = bool(getattr(graph, "mailings_need_consent", False))
         if bool(store.get_state(mailings.CONSENT_KEY)) != need_consent:
             with store.tx() as c:
@@ -244,8 +249,9 @@ class Engine:
                 if self._moved(account) or not c.execute(*same).fetchone():
                     break
                 forget_strangers(c, row["id"], [(e.igsid, e.at) for e in events])
-                if getattr(self.graph, "name", "instagram") != "instagram" and not events and not errors:
-                    # delivery reports, stickers and the like: nothing to answer, so nothing to keep about a person
+                if not events and not stories and not errors:
+                    # delivery reports, stickers, the events of another account of the same Meta app and the like:
+                    # nothing to answer, so nothing to keep about a person
                     c.execute("UPDATE inbox SET body=? WHERE id=?", (b"{}", row["id"]))
                 c.execute("UPDATE inbox SET processed_at=?, error=? WHERE id=?",
                           (self.clock(), ",".join(errors) or None, row["id"]))
@@ -256,6 +262,15 @@ class Engine:
         with self.db.tx() as c:
             c.execute("DELETE FROM inbox WHERE processed_at IS NOT NULL AND received_at<?", (now - INBOX_KEEP,))
             c.execute("DELETE FROM seen_events WHERE at<?", (now - SEEN_KEEP,))
+            # Nobody pressed the button and no timeout is ahead: the run ends, so that the retention cleans its texts.
+            # updated_at stays the last thing that happened, because the retention counts from there.
+            abandoned = c.execute(
+                "SELECT id FROM flow_runs r WHERE state='waiting' AND updated_at<? AND NOT EXISTS "
+                "(SELECT 1 FROM jobs WHERE run_id=r.id AND status IN ('pending','sending'))",
+                (now - ABANDONED_AFTER,)).fetchall()
+            c.executemany("DELETE FROM run_buttons WHERE run_id=?", [(row["id"],) for row in abandoned])
+            c.executemany("UPDATE flow_runs SET state='cancelled', error='abandoned', next_due_at=NULL WHERE id=?",
+                          [(row["id"],) for row in abandoned])
             c.execute("DELETE FROM channel_payloads WHERE at<? AND NOT EXISTS (SELECT 1 FROM flow_runs r "
                       "WHERE r.state IN ('waiting','paused') AND payload GLOB 'dmtrigger2:' || r.id || ':*')",
                       (now - PAYLOAD_KEEP,))
@@ -501,16 +516,20 @@ class Engine:
             return True
         if erased_since(c, e.igsid, commented_at):
             return True
+        # dispatch needs the contact, but somebody whose comment starts nothing is not stored
+        c.execute("SAVEPOINT commenter")
         _upsert_contact(c, e.igsid, username=e.username, now=now)
         if e.first_name:
             _learn_names(c, e)
         event = _comment_event(e, commented_at)
         claimed = c.execute("SELECT 1 FROM flow_runs WHERE contact_id=? AND source_event_id=? LIMIT 1",
                             (e.igsid, event["id"])).fetchone()
-        if claimed:
-            return True
-        if not dispatch(c, event, now=now):
-            return False
+        started = not claimed and dispatch(c, event, now=now)
+        if not claimed and not started:
+            c.execute("ROLLBACK TO commenter")
+        c.execute("RELEASE commenter")
+        if not started:
+            return bool(claimed)
         _transcribe(c, e.igsid, event["id"], e.text, kind="comment", media_id=e.media_id, now=now)
         return True
 
@@ -654,11 +673,14 @@ class Engine:
                     log.warning("opt-out transcript failed validation")      # the opt-out itself must stand
                 set_consent(c, e.igsid, "out", now=now)
                 return
-            if row is not None and _contact_opted_out(c, e.igsid):
+            back = tap is None and not e.opened and not tombstoned and is_start(e.text)
+            if row is not None and not back and _contact_opted_out(c, e.igsid):
                 return
             _upsert_contact(c, e.igsid, action_at=action_at, now=now)
             if _contact_opted_out(c, e.igsid):
-                return
+                if not back:
+                    return
+                set_consent(c, e.igsid, "in", now=now)     # what STOP cancelled stays cancelled
             _learn_names(c, e)
             if tap is None:
                 e = self.graph.accept(c, e)
@@ -960,6 +982,9 @@ class Engine:
         if r.outcome == "token":
             with self.db.tx() as c:
                 self._token_rejected(c, self.clock(), r)
+        if r.code == POLICY_BLOCK and self.graph.meta_codes:       # a permission missing here says nothing about messages
+            with self.db.tx() as c:
+                self._account_blocked(c, self.clock(), r)
         return self._read_ok(r)
 
     def _comment_from_api(self, cm: object, media_id: str, now: float) -> ev.Comment | None:
@@ -1132,7 +1157,7 @@ class Engine:
         if status is not None:
             return self._commit(job, None, status, note)
         following, _, r = self.graph.follows_us(job["contact_id"])
-        if r.outcome == "rate_limit" or (r.outcome == "retry" and job["attempts"] < MAX_RETRIES):
+        if r.outcome in ("rate_limit", "blocked") or (r.outcome == "retry" and job["attempts"] < MAX_RETRIES):
             return self._commit(job, r, log_send=False)
         return self._commit(job, r, "done", json.dumps({"following": following}), log_send=False,
                             after=lambda c: complete_follower(c, job, following, now=self.clock()))
@@ -1165,7 +1190,7 @@ class Engine:
 
         def after(c):
             state = {"ok": "greeted", "unconfirmed": "greet_unconfirmed", "thread_refused": "refused",
-                     "not_allowed": "failed", "permanent": "failed", "token": "failed"}.get(r.outcome)
+                     "not_allowed": "failed", "permanent": "failed", "blocked": "failed", "token": "failed"}.get(r.outcome)
             if state:
                 self._set(c, flow["id"], state)
             if job["kind"] == "greet_comment" and r.outcome in ("ok", "unconfirmed", "thread_refused", "not_allowed"):
@@ -1184,7 +1209,7 @@ class Engine:
         params = json.loads(job["params"] or "{}")
         left = list(params.get("left") or [])
         now = self.clock()
-        if r.outcome in ("rate_limit", "token") or (r.outcome == "retry" and job["attempts"] < MAX_RETRIES):
+        if r.outcome in ("rate_limit", "blocked", "token") or (r.outcome == "retry" and job["attempts"] < MAX_RETRIES):
             # re-queued, or ended by a rejected token: then a press after the repair starts the check again
             return self._commit(job, r, after=lambda c: self._set(c, flow["id"], "stale"))
 
@@ -1210,8 +1235,14 @@ class Engine:
         now = self.clock()
         requeue_at = None
         if r is not None and status is None:
+            if r.outcome == "blocked" and self._only_this_job(job, r):
+                r = replace(r, outcome="permanent")
             if r.outcome == "rate_limit":
                 requeue_at = now + self._rate_limit_wait(r)
+            elif r.outcome == "blocked":                 # not delivered: kept as long as it may still be sent
+                requeue_at = now + POLICY_PAUSE_S
+                if job["deadline_at"] and requeue_at >= job["deadline_at"]:
+                    requeue_at, status, note = None, "expired", "deadline"
             elif r.outcome == "token" and job["kind"] == moderation.KIND:
                 requeue_at = now                         # held by token_blocked until there is a new token
             elif r.outcome == "retry" or (r.outcome == "unconfirmed" and job["kind"] == moderation.KIND):
@@ -1241,6 +1272,8 @@ class Engine:
             if requeue_at is not None:
                 c.execute("UPDATE jobs SET status='pending', due_at=?, updated_at=? WHERE id=?",
                           (requeue_at, now, job["id"]))
+                if r is not None and r.outcome == "blocked":     # behind the others: see _only_this_job
+                    c.execute("UPDATE jobs SET priority=MAX(priority, ?) WHERE id=?", (CAMPAIGN_PRIORITY, job["id"]))
                 sync_linked_message(c, job["id"], "pending")
             else:
                 c.execute("UPDATE jobs SET status=?, result=?, updated_at=? WHERE id=?",
@@ -1251,6 +1284,16 @@ class Engine:
             if r is not None:
                 self._account_effects(c, job, r, now, log_send)
         return r
+
+    def _only_this_job(self, job: sqlite3.Row, r: Result) -> bool:
+        """Refused again with the same code although messages of this kind have arrived since: it is not the account.
+
+        Otherwise one such message would stop the whole account every hour until its deadline. For the same reason a
+        kept message waits behind the others: they show whether the account can send again.
+        """
+        return self.db.q1("SELECT 1 FROM sends WHERE ok=1 AND kind=? AND id>"
+                          "(SELECT MAX(id) FROM sends WHERE job_id=? AND error_code=?) LIMIT 1",
+                          (job["kind"], job["id"], r.code)) is not None
 
     def _rate_limit_wait(self, r: Result) -> float:
         return r.retry_after or self.lim.rate_limit_pause_s + self.rng.uniform(0, self.lim.rate_limit_jitter_s)
@@ -1278,12 +1321,19 @@ class Engine:
             if not 0 < r.retry_after < 60:       # a short exact wait is everyday flow control, not a problem
                 alerts.emit(c, "rate_limit", now=now)
             log.warning("rate limited (code %s/%s): account paused", r.code, r.subcode)
+        if r.outcome == "blocked" or meta and r.code == POLICY_BLOCK:
+            self._account_blocked(c, now, r)
         if r.outcome == "token" or meta and r.code == 190:
             self._token_rejected(c, now, r)
         if job["kind"] in PRIVATE_KINDS:
             self._refusals(c, now, r, igsid)
         if r.stopped and igsid:              # the event about it was lost; since when we do not know
             stop_bot(c, igsid, at=job["updated_at"], now=now)
+
+    def _account_blocked(self, c, now: float, r: Result) -> None:
+        pause(c, "pause_all_until", now + POLICY_PAUSE_S)
+        alerts.emit(c, "account_blocked", now=now)
+        log.error("Meta blocks this account (code %s/%s): all sends paused for %d s", r.code, r.subcode, POLICY_PAUSE_S)
 
     def _token_rejected(self, c, now: float, r: Result) -> None:
         if r.token_fp and r.token_fp != self.graph.token_fp:

@@ -15,7 +15,8 @@ from dmtrigger.window import NO_WINDOW
 BOT, SECRET_PART = "7000001", "made-up_TOKEN"
 TOKEN = f"{BOT}:{SECRET_PART}"
 ANN = 5550001
-HOOK = {"X-Telegram-Bot-Api-Secret-Token": "vt"}
+SECRET = "made-up-secret-of-the-webhook"
+HOOK = {"X-Telegram-Bot-Api-Secret-Token": SECRET}
 CARD = {"title": "Tea", "subtitle": "Green", "image_url": "https://cdn.example/tea.jpg"}
 
 
@@ -256,12 +257,12 @@ def test_classify(e):
 # ------------------------------------------------------------------------------------------------ what comes in
 def test_only_the_secret_of_the_webhook_opens_it(e, make):
     assert e.channel.verify(HOOK, b"{}")
-    for headers in ({}, {"X-Telegram-Bot-Api-Secret-Token": ""}, {"X-Telegram-Bot-Api-Secret-Token": "vT"},
+    for headers in ({}, {"X-Telegram-Bot-Api-Secret-Token": ""}, {"X-Telegram-Bot-Api-Secret-Token": SECRET.upper()},
                     {"X-Telegram-Bot-Api-Secret-Token": "\u00e9\udcff"}):
         assert not e.channel.verify(headers, b"{}")
     empty = make(verify_token="").channel
     assert not empty.verify({"X-Telegram-Bot-Api-Secret-Token": ""}, b"{}") and not empty.verify(HOOK, b"{}")
-    assert e.channel.handshake({"hub.mode": "subscribe", "hub.verify_token": "vt", "hub.challenge": "1"}) is None
+    assert e.channel.handshake({"hub.mode": "subscribe", "hub.verify_token": SECRET, "hub.challenge": "1"}) is None
 
 
 def test_foreign_shapes_are_ignored(e):
@@ -390,7 +391,7 @@ def test_the_webhook_is_registered_at_start(make, caplog):
     e.clock.advance(600)
     e.drain()
     assert calls(e, "setWebhook") == [("setWebhook", {
-        "url": "https://bot.example.com/tg/webhook", "secret_token": "vt", "allowed_updates": ["message", "callback_query"]})] * 2
+        "url": "https://bot.example.com/tg/webhook", "secret_token": SECRET, "allowed_updates": ["message", "callback_query"]})] * 2
     assert "code 400" in caplog.text and "secret text" not in caplog.text
     caplog.clear()
     quiet = make()
@@ -402,13 +403,14 @@ def test_the_webhook_is_registered_at_start(make, caplog):
 
 @pytest.mark.parametrize("bad", [
     {"token": "7000002:x"}, {"token": BOT}, {"token": f"{BOT}:"}, {"token": f"{BOT}:a/b"}, {"account_id": "shop"},
-    {"verify_token": "a b"}, {"verify_token": "a" * 257}, {"options": {"subscribe_chat": "example"}},
+    {"verify_token": "a b" * 9}, {"verify_token": "a" * 257}, {"verify_token": "short"}, {"verify_token": "a" * 23}, {"options": {"subscribe_chat": "example"}},
     {"options": {"subscribe_chat": "-5"}}, {"options": {"subscribe_chat": True}}, {"options": {"subscribe_chat": ["@example"]}},
     {"options": {"chat": "@example"}}])
 def test_wrong_settings_stop_the_start(make, bad):
     with pytest.raises(ValueError) as exc:
         make(**bad)
     assert SECRET_PART not in str(exc.value)
+    assert ("verify_token" in str(exc.value)) == ("verify_token" in bad)
 
 
 def test_token_health(e):

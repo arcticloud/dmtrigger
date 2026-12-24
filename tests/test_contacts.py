@@ -40,15 +40,19 @@ def err_code(fn, *args, **kwargs) -> str:
 @pytest.mark.parametrize("text", [
     "stop", "STOP", "Stop", " stop ", "\tstop\n", "\u00a0stop\u00a0",
     "стоп", "СТОП", "СтОп", " стоп ", "\tСТОП\n",
+    "Stop.", "stop!", "stop,", "стоп,", "стоп.", "(stop)", "stop-", "stop \U0001f6d1", "\u26d4\ufe0fСТОП!!!", "\uff33\uff34\uff2f\uff30",
+    "STOP please", "stop, please", "stop stop", "stop now", "STOP\nnow", "стоп пожалуйста", "stop all",
+    "unsubscribe", "Unsubscribe me", "Отписаться", "отпишись", "отписка", "Стоп рассылка",
 ])
-def test_is_stop_accepts_exact_commands(text):
+def test_is_stop_accepts_stop_words_with_punctuation_and_up_to_two_more_words(text):
     assert is_stop(text) is True
 
 
 @pytest.mark.parametrize("text", [
-    "", " ", "stop stop", "please stop", "stop please", "stop now", "стоп пожалуйста",
-    "пожалуйста стоп", "stop!", "stop.", "stop,", "стоп,", "стоп.", "(stop)", "stop-",
-    "stopp", "stops", "sto", "стопп", "сстоп", "s t o p", "стoп", "STOP\nnow",
+    "", " ", "!", "please stop", "пожалуйста стоп",
+    "don't stop sending", "don't stop", "stop sending me this right now please", "stop it right now",
+    "non-stop", "stop-motion",
+    "stopp", "stops", "sto", "стопп", "сстоп", "s t o p", "стoп",
     None, 123, ["stop"],
 ])
 def test_is_stop_rejects_phrases_punctuation_and_fuzzy(text):
@@ -373,11 +377,11 @@ def test_update_contact_patch_preserves_absent_and_clears_explicit_null(store):
     assert store.q1("SELECT updated_at FROM contact_optins WHERE contact_id='831'")[0] == 200.0
     update_contact(store, "831", {"optin": "out"}, now=250.0)
     assert store.q1("SELECT updated_at FROM contact_optins WHERE contact_id='831'")[0] == 200.0
-    in_again = update_contact(store, "831", {"email": None, "optin": "in"}, now=300.0)
-    assert in_again["email"] is None and in_again["optin"] == "in"
-    assert in_again["first_name"] == "Bob"
-    assert in_again["last_user_action_at"] == 555.0
-    assert store.q1("SELECT updated_at FROM contact_optins WHERE contact_id='831'")[0] == 300.0
+    # Nobody but the person takes an opt-out back, and the refused PATCH changes nothing else.
+    before = get_contact(store, "831")
+    assert err_code(update_contact, store, "831", {"email": None, "optin": "in"}, now=300.0) == "conflict"
+    assert get_contact(store, "831") == before
+    assert store.q1("SELECT updated_at FROM contact_optins WHERE contact_id='831'")[0] == 200.0
 
 
 def test_create_update_get_reject_invalid_ids_and_missing_deleted(store):

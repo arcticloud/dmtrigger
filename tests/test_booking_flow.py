@@ -270,6 +270,29 @@ def test_at_most_three_open_bookings(env):
     assert titles(sent(env)[-1])[0] == "Mon, 18 January"
 
 
+def many(env, count, **service):
+    """How many of this many people get a time of the first Monday within one hour."""
+    env.clock.t = SUNDAY
+    booking.create_service(env.store, body(days_ahead=2, duration=10, **service), now=env.clock())
+    for number in range(count):
+        user = str(9000 + number)
+        env.store.q("INSERT INTO contacts (igsid, username) VALUES (?,?)", (user, f"person{number}"))
+        with env.store.tx() as c:
+            start = next(iter(booking.free(booking.load_desk(c, now=SUNDAY).services["service1"], now=SUNDAY).values()))[0]
+            out = booking.live(c, NODE, "first", {"_booking": {"pick": f"time:{start}"}}, {"contact": {}}, user, 1,
+                               now=SUNDAY)
+        assert ("book" in out) == (out["next"] == "yes")
+    return len(bookings(env, "confirmed"))
+
+
+def test_a_service_takes_a_few_new_bookings_an_hour(env):
+    assert many(env, booking.NEW_PER_HOUR + 3) == booking.NEW_PER_HOUR
+
+
+def test_a_group_can_fill_one_time_in_an_hour(env):
+    assert many(env, 12, seats=10) == 10
+
+
 # ------------------------------------------------------------------------------------------------ sending, restarts
 def test_a_refused_confirmation_is_repeated_and_books_once(env):
     ready(env)

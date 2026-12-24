@@ -9,12 +9,19 @@ from .delivery import enqueue
 log = logging.getLogger("dmtrigger.alerts")
 ALERT_TYPE = "owner_alert"
 SYSTEM_CODES = frozenset({
-    "rate_limit", "meta_token_rejected", "private_replies_blocked", "no_deliveries", "queue_backlog",
+    "rate_limit", "account_blocked", "meta_token_rejected", "private_replies_blocked", "no_deliveries", "queue_backlog",
     "token_refresh_failed", "token_expiring", "meta_deauthorized", "meta_request_failed",
     "payment_review",
+    "event_hook_changed",       # an address that receives events was added, or its address or personal data changed
     "ai_needs_person", "ai_daily_limit",
 })
 FLOW_NOTIFICATION = "flow_notification"
+TEXTS = {                       # sent along with the code
+    "account_blocked": "Meta refused to send messages for this account, so sending is paused for one hour. The messages "
+                       "that were waiting are kept and will be tried again. Please open Account Status in the settings "
+                       "of the Instagram app or the quality page of your Facebook Page, and check in the Meta "
+                       "dashboard that your app still has its permissions.",
+}
 
 
 def emit(c, code: str, *, now: float, cooldown: float = 3600, contact_id: str | None = None) -> None:
@@ -60,6 +67,8 @@ def queue_notifications(c, *, now: float) -> None:
             params = {"code": row["code"], "at": row["at"]}
             if row["code"] == FLOW_NOTIFICATION:
                 params["text"] = row["text"]
+            elif row["code"] in TEXTS:
+                params["text"] = TEXTS[row["code"]]
             enqueue(c, "owner_alert", contact_id=None, due_at=now, now=now,
                     dedupe_key=f"owner_alert:{row['id']}",
                     params=params)

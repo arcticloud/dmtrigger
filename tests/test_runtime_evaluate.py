@@ -189,6 +189,21 @@ class TestMessageDelivery:
         shown = shown or ("@maya" if "@" in text else "maya")
         assert out["effects"][0]["text"] == f"Hi {shown}!"
 
+    @pytest.mark.parametrize("text", ["hi https://evil.example/x", "hi www.evil.example", "hi evil.example"])
+    def test_public_reply_rejects_links_of_the_commenter(self, text):
+        node = self.text_node(text="You said: {{message.text}}", delivery="comment_reply")
+        with pytest.raises(RuntimeValidationError) as ei:
+            ev({"m": node}, "m", ctx={**CTX, "message": {"text": text}})
+        assert ei.value.code == "link_in_private_reply"
+        out = ev({"m": node}, "m", ctx={**CTX, "message": {"text": "hi @studio.ai"}})
+        assert out["effects"][0]["text"] == "You said: hi @studio.ai"
+
+    @pytest.mark.parametrize("text", ["Hi {{contact.username}}!", "Hi @{{ contact.username }}!"])
+    def test_public_reply_accepts_a_dotted_username(self, text):
+        out = ev({"m": self.text_node(text=text, delivery="comment_reply")}, "m",
+                 ctx={**CTX, "contact": {"username": "maya.bakes"}})
+        assert out["effects"][0]["text"] == "Hi @maya.bakes!"
+
     def test_public_reply_rejects_buttons(self):
         btns = [{"id": "b1", "type": "postback", "title": "Go", "next": "x"}]
         with pytest.raises(RuntimeValidationError) as ei:

@@ -13,7 +13,7 @@ from .config import _ID, _NAME, check_base_url
 from .connection import (CALLBACK_PATH, DEAUTHORIZE_PATH, DELETION_PATH, SCOPES, WEBHOOK_FIELDS, WEBHOOK_PATH,
                          write_private)
 
-GRAPH_VERSION = "v27.0"
+GRAPH_VERSION = "v26.0"
 CONTAINER_USER = (10001, 10001)             # USER in the Dockerfile
 _USERNAME = re.compile(r"[A-Za-z0-9._]{1,30}")
 _SECRET = re.compile(r"[A-Za-z0-9]{16,128}")

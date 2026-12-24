@@ -94,6 +94,18 @@ def test_panel_and_api_carry_browser_protections(db, serve, tmp_path):
                      "missing": None, "api": "no-store"}
 
 
+def test_the_panel_keeps_its_files_to_itself_and_asks_for_https_when_it_has_it(db, serve, tmp_path):
+    (tmp_path / "index.html").write_text("<!doctype html>", encoding="utf-8")
+    seen = {}
+    for address in ("https://panel.example.com", "http://127.0.0.1:8702", ""):
+        port = serve(api.make_server("127.0.0.1", 0, store=db, wake=lambda: None, static_dir=tmp_path,
+                                     panel_url=address))
+        status, headers, _ = fetch(port, "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+        assert status == 200 and headers["cross-origin-resource-policy"] == "same-origin"
+        seen[address] = headers.get("strict-transport-security")
+    assert seen == {"https://panel.example.com": "max-age=31536000", "http://127.0.0.1:8702": None, "": None}
+
+
 # ------------------------------------------------------------------ slow and idle clients
 def webhook_server(**kw):
     from dmtrigger import webhook
@@ -628,15 +640,15 @@ def test_housekeeping_forgets_old_messages_and_keeps_numbers_and_open_conversati
     env.clock.advance(11 * 86400)
     since, until = env.clock() - 40 * 86400, env.clock() + 1
     before = analytics.overview(env.store, since=since, until=until), env.store.q1("SELECT COUNT(*) n FROM sends")["n"]
-    waiting = tuple(env.store.q1("SELECT state, data FROM flow_runs WHERE flow_id='q'"))
 
     env.engine.housekeeping()
 
     assert (analytics.overview(env.store, since=since, until=until),
             env.store.q1("SELECT COUNT(*) n FROM sends")["n"]) == before
     assert [row["text"] for row in env.store.q("SELECT text FROM messages")] == ["still here"]
-    assert tuple(env.store.q1("SELECT state, data FROM flow_runs WHERE flow_id='q'")) == waiting, "still waits for a tap"
-    dump = everything(env.store).replace(waiting[1], "")
+    run = env.store.q1("SELECT state, error, data FROM flow_runs WHERE flow_id='q'")
+    assert (run["state"], run["error"]) == ("cancelled", "abandoned") and "SECRET" not in run["data"]
+    dump = everything(env.store)
     published = "".join(row["spec"] for row in env.store.q("SELECT spec FROM flow_versions"))
     assert dump.count("SECRET") == 2 * published.count("SECRET"), "only the flow itself (draft and version) has the word"
     assert env.store.q("SELECT 1 FROM events WHERE contact_id IS NOT NULL AND at<?", (env.clock() - 30 * 86400,)) == []
@@ -743,3 +755,34 @@ def test_an_owner_deletion_disconnects_after_a_crash_before_the_disconnect(make,
     env.clock.advance(3600)
     env.drain()
     assert env.c.grant is None and env.store.q("SELECT 1 FROM contacts") == []
+
+
+# ------------------------------------------------------------------ STOP and API keys
+def test_an_api_key_cannot_turn_a_stop_back_into_consent(make, serve):
+    from dmtrigger.api_contacts import contact_routes
+
+    env = make()
+    connect(env)
+    env.engine.ingest(json.dumps(dm_env("STOP", ts=int(env.clock() * 1000))).encode())
+    env.engine.process_inbox()
+    port = serve(api.make_server("127.0.0.1", 0, store=env.store, wake=lambda: None, routes=contact_routes()))
+    token = api_tokens.create_token(env.store, "helper", ["operator", "write"], now=1.0)["token"]
+
+    def call(method, path, payload):
+        body = json.dumps(payload)
+        status, _, raw = fetch(port, f"{method} /api/v1/contacts{path} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer "
+                                     f"{token}\r\nContent-Type: application/json\r\nContent-Length: {len(body)}\r\n"
+                                     f"Connection: close\r\n\r\n{body}")
+        return status, json.loads(raw)
+
+    status, answer = call("PATCH", f"/{USER}", {"optin": "in", "first_name": "Eve"})
+    assert (status, answer["error"]["code"]) == (409, "conflict")
+    person = contacts.get_contact(env.store, USER)
+    assert (person["optin"], person["first_name"]) == ("out", None)
+    assert call("PATCH", f"/{USER}", {"first_name": "Eve"})[0] == 200
+
+    assert erase_contact(env.store, USER, now=env.clock())
+    assert call("POST", "", {"id": USER, "optin": "in"})[0] == 409
+    assert contacts.get_contact(env.store, USER) is None
+    status, answer = call("POST", "", {"id": USER})
+    assert (status, answer["data"]["optin"]) == (201, "out")

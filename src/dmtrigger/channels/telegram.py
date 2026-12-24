@@ -27,7 +27,8 @@ CARD_NAME_MAX = 30                      # of a card title in front of a button t
 SHORT = "~"                             # callback_data that is a token of refs.py and not the payload itself
 
 _TOKEN = re.compile(r"([0-9]{1,25}):[A-Za-z0-9_-]+")
-_SECRET = re.compile(r"[A-Za-z0-9_-]{1,256}")
+# the only proof that a webhook is genuine, so a short one would be guessed
+_SECRET = re.compile(r"[A-Za-z0-9_-]{24,256}")
 _CHAT = re.compile(r"@[A-Za-z][A-Za-z0-9_]{3,31}|-100[0-9]{1,20}")
 _START = re.compile(r"/start(?:\s+(.*))?", re.DOTALL)
 _FOLLOWS = {"creator": True, "administrator": True, "member": True, "left": False, "kicked": False}
@@ -93,7 +94,7 @@ class Telegram(Channel):
         self.subscribe_chat = chat
         self.knows_followers = chat is not None
         if secrets.verify_token and not _SECRET.fullmatch(secrets.verify_token):
-            raise ValueError("verify_token must be 1-256 characters: Latin letters, digits, '_' and '-'")
+            raise ValueError("verify_token must be 24-256 characters: Latin letters, digits, '_' and '-'")
         super().__init__(account, secrets, transport)
 
     def use(self, token: str, account_id: str) -> None:

@@ -34,6 +34,51 @@ def test_template_builds_and_reaches_the_end(template, lang):
         assert len(replies) == library.REPLIES
 
 
+@pytest.mark.parametrize("text,refused", [
+    ("Take it on shop.example/spring", True), ("Hi {{contact.username}}, look in your messages, @shop.example", False)])
+def test_a_link_in_a_public_reply_is_named_before_publishing(text, refused):
+    spec = library.build("guide", lang="en")["spec"]
+    assert spec["nodes"]["reply"]["delivery"] == "comment_reply"
+    spec["nodes"]["reply"]["blocks"][0]["variants"][0] = text
+    assert [item["level"] for item in check(spec) if item["rule"] == "reply_link"] == ["error"] * refused
+
+
+def first_texts(spec):
+    """Every text a person can get as the first message, whichever way the flow goes."""
+    nodes, todo, out = spec["nodes"], [spec["nodes"]["start"]["next"]], []
+    while todo:
+        node = nodes[todo.pop()]
+        if node["type"] == "randomizer":
+            todo += [item["next"] for item in node["variants"]]
+            continue
+        assert node["type"] == "message"
+        block = node["blocks"][0]
+        out += [block["text"], *block.get("variants", [])]
+    return out
+
+
+@pytest.mark.parametrize("greetings", [1, library.GREETINGS])
+@pytest.mark.parametrize("template,lang", ALL)
+def test_the_first_message_says_that_an_automated_assistant_writes(template, lang, greetings):
+    lines = json.loads(library._file("_greetings"))["assistant"][lang]
+    assert len(set(lines)) == len(lines) >= 5
+    assert all("автомат" in line.lower() if lang == "ru" else "automat" in line.lower() for line in lines)
+    spec = library.build(template, lang=lang, greetings=greetings)["spec"]
+    texts = first_texts(spec)
+    assert texts and all(sum(line in text for line in lines) == 1 for text in texts), texts
+    assert len(set(texts)) == len(texts) and max(map(len, texts)) <= 160
+    if greetings == library.GREETINGS:
+        assert rules(spec) <= {"placeholder"}
+        if len(texts) > greetings:
+            assert len({line for line in lines for text in texts if line in text}) == len(lines)
+
+
+def test_a_long_offer_keeps_the_sentence_about_the_assistant():
+    lines = json.loads(library._file("_greetings"))["assistant"]["en"]
+    for text in first_texts(library.build("guide", params={"offer": "x" * 200})["spec"]):
+        assert "x" * 200 in text and any(line in text for line in lines)
+
+
 @pytest.mark.parametrize("lang", library.LANGS)
 def test_templates_of_one_account_do_not_repeat_each_other(lang):
     specs = [library.build(template, lang=lang)["spec"] for template in library.ids()]

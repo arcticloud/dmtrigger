@@ -327,7 +327,7 @@ def test_a_prefix_that_is_called_pay(make, tmp_path, prefix, strips):
     assert service.view()["unknown_orders"] == 2
     bot = channel_env(tmp_path, "telegram", account_id="123456", token="123456:AA", app_secret="", public_url=here)
     with served(bot, Payments(bot.store, SECRETS, here, lambda: None), channel=bot.channel) as post:
-        assert post(seen + "/webhook", {"X-Telegram-Bot-Api-Secret-Token": "vt"}, b'{"update_id": 1}') == 200
+        assert post(seen + "/webhook", {"X-Telegram-Bot-Api-Secret-Token": bot.channel.verify_token}, b'{"update_id": 1}') == 200
         assert post(seen + "/webhook", {}, b'{"update_id": 1}') == 401
         assert post(seen + "/pay/prodamus", {}, b"") == 401
     bot.store.close()
@@ -540,6 +540,26 @@ def test_the_price_is_optional_and_yen_have_no_cents(shop):
     assert row(shop)["status"] == "paid"
 
 
+@pytest.mark.parametrize("name", ["prodamus", "generic"])
+def test_a_price_is_needed_where_the_buyer_or_a_script_names_the_sum(shop, name):
+    for create, key in ((True, "new"), (False, "course")):
+        with pytest.raises(PaymentError) as error:
+            payments.save_product(shop.store, product(id=key, provider=name, amount=None, currency=None),
+                                  create=create, now=1)
+        assert (error.value.code, error.value.details[0]["path"]) == ("invalid_product", "amount")
+    assert payments.list_products(shop.store) == [product()]
+    assert payments.save_product(shop.store, product(provider=name), create=False, now=1)["provider"] == name
+
+
+def test_a_generic_notice_without_a_sum_needs_a_look(shop):
+    with shop.store.tx() as c:                              # a product of an older version: it still loads
+        c.execute("UPDATE payment_products SET amount=NULL, currency=NULL, provider='generic'")
+    assert payments.list_products(shop.store) == [product(provider="generic", amount=None, currency=None)]
+    assert shop.pay.receive("generic", *generic(shop, order(shop, "generic"), amount=None, currency=None)) == 200
+    assert row(shop)["status"] == "review" and not tags(shop) and not events(shop)
+    assert alert_codes(shop) == ["payment_review"]
+
+
 @pytest.mark.parametrize("name,change", [
     ("stripe", {"payment_status": "unpaid"}), ("stripe", {"payment_status": "no_payment_required"}),
     ("stripe", {"kind": "checkout.session.async_payment_failed"}), ("stripe", {"kind": "charge.refunded"}),
@@ -564,6 +584,64 @@ def test_a_test_payment_of_stripe_is_shown_and_not_counted(shop, change):
     shop.clock.advance(60)
     assert shop.pay.receive("stripe", *stripe(shop, paid)) == 200 and row(shop)["status"] == "paid"
     assert shop.pay.view()["providers"][0]["tested_at"] == shop.clock() - 60
+
+
+def refund(e, intent="pi_1", *, kind="charge.refunded", live=True, **thing):
+    raw = json.dumps({"id": "evt_2", "type": kind, "livemode": live, "data": {"object": {
+        "id": "ch_1", "payment_intent": intent, "livemode": live, **thing}}}).encode()
+    stamp = int(e.clock())
+    return {"Stripe-Signature": f"t={stamp},v1={hexmac(SECRETS['stripe'], f'{stamp}.'.encode() + raw)}"}, raw
+
+
+def bought(e):
+    with e.store.tx() as c:
+        return payments.paid(c, USER, ["course"])["course"]
+
+
+@pytest.mark.parametrize("kind", ["charge.refunded", "charge.dispute.created"])
+def test_a_refund_ends_the_payment_and_the_owner_hears_about_it(shop, kind):
+    assert shop.pay.receive("stripe", *stripe(shop, order(shop), payment_intent="pi_1")) == 200
+    assert bought(shop) and not alert_codes(shop)
+    before = list(map(dict, shop.store.q("SELECT * FROM payments")))
+    for harmless in (refund(shop, "pi_unknown", kind=kind), refund(shop, None, kind=kind), refund(shop, 5, kind=kind),
+                     refund(shop, live=False, kind=kind), refund(shop, kind="charge.succeeded")):
+        assert shop.pay.receive("stripe", *harmless) == 200
+    headers, raw = refund(shop, kind=kind)
+    assert shop.pay.receive("stripe", headers, raw + b" ") == 401
+    assert list(map(dict, shop.store.q("SELECT * FROM payments"))) == before and bought(shop) and not alert_codes(shop)
+    assert shop.pay.view()["unknown_orders"] == 0
+    for _ in range(2):
+        assert shop.pay.receive("stripe", *refund(shop, kind=kind)) == 200
+    assert row(shop)["status"] == "refunded" and not bought(shop) and alert_codes(shop) == ["payment_review"]
+    assert tags(shop) == ["paid"]                                   # taking the tag back is up to the owner
+    assert [p["status"] for p in shop.pay.recent()] == ["refunded"]
+    assert shop.pay.receive("stripe", *stripe(shop, row(shop)["id"], payment_intent="pi_1")) == 200     # a repetition
+    assert not bought(shop)
+    assert shop.pay.receive("stripe", *stripe(shop, row(shop)["id"], id="cs_2", payment_intent="pi_2")) == 200
+    assert bought(shop)
+
+
+def test_a_part_of_the_money_back_leaves_the_payment(shop):
+    shop.pay.receive("stripe", *stripe(shop, order(shop), payment_intent="pi_1"))
+    assert shop.pay.receive("stripe", *refund(shop, refunded=False, amount_refunded=100)) == 200
+    assert bought(shop) and not alert_codes(shop)
+    assert shop.pay.receive("stripe", *refund(shop, refunded=True)) == 200 and not bought(shop)
+
+
+@pytest.mark.parametrize("back", ["pi_1", "pi_2"])
+def test_one_of_two_payments_given_back_leaves_the_other(shop, back):
+    paid = order(shop)
+    shop.pay.receive("stripe", *stripe(shop, paid, payment_intent="pi_1"))
+    shop.pay.receive("stripe", *stripe(shop, paid, id="cs_2", payment_intent="pi_2"))
+    shop.pay.receive("stripe", *refund(shop, back))
+    assert bought(shop) and alert_codes(shop) == ["payment_review"]
+    shop.pay.receive("stripe", *refund(shop, "pi_2" if back == "pi_1" else "pi_1"))
+    assert not bought(shop) and {r["status"] for r in shop.store.q("SELECT status FROM payments")} == {"refunded"}
+
+
+def test_the_number_of_a_payment_at_stripe_is_kept_only_as_a_hash(shop):
+    shop.pay.receive("stripe", *stripe(shop, order(shop), payment_intent="pi_secret"))
+    assert "pi_secret" not in "".join(map(str, shop.store._con.iterdump()))
 
 
 def test_a_product_or_a_tag_that_was_deleted_goes_to_the_owner(shop):

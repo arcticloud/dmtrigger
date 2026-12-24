@@ -75,7 +75,7 @@ def _button_out(btn: dict) -> dict:
 
 
 def _reject_links(text: str, node_id: str) -> None:
-    """A private first reply carries no link; an @handle is a mention, not a link."""
+    """A private first reply and a public reply carry no link; an @handle is a mention, not a link."""
     if _URLISH.search(_HANDLE.sub(" ", text)):
         raise RuntimeValidationError("link_in_private_reply", node_id)
 
@@ -84,7 +84,7 @@ _USERNAME = re.compile(r"(?<!@)(?=\{\{\s*contact\.username\s*\}\})")
 
 
 def _mention_dotted_username(template: str, ctx: dict) -> str:
-    """`maya.bakes` reads as a link and would block the first reply; `@maya.bakes` is a mention."""
+    """`maya.bakes` reads as a link and would block the reply to a comment; `@maya.bakes` is a mention."""
     contact = ctx.get("contact")
     username = contact.get("username") if isinstance(contact, dict) else None
     if isinstance(username, str) and _URLISH.search(username):
@@ -151,7 +151,7 @@ def _message_effects(node: dict, ctx: dict, node_id: str, seed: int, step: int) 
     else:
         delivery = "dm"
     template = _pick_text(text_block, ctx, seed, step)
-    if delivery == "private_reply":
+    if delivery != "dm":
         template = _mention_dotted_username(template, ctx)
     text = render_mod.render_text(template, ctx)
 
@@ -160,6 +160,7 @@ def _message_effects(node: dict, ctx: dict, node_id: str, seed: int, step: int) 
             raise RuntimeValidationError("text_limit_public", node_id)
         if raw_buttons:
             raise RuntimeValidationError("public_reply_buttons", node_id)
+        _reject_links(text, node_id)            # the text of the commenter must not become a link in the owner's name
         return [{"type": "message", "delivery": "comment_reply", "text": text, "buttons": []}]
 
     if delivery == "private_reply":

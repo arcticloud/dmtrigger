@@ -30,6 +30,10 @@ MAX_BODY = 1 << 20
 MAX_FORM = 16 * 1024
 MAX_CONCURRENT = 16          # well below the unit's TasksMax
 READ_DEADLINE_S = 10
+BODY_AT_ONCE_S = 0.25        # a webhook arrives in one piece; a body that takes longer needs one of the places below
+BODY_READ_S = 3
+MAX_BODIES = 8               # bodies that are still arriving
+REJECTED_EVERY_S = 60        # unsigned requests: one line in the log in this time
 # All limits together stay below BoundedHTTPServer.max_connections, so nobody takes the place of a webhook.
 MAX_LINKS = 8                # people who open links
 MAX_PAYMENT = 128 * 1024
@@ -37,7 +41,7 @@ MAX_PAYMENTS = 8             # anybody can post to that address
 MAX_FEEDS = 4                # calendar apps, and anybody can pretend to be one
 MAX_CHAT = webchat.MAX_WAITING + 12         # the chat on a site: those who wait, and room for the others
 MAX_CHAT_BODIES = 4          # of them: messages that are still arriving
-CHAT_READ_S = 5
+CHAT_READ_S = 1              # 16 KB arrive at once, also through a proxy
 
 
 def make_server(host: str, port: int, *, app_secret: str | tuple[str, ...], verify_token: str,
@@ -48,14 +52,35 @@ def make_server(host: str, port: int, *, app_secret: str | tuple[str, ...], veri
     slots = threading.BoundedSemaphore(MAX_CONCURRENT)
     link_slots = threading.BoundedSemaphore(MAX_LINKS)
     payment_slots = threading.BoundedSemaphore(MAX_PAYMENTS)
+    body_slots = threading.BoundedSemaphore(MAX_BODIES)
     feed_slots = threading.BoundedSemaphore(MAX_FEEDS)
     chat_slots = threading.BoundedSemaphore(MAX_CHAT)
     chat_bodies = threading.BoundedSemaphore(MAX_CHAT_BODIES)
 
+    rejected_lock = threading.Lock()
+    rejected, rejected_told = 0, None
+
+    def tell_rejected(size: int) -> None:
+        """Anybody can send unsigned requests, so they are counted and do not get a line each."""
+        nonlocal rejected, rejected_told
+        now = time.monotonic()
+        with rejected_lock:
+            rejected += 1
+            if rejected_told is not None and now - rejected_told < REJECTED_EVERY_S:
+                return
+            count, rejected, rejected_told = rejected, 0, now
+        log.warning("webhook with bad signature rejected (%d since the last line, this one has %d bytes)", count, size)
+
     class Handler(BaseHTTPRequestHandler):
-        server_version = "dmtrigger"
-        sys_version = ""
         timeout = 15
+
+        def version_string(self) -> str:
+            return "dmtrigger"
+
+        def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
+            self.close_connection = True
+            self.request_version = "HTTP/1.0"       # an unreadable request counts as 0.9, which has no status line
+            self._reply(int(code))          # the page of http.server would name the software and repeat the request
 
         def setup(self) -> None:
             super().setup()
@@ -184,15 +209,16 @@ def make_server(host: str, port: int, *, app_secret: str | tuple[str, ...], veri
                     if not 0 <= n <= most:
                         self._reply(413)
                         return True
-                    if not chat_bodies.acquire(blocking=False):
-                        self._try_again()
-                        return True
-                    try:
-                        body = self._read(n, CHAT_READ_S)
-                    except (TimeoutError, OSError):
-                        body = None
-                    finally:
-                        chat_bodies.release()
+                    with chat.body_place(self.headers, self.client_address[0]) as free:
+                        if not free or not chat_bodies.acquire(blocking=False):
+                            self._try_again()
+                            return True
+                        try:
+                            body = self._read(n, CHAT_READ_S)
+                        except (TimeoutError, OSError):
+                            body = None
+                        finally:
+                            chat_bodies.release()
                     if body is None:
                         self.close_connection = True
                         self._reply(408)
@@ -216,11 +242,14 @@ def make_server(host: str, port: int, *, app_secret: str | tuple[str, ...], veri
                 provider = payments.provider(urlsplit(self.path).path) if payments is not None else None
             except ValueError:
                 return self._reply(400)
-            places = slots if provider is None else payment_slots
+            self._post() if provider is None else self._payment(provider)
+
+        def _work(self, places: threading.BoundedSemaphore, work: Callable[..., None], *args) -> None:
+            """Do the work in one of the places. The body is already here, so a slow sender never holds a place."""
             if not places.acquire(blocking=False):
                 return self._reply(503)
             try:
-                self._post() if provider is None else self._payment(provider)
+                work(*args)
             finally:
                 places.release()
 
@@ -229,7 +258,7 @@ def make_server(host: str, port: int, *, app_secret: str | tuple[str, ...], veri
                 return self._reply(404)
             raw = self._body(MAX_PAYMENT)
             if raw is not None:
-                self._reply(payments.receive(provider, self.headers, raw))
+                self._work(payment_slots, lambda: self._reply(payments.receive(provider, self.headers, raw)))
 
         def _gone(self) -> bool:
             """Whether the other side has closed the connection while the answer is not ready yet."""
@@ -244,9 +273,11 @@ def make_server(host: str, port: int, *, app_secret: str | tuple[str, ...], veri
             finally:
                 self.connection.settimeout(before)
 
-        def _read(self, n: int, seconds: float = READ_DEADLINE_S) -> bytes | None:
+        def _read(self, n: int, seconds: float = READ_DEADLINE_S, chunks: list[bytes] | None = None) -> bytes | None:
+            """The body; None when it does not come. With ``chunks`` a second call goes on where the first one stopped."""
             deadline = time.monotonic() + seconds
-            chunks, got = [], 0
+            chunks = [] if chunks is None else chunks
+            got = sum(map(len, chunks))
             while got < n:
                 left = deadline - time.monotonic()
                 if left <= 0:
@@ -276,10 +307,23 @@ def make_server(host: str, port: int, *, app_secret: str | tuple[str, ...], veri
             if n > most:
                 self._reply(413)
                 return None
+            chunks: list[bytes] = []
             try:
-                raw = self._read(n)
-            except (TimeoutError, OSError):
+                raw = self._read(n, BODY_AT_ONCE_S, chunks)
+            except OSError:
                 raw = None
+            if raw is None:
+                if not body_slots.acquire(blocking=False):
+                    self.close_connection = True
+                    self._try_again()
+                    return None
+                try:
+                    raw = self._read(n, BODY_READ_S, chunks)
+                except OSError:
+                    raw = None
+                finally:
+                    body_slots.release()
+            self.connection.settimeout(self.timeout)        # the answer does not share the time of the body
             if raw is None:
                 self.close_connection = True
                 self._reply(408)
@@ -293,8 +337,10 @@ def make_server(host: str, port: int, *, app_secret: str | tuple[str, ...], veri
                 except ValueError:
                     return self._reply(400)
             raw = self._body(MAX_FORM if form else max_body)
-            if raw is None:
-                return None
+            if raw is not None:
+                self._work(slots, self._received, form, raw)
+
+        def _received(self, form, raw: bytes) -> None:
             if form:
                 return self._send(form(raw))
             if channel is not None:
@@ -305,7 +351,7 @@ def make_server(host: str, port: int, *, app_secret: str | tuple[str, ...], veri
             if not genuine:
                 if connection is not None:
                     connection.webhook_bad_signature()
-                log.warning("webhook with bad signature rejected (%d bytes)", len(raw))
+                tell_rejected(len(raw))
                 return self._reply(401)
             confirmation = channel.confirm(raw) if channel is not None else None
             if confirmation is not None:

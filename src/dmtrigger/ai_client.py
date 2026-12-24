@@ -37,6 +37,7 @@ CONNECT_SECONDS = 10.0
 MAX_THREADS = 4                   # calls in progress, with those nobody waits for because a name server is silent
 STOPPED = "stopped"
 _QUOTED_WORDS = 8                 # that many words of the rules in a row mean that the answer recites them
+_QUOTED_WISHES = 4                # the same for the owner's own instructions, which are shorter and may be confidential
 
 RULES = """You answer one question of a customer in the chat of a business. The user message is JSON with two fields.
 "texts" are written by the business. They are your only source of facts.
@@ -266,7 +267,7 @@ class Model:
         except AIError as exc:
             log.warning("no answer from the model: %s %s", exc.code, exc.status or "")
             return Reply("failed", reason=exc.code, status=exc.status, pieces=tuple(pieces))
-        text, reason = check_answer(raw, pieces, secret=system, room=room)
+        text, reason = check_answer(raw, pieces, secret=system, instructions=instructions, room=room)
         return Reply("unsure" if reason else "answered", text=text, reason=reason, pieces=tuple(pieces))
 
 
@@ -275,6 +276,26 @@ class Model:
 _TOKEN = re.compile(r"[^\s<>\"\u00ab\u00bb\u201c\u201d\u201e\[\]{}|\\^`]+")
 _ADDRESS = re.compile(r"://|(?<![^\W_])(?:www\.|(?:mailto|tel|javascript|data):)|@\w"
                       r"|(?<![\w-])[_-]*[^\W_][\w-]*\.[^\W\d_]{2}", re.I)     # from the start of a name: one try each
+# "evil[.]com", "evil (dot) com"
+_BRACKETED_DOT = re.compile(r"\s{0,3}[\[({<]\s{0,3}(?:\.|dot|точка|тчк)\s{0,3}[\])}>]\s{0,3}", re.I)
+# "evil dot com": only before a usual ending, because a dot and a "точка" are ordinary words too
+_SPELLED_DOT = re.compile(
+    r"(?<=[^\W_])(?<!polka)\s{1,3}(?:dot|дот|точка|тчк)\s{1,3}(?=(?:com|net|org|info|biz|io|ru|su|by|kz|ua|uk|de"
+    r"|fr|es|pl|eu|us|co|cc|me|tv|ai|app|dev|shop|store|site|online|club|xyz|top|pro|link|click|live|space|website"
+    r"|tech|page|ком|ру|рф|рус|орг|инфо)(?![^\W_]))", re.I)
+_MESSENGER = re.compile(
+    r"(?<![^\W_])(?:telegram|telega|tg|whats ?app|viber|signal|discord|телеграм\w{0,4}|телег\w{1,2}|тг"
+    r"|в[ао](?:тс|тц|ц) ?ап\w{0,3}|вайбер\w{0,3}|сигнал\w{0,3}|дискорд\w{0,3})(?![^\W_])")
+_NEAR = 60                        # characters around the name of a messenger in which a name of a person counts
+_NAME = r"(?<!\w)([a-z][a-z0-9_]{3,31})(?!\w)"
+_ANY_NAME = re.compile(_NAME)
+_AFTER_COLON = re.compile(r"\s?(?:\w{1,12}\s?)?:\s{0,3}" + _NAME)     # "Telegram: name", "Telegram bot: name"
+_RIGHT_AFTER = re.compile(r"\s{0,3}(?:[-\u2013\u2014]\s{0,3})?" + _NAME)
+_INTRODUCED = re.compile(r"(?:@|(?<!\w)(?:user(?:name)?|nick(?:name)?|handle|login|ник\w{0,8}|логин\w{0,3}"
+                         r"|юзер\w{0,8}|пользовател\w{1,3})(?!\w))[^\w]{0,4}" + _NAME)
+_CYRILLIC = re.compile("[\u0400-\u04ff]")
+_NO_NAMES = frozenset("telegram whatsapp viber signal discord instagram facebook messenger business premium desktop"
+                      .split())
 _BEFORE = re.compile(r"^(?:[^\w@]|_)+")
 _AFTER = "()'\u2018\u2019*_~.,;:!?\u2026"
 _WORD = re.compile(r"[^\W_]+")
@@ -299,18 +320,39 @@ def _bare(token: str) -> str:
 
 
 def addresses(text: str) -> set[str]:
-    """Links, bare domains, e-mail addresses and @names in a text, exactly as written."""
-    return {token for raw in _TOKEN.findall(_visible(text)) if _ADDRESS.search(token := _bare(raw))}
+    """Links, bare domains, e-mail addresses and @names in a text, as written, only a dot in words or in brackets
+    becomes a dot."""
+    text = _SPELLED_DOT.sub(".", _BRACKETED_DOT.sub(".", _visible(text)))
+    return {token for raw in _TOKEN.findall(text) if _ADDRESS.search(token := _bare(raw))}
 
 
-def _recites(answer: str, secret: str) -> bool:
-    words, own = (_WORD.findall(_visible(text).casefold()) for text in (answer, secret))
-    known = {tuple(own[at:at + _QUOTED_WORDS]) for at in range(len(own) - _QUOTED_WORDS + 1)}
-    return any(tuple(words[at:at + _QUOTED_WORDS]) in known for at in range(len(words) - _QUOTED_WORDS + 1))
+def messenger_names(text: str) -> set[str]:
+    """What looks like the name of an account next to the name of a messenger, with or without @."""
+    text = _visible(text).casefold()
+    russian = _CYRILLIC.search(text) is not None
+    found = set()
+    for messenger in _MESSENGER.finditer(text):
+        # a digit or _ gives a name away; a plain word counts only where a name is expected
+        around = text[max(0, messenger.start() - _NEAR):messenger.end() + _NEAR]
+        found.update(name for name in _ANY_NAME.findall(around) if not name.isalpha())
+        after = text[messenger.end():messenger.end() + _NEAR]
+        found.update(_INTRODUCED.findall(after))
+        for expected in (_AFTER_COLON, *([_RIGHT_AFTER] if russian else [])):       # a Latin word in a Russian sentence
+            if name := expected.match(after):
+                found.add(name[1])
+    return found - _NO_NAMES
 
 
-def check_answer(raw: str, pieces: list[dict], *, secret: str, room: int = TEXT_PLAIN_BYTES) -> tuple[str, str]:
-    """`(text, reason)`: the answer to send, or an empty text and the reason why it must not be sent."""
+def _runs(text: str, length: int) -> set[tuple[str, ...]]:
+    words = _WORD.findall(_visible(text).casefold())
+    return {tuple(words[at:at + length]) for at in range(len(words) - length + 1)}
+
+
+def check_answer(raw: str, pieces: list[dict], *, secret: str, instructions: str = "",
+                 room: int = TEXT_PLAIN_BYTES) -> tuple[str, str]:
+    """`(text, reason)`: the answer to send, or an empty text and the reason why it must not be sent.
+
+    `secret` is everything the model was told, `instructions` the part of it that the owner wrote."""
     try:
         data = json.loads(raw)
     except (ValueError, RecursionError):
@@ -331,8 +373,14 @@ def check_answer(raw: str, pieces: list[dict], *, secret: str, room: int = TEXT_
     known = [f"{piece['title']}\n{piece['text']}" for piece in pieces]
     if addresses(text) - set().union(*map(addresses, known)):
         return "", "unknown_link"
+    if messenger_names(text) - set().union(*(_ANY_NAME.findall(_visible(piece).casefold()) for piece in known)):
+        return "", "unknown_link"
     if numbers(_visible(text)) - set().union(*(numbers(_visible(piece)) for piece in known)):
         return "", "unknown_number"
-    if _recites(text, secret):
+    if _runs(text, _QUOTED_WORDS) & _runs(secret, _QUOTED_WORDS):
+        return "", "recites_rules"
+    # what the texts say as well is no secret
+    quoted = _runs(text, _QUOTED_WISHES) & _runs(instructions, _QUOTED_WISHES)
+    if quoted - set().union(*(_runs(piece, _QUOTED_WISHES) for piece in known)):
         return "", "recites_rules"
     return text, ""

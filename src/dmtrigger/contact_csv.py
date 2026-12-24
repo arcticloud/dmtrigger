@@ -47,9 +47,9 @@ from .contacts import (
     _check_id,
     _create_contact_conn,
     _load_from_conn,
+    _said_stop,
     _update_contact_conn,
     _validate_profile,
-    contact_hash,
 )
 from .segments import _decode_filters, _query_page, validate_filters
 from .store import Store
@@ -274,13 +274,6 @@ def _validate_import_rows(c, rows: list[dict[str, Any]]) -> set[str]:
             options = _decode_options(definition[1], strict=True)
             _validate_field_value(field_type, options, value)
     return existing
-
-
-def _said_stop(c, igsid: str) -> bool:
-    return c.execute(
-        "SELECT 1 FROM contact_optins WHERE contact_id = ? AND optin = 'out' "
-        "UNION SELECT 1 FROM erased_contacts WHERE id_hash = ? AND opted_out = 1", (igsid, contact_hash(igsid)),
-    ).fetchone() is not None
 
 
 def import_contacts(db: Store, text: str, *, now: float) -> dict[str, Any]:

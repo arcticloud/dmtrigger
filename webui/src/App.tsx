@@ -5,7 +5,8 @@ import {
 } from 'lucide-react'
 import { call, forgetPerson, getToken, setToken } from './client'
 import { messages, useLang, useMessages } from './i18n'
-import { entering } from './lib/accounts'
+import { arrives, closeSession, enterFromLink } from './lib/accounts'
+import { COMMAND } from './lib/base'
 import { ChannelProvider, useChannel } from './lib/channel'
 import { useErrorText, useResource } from './lib/data'
 import { useLive } from './lib/live'
@@ -25,6 +26,8 @@ const M = messages({
     signInTitle: 'Sign in to your panel', signInText: 'Paste the access key that was printed when you created it.',
     key: 'Access key', signIn: 'Sign in', createKey: 'No key yet? Create one on the server:',
     refused: 'This account did not accept the sign-in from your other account. Go back and choose this account again, or sign in with a key of this account.',
+    switchTitle: (account: string): string => account ? `Switch to account ${account}?` : 'Switch to another account?', switchYes: 'Switch', switchNo: 'Stay as I am',
+    switchText: 'You are already signed in here with another key, and the link you opened would sign you in with a different one. If you did not choose this account yourself, stay as you are.',
   },
   ru: {
     home: 'Главная', flows: 'Сценарии', inbox: 'Диалоги', contacts: 'Контакты', broadcasts: 'Рассылки', sequences: 'Цепочки',
@@ -34,6 +37,8 @@ const M = messages({
     signInTitle: 'Вход в панель', signInText: 'Вставьте ключ доступа, который сервер показал при создании.',
     key: 'Ключ доступа', signIn: 'Войти', createKey: 'Ещё нет ключа? Создайте его на сервере:',
     refused: 'Этот аккаунт не принял вход из другого вашего аккаунта. Вернитесь назад и выберите его ещё раз или войдите с ключом от этого аккаунта.',
+    switchTitle: (account: string): string => account ? `Перейти в аккаунт ${account}?` : 'Перейти в другой аккаунт?', switchYes: 'Перейти', switchNo: 'Остаться',
+    switchText: 'Вы уже вошли сюда с другим ключом, а эта ссылка заменит его на новый. Если вы не выбирали этот аккаунт сами, оставайтесь в текущем входе.',
   },
 })
 
@@ -50,15 +55,6 @@ const PAGES: Record<PageId, { icon: LucideIcon; view: ComponentType }> = {
   settings: { icon: Settings, view: lazy(() => import('./pages/settings')) },
 }
 
-/** `dmtrigger demo` prints a link with the key in the fragment; take it and clean the address bar at once. */
-function takeKeyFromLink(): void {
-  const match = /^#token=([\w-]+)$/.exec(window.location.hash)
-  if (!match) return
-  setToken(match[1])
-  window.history.replaceState(null, '', window.location.pathname + '#/')
-}
-takeKeyFromLink()
-
 function useTheme() {
   const [theme, setTheme] = useState<'dark' | 'light'>(() => localStorage.getItem('theme') === 'light' ? 'light' : 'dark')
   useEffect(() => {
@@ -71,22 +67,27 @@ function useTheme() {
 export default function App() {
   const theme = useTheme()
   const t = useMessages(M)
-  const { toast } = useFeedback()
+  const { toast, confirm } = useFeedback()
   const [signedIn, setSignedIn] = useState(() => getToken() !== null)
-  const [arriving, setArriving] = useState<'waiting' | 'refused' | null>(entering && 'waiting')
+  const [arriving, setArriving] = useState<'waiting' | 'refused' | null>(arrives ? 'waiting' : null)
   // A key that has run out keeps the drafts for the same person; the button leaves nothing behind.
   const signOut = useCallback(() => { setToken(null); setSignedIn(false) }, [])
-  const leave = useCallback(() => { flushSync(signOut); forgetPerson() }, [signOut])
-  useEffect(() => {
-    window.addEventListener('dmtrigger:unauthorized', signOut)
-    return () => window.removeEventListener('dmtrigger:unauthorized', signOut)
+  const leave = useCallback(() => {
+    const closing = closeSession()
+    flushSync(() => { signOut(); setArriving('waiting') })
+    forgetPerson(closing)
   }, [signOut])
   useEffect(() => {
-    void entering?.then((opened) => {
+    window.addEventListener('panel:unauthorized', signOut)
+    return () => window.removeEventListener('panel:unauthorized', signOut)
+  }, [signOut])
+  useEffect(() => {
+    if (!arrives) return
+    void enterFromLink((account) => confirm({ title: t.switchTitle(account), text: t.switchText, action: t.switchYes, keep: t.switchNo })).then((entered) => {
       const inside = getToken() !== null
       setSignedIn(inside)
-      setArriving(opened ? null : 'refused')
-      if (!opened && inside) toast(t.refused, 'danger')
+      setArriving(entered === 'refused' ? 'refused' : null)
+      if (entered === 'refused' && inside) toast(t.refused, 'danger')
     })
     // The answer comes once.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -166,7 +167,7 @@ function SignIn({ refused, onDone }: { refused: boolean; onDone: () => void }) {
           {(props) => <Input {...props} type="password" autoComplete="current-password" autoFocus value={key} onChange={(event) => setKey(event.target.value)} />}
         </Field>
         <Button variant="primary" type="submit" busy={busy} disabled={!key.trim()}>{t.signIn}</Button>
-        <p className="field__hint">{t.createKey}<br /><code style={{ fontFamily: 'var(--mono)', overflowWrap: 'anywhere' }}>dmtrigger --socket /run/dmtrigger/admin.sock token create me --scope admin</code></p>
+        <p className="field__hint">{t.createKey}<br /><code style={{ fontFamily: 'var(--mono)', overflowWrap: 'anywhere' }}>{`${COMMAND} --socket /run/${COMMAND}/admin.sock token create me --scope admin`}</code></p>
       </form>
     </div>
   )

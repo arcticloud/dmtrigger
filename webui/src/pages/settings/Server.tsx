@@ -1,6 +1,7 @@
 /** The connection of a messenger that has no sign-in button: its token lies on the server. */
 import { BookOpen } from 'lucide-react'
 import { messages, useFormat, useMessages } from '../../i18n'
+import { COMMAND } from '../../lib/base'
 import { useChannel } from '../../lib/channel'
 import { Avatar, Badge, Notice } from '../../ui'
 import { CopyField } from '../../ui/CopyField'
@@ -48,7 +49,7 @@ export function ServerAccount({ link }: { link: Link }) {
     <p>{t.byHand}</p>
     <details className="more-info" open={!connection.connected}><summary>{t.replace}</summary>
       <ol className="manual">{[t.r1, t.r2, t.r3].map((step) => <li key={step}>{step}</li>)}</ol>
-      <CopyField label={t.check} value="dmtrigger check-meta --account account.toml --secrets credentials" />
+      <CopyField label={t.check} value={`${COMMAND} check-meta --account account.toml --secrets credentials`} />
       <Guide />
     </details>
   </>

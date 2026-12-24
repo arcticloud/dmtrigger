@@ -14,7 +14,7 @@ from typing import Any
 
 from .entrypoints import ITEM_PREFIX, item_id
 from .flow_spec import _check_url, _exact_fields
-from .meta import Result
+from .meta import POLICY_BLOCK, Result
 from .store import Store
 
 log = logging.getLogger("dmtrigger.profile")
@@ -177,7 +177,7 @@ def _failure(result: Result) -> tuple[str, bool]:
     """Stable code of a refusal and whether trying again can help."""
     if result.outcome == "token":
         return "token_rejected", True
-    if result.outcome == "rate_limit":
+    if result.outcome == "rate_limit" or result.code == POLICY_BLOCK:
         return "rate_limited", True
     if result.outcome in ("retry", "unconfirmed"):
         return "meta_unavailable", True

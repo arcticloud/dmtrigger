@@ -22,7 +22,12 @@ _ID_RE = re.compile(r"[0-9]{1,25}")
 _FIELD_CAPS = {"username": 100, "first_name": 120, "email": 254}
 _PROFILE_KEYS = frozenset(("username", "first_name", "email", "optin"))
 _OPTS = frozenset(("in", "out"))
-_STOP_WORDS = frozenset(("stop", "стоп"))
+# one word, or a phrase; a phrase is only needed where its first word alone does not say it
+_STOP_WORDS = frozenset(("stop", "stop all", "unsubscribe", "стоп", "стоп рассылка", "отписаться", "отпишись", "отписка"))
+_STOP_MAX_WORDS = 3
+# the way back: only the whole message, and only from the person
+_START_WORDS = frozenset(("start", "subscribe", "старт", "подписаться"))
+_WORD_EDGES = re.compile(r"^[\W_]+|[\W_]+$")
 _LIVE_RUN_STATES = ("running", "waiting", "delayed", "paused")
 # a failed run with one of these errors goes on when the person presses the button again
 REPEATABLE_ERRORS = ("message_failed", "message_expired")
@@ -90,10 +95,20 @@ def _validate_profile(profile: object) -> dict[str, Any]:
 
 
 def is_stop(text: str) -> bool:
-    """Exact STOP/СТОП command: trimming and case folding only, no punctuation/fuzzy match."""
+    """A stop word alone or with up to two words after it ("STOP please"), whatever the case, punctuation and emoji.
+
+    A longer sentence is not a command, and neither is a word that only resembles one.
+    """
     if not isinstance(text, str):
         return False
-    return text.strip().casefold() in _STOP_WORDS
+    plain = unicodedata.normalize("NFKC", text).casefold().replace("ё", "е")
+    words = [word for part in plain.split() if (word := _WORD_EDGES.sub("", part))]
+    return 0 < len(words) <= _STOP_MAX_WORDS and (words[0] in _STOP_WORDS or " ".join(words) in _STOP_WORDS)
+
+
+def is_start(text: str) -> bool:
+    """Whether somebody who wrote STOP asks for messages again."""
+    return isinstance(text, str) and _WORD_EDGES.sub("", text).casefold() in _START_WORDS
 
 
 def contact_hash(igsid: str) -> str:
@@ -342,10 +357,25 @@ def get_contact(db: Store, igsid: str) -> dict[str, Any] | None:
         return _load_from_conn(c, igsid)
 
 
+def _said_stop(c, igsid: str) -> bool:
+    """Whether the person is opted out, also when only the hash of an erased person remembers it."""
+    return c.execute(
+        "SELECT 1 FROM contact_optins WHERE contact_id = ? AND optin = 'out' "
+        "UNION SELECT 1 FROM erased_contacts WHERE id_hash = ? AND opted_out = 1", (igsid, contact_hash(igsid)),
+    ).fetchone() is not None
+
+
+def _refuse_optin_after_stop(c, igsid: str, clean: dict[str, Any]) -> None:
+    """An API key or the panel does not undo an opt-out. The flow action `set_optin` calls set_consent directly."""
+    if clean.get("optin") == "in" and _said_stop(c, igsid):
+        raise ContactError("conflict", "this person wrote STOP")
+
+
 def _create_contact_conn(c, igsid: str, clean: dict[str, Any], *, now: float) -> dict[str, Any]:
     exists = c.execute("SELECT 1 FROM contacts WHERE igsid = ?", (igsid,)).fetchone()
     if exists is not None:
         raise ContactError("conflict", "contact already exists")
+    _refuse_optin_after_stop(c, igsid, clean)
     c.execute(
         "INSERT INTO contacts (igsid, username, first_name, email) VALUES (?, ?, ?, ?)",
         (igsid, clean.get("username"), clean.get("first_name"), clean.get("email")),
@@ -369,6 +399,7 @@ def _update_contact_conn(c, igsid: str, clean: dict[str, Any], *, now: float) ->
     row = c.execute("SELECT deleted_at FROM contacts WHERE igsid = ?", (igsid,)).fetchone()
     if row is None or row[0] is not None:
         raise ContactError("not_found", "contact not found")
+    _refuse_optin_after_stop(c, igsid, clean)
     sets: list[str] = []
     args: list[Any] = []
     for key in ("username", "first_name", "email"):

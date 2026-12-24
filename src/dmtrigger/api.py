@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import math
 import mimetypes
+import os
 import re
 import socket
 import stat
@@ -30,7 +31,11 @@ from .store import Store
 MAX_BODY_BYTES = 1024 * 1024
 BODY_READ_TIMEOUT = 10.0
 READ_TIMEOUT = 10.0
+HEADER_TIMEOUT = 3.0
 MAX_CONNECTIONS = 64
+MAX_WAITING = 16             # of them: connections that have not shown a whole request or a key yet
+WAIT_AT_LEAST = 0.2          # a real request arrives at once, and a burst of them is not closed
+DISCARD_TIMEOUT = 1.0
 MAX_QUERY_FIELDS = 200
 MAX_JSON_DEPTH = 128
 WRITE_TIMEOUT = 10.0
@@ -56,25 +61,11 @@ _BROWSER_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
     "Permissions-Policy": "camera=(), geolocation=(), microphone=()",
 }
 # Vite puts a content hash into every bundled file name.
 _HASHED_ASSET = re.compile(r".+-[A-Za-z0-9_-]{8}\.[a-z0-9]+")
-_STATUS_CODES = {
-    400: "invalid_request",
-    401: "unauthorized",
-    403: "forbidden",
-    404: "not_found",
-    405: "method_not_allowed",
-    408: "request_timeout",
-    411: "length_required",
-    413: "payload_too_large",
-    414: "uri_too_long",
-    431: "headers_too_large",
-    500: "internal_error",
-    501: "not_implemented",
-    503: "service_unavailable",
-}
 
 
 class APIError(Exception):
@@ -172,6 +163,7 @@ class Request:
     path: str = ""
     shutdown_event: threading.Event | None = None
     caller: dict[str, Any] | None = None        # the key that made the request (api_tokens.identify)
+    gone: Callable[[], bool] = lambda: False    # whether the client has closed the connection
 
     def json(self) -> Any:
         if not self.body:
@@ -380,6 +372,7 @@ class _ControlServer(ThreadingHTTPServer):
         origins: tuple[str, ...],
         routes: tuple[_CompiledRoute, ...],
         clock: Callable[[], float],
+        https: bool,
     ):
         super().__init__(address, handler)
         self.store = store
@@ -388,8 +381,38 @@ class _ControlServer(ThreadingHTTPServer):
         self.origins = origins
         self.routes = routes
         self.clock = clock
+        self.https = https                                  # browsers open the panel through HTTPS only
         self.shutdown_event = threading.Event()
         self._slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        self._waiting: dict[socket.socket, float] = {}      # since when, the oldest first
+        self._waiting_lock = threading.Lock()
+
+    def hold(self, connection: socket.socket) -> bool:
+        """Count a connection as waiting. Over the limit those that have waited longest are closed, not the new one,
+        so silent connections cannot keep a real request out. True when any was closed."""
+        now = time.monotonic()
+        silent = []
+        with self._waiting_lock:
+            for other, since in self._waiting.items():
+                if len(self._waiting) - len(silent) < MAX_WAITING or now - since < WAIT_AT_LEAST:
+                    break
+                silent.append(other)
+            for other in silent:
+                del self._waiting[other]
+            self._waiting[connection] = now
+        for other in silent:
+            try:
+                other.shutdown(socket.SHUT_RDWR)            # wakes up its thread, which closes it
+                if os.name == "nt":
+                    other.close()                           # there only this wakes it up
+            except OSError:
+                pass
+        return bool(silent)
+
+    def admit(self, connection: socket.socket) -> bool:
+        """The connection does not wait any more; False when it was closed because of the limit."""
+        with self._waiting_lock:
+            return self._waiting.pop(connection, None) is not None
 
     def shutdown(self) -> None:
         self.shutdown_event.set()
@@ -400,12 +423,15 @@ class _ControlServer(ThreadingHTTPServer):
         super().server_close()
 
     def process_request(self, request: Any, client_address: Any) -> None:
-        if not self._slots.acquire(blocking=False):
+        closed = self.hold(request)
+        if not self._slots.acquire(timeout=0.25 if closed else 0):      # the threads of the closed ones need a moment
+            self.admit(request)
             self._reject_busy(request)
             return
         try:
             super().process_request(request, client_address)
         except BaseException:
+            self.admit(request)
             self._slots.release()
             raise
 
@@ -413,6 +439,7 @@ class _ControlServer(ThreadingHTTPServer):
         try:
             super().process_request_thread(request, client_address)
         finally:
+            self.admit(request)
             self._slots.release()
 
     @staticmethod
@@ -548,9 +575,10 @@ def _safe_header(name: Any, value: Any) -> bool:
 
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
-    server_version = "dmtrigger"
-    sys_version = ""
     timeout = READ_TIMEOUT
+
+    def version_string(self) -> str:
+        return "dmtrigger"
 
     # ---- silence request logging (no query, auth header or body in logs) ----
     def log_message(self, format: str, *args: Any) -> None:
@@ -568,7 +596,7 @@ class _Handler(BaseHTTPRequestHandler):
             self.connection.settimeout(READ_TIMEOUT)
         except OSError:
             pass
-        limit_headers(self, READ_TIMEOUT)
+        limit_headers(self, min(HEADER_TIMEOUT, READ_TIMEOUT))
 
     def do_GET(self) -> None:
         self._dispatch()
@@ -592,39 +620,24 @@ class _Handler(BaseHTTPRequestHandler):
         self._dispatch()
 
     def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
-        self.close_connection = True
-        try:
-            text = message or "Request failed"
-            payload = {
-                "ok": False,
-                "error": {
-                    "code": _STATUS_CODES.get(int(code), "http_error"),
-                    "message": text,
-                    "details": [],
-                },
-            }
-            body = _encode_json(payload)
-            self.send_response(int(code), message)
-            self.send_header("Content-Type", _JSON_CT)
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Connection", "close")
-            self._send_browser_headers()
-            self.end_headers()
-            if getattr(self, "command", None) != "HEAD":
-                self.wfile.write(body)
-                self.wfile.flush()
-        except OSError:
-            pass
+        # Unreadable requests and unknown methods: no text, because it would repeat what was sent.
+        self.request_version = "HTTP/1.1"           # an unreadable request counts as 0.9, which has no status line
+        self._write(int(code), b"", "text/plain", {}, head=False)
 
     def _send_browser_headers(self) -> None:
         for name, value in _BROWSER_HEADERS.items():
             self.send_header(name, value)
+        if self.server.https:
+            self.send_header("Strict-Transport-Security", "max-age=31536000")
 
     # ---- request entry point ----
     def _dispatch(self) -> None:
         self.close_connection = True
         self._cors_origin = None
         self._has_origin = False
+        self._unread = 0
+        if not self.server.admit(self.connection):
+            return
         try:
             headers_done(self, READ_TIMEOUT)
             self._process_request()
@@ -645,6 +658,25 @@ class _Handler(BaseHTTPRequestHandler):
                 )
             except Exception:
                 pass
+        finally:
+            if self._unread:
+                self._discard_body()
+
+    def _discard_body(self) -> None:
+        """Take in the body of a refused request for a moment: closing on unread bytes would reset the connection, and
+        the client would never see the answer."""
+        self.server.hold(self.connection)
+        deadline = time.monotonic() + DISCARD_TIMEOUT
+        try:
+            self.connection.shutdown(socket.SHUT_WR)
+            while self._unread > 0 and (left := deadline - time.monotonic()) > 0:
+                self.connection.settimeout(left)
+                chunk = self.rfile.read1(min(65536, self._unread))
+                if not chunk:
+                    return
+                self._unread -= len(chunk)
+        except OSError:
+            pass
 
     def _process_request(self) -> None:
         origin = self.headers.get("Origin") if self.headers is not None else None
@@ -668,7 +700,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if path == "/health":
             if method in ("GET", "HEAD"):
-                resp = json_response({"ok": True})
+                resp = json_response({"ok": True, **({"demo": True} if getattr(self.server, "demo", False) else {})})
                 self._send_response(
                     resp.status, resp.body, resp.content_type, resp.headers,
                     head=(method == "HEAD"), cors_origin=cors_origin, has_origin=has_origin,
@@ -762,6 +794,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _read_body(self) -> bytes:
         length = self._parse_content_length()
+        self._unread = 0
         if length is None or length == 0:
             return b""
         deadline = time.monotonic() + BODY_READ_TIMEOUT
@@ -793,9 +826,9 @@ class _Handler(BaseHTTPRequestHandler):
         cors_origin: str | None,
         has_origin: bool,
     ) -> None:
-        # Validate/read body framing before auth so malformed or oversized requests
-        # are rejected consistently and no unbounded bytes are consumed.
-        body = self._read_body()
+        # Validate body framing before auth so malformed or oversized requests are
+        # rejected consistently. The body itself is read only after the key is checked.
+        self._unread = self._parse_content_length() or 0
         matches: list[tuple[re.Match[str], _CompiledRoute]] = []
         for compiled in self.server.routes:
             match = compiled.regex.fullmatch(path)
@@ -845,6 +878,17 @@ class _Handler(BaseHTTPRequestHandler):
                 )
             return
 
+        if caller is None:                          # anybody may send this body, so it waits like a silent connection
+            self.server.hold(self.connection)
+            body = self._read_body()
+            if not self.server.admit(self.connection):
+                return
+        else:
+            body = self._read_body()
+            if body and not self._token_is_live(authorization, float(self.server.clock())):       # ended meanwhile
+                raise _HTTPProblem(401, "unauthorized", "Authentication required", {"WWW-Authenticate": "Bearer"})
+        now = float(self.server.clock())
+
         request = Request(
             store=self.server.store,
             wake=self.server.wake,
@@ -857,6 +901,7 @@ class _Handler(BaseHTTPRequestHandler):
             path=path,
             shutdown_event=self.server.shutdown_event,
             caller=caller,
+            gone=self._gone,
         )
         try:
             response = route.handler(request)
@@ -881,6 +926,21 @@ class _Handler(BaseHTTPRequestHandler):
             has_origin=has_origin,
         )
 
+    def _gone(self) -> bool:
+        before = self.connection.gettimeout()
+        try:
+            self.connection.settimeout(0)
+            return self.connection.recv(1, socket.MSG_PEEK) == b""
+        except BlockingIOError:
+            return False
+        except OSError:
+            return True
+        finally:
+            try:
+                self.connection.settimeout(before)
+            except OSError:
+                pass
+
     def _token_is_live(self, authorization: Any, now: float) -> bool:
         """Distinguish a valid token lacking scope (403) without mutating last_used."""
         token = api_tokens._parse_bearer(authorization)
@@ -904,9 +964,8 @@ class _Handler(BaseHTTPRequestHandler):
         has_origin: bool,
     ) -> None:
         if method not in ("GET", "HEAD"):
-            self._send_error_response(
-                405, "method_not_allowed", "Method not allowed",
-                headers={"Allow": "GET, HEAD"},
+            self._send_response(
+                405, b"", "text/plain", {"Allow": "GET, HEAD"},
                 cors_origin=cors_origin, has_origin=has_origin,
             )
             return
@@ -1164,6 +1223,7 @@ def make_server(
     origins: tuple[str, ...] = (),
     clock: Callable[[], float] = time.time,
     routes: tuple[Route, ...] | list[Route] = (),
+    panel_url: str = "",
 ) -> ThreadingHTTPServer:
     root: Path | None = None
     if static_dir is not None:
@@ -1184,4 +1244,5 @@ def make_server(
         origins=tuple(configured_origins),
         routes=compiled,
         clock=clock,
+        https=panel_url.lower().startswith("https://"),
     )

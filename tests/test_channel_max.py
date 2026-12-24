@@ -29,7 +29,7 @@ from dmtrigger.inbox import manual_reply
 from dmtrigger.window import NO_WINDOW
 
 BOT, ANN = 229229229, 123456789
-TOKEN, SECRET = "AAHdq-made_up", "made-up-secret"
+TOKEN, SECRET = "AAHdq-made_up", "made-up-secret-of-the-webhook"
 HOOK = {"X-Max-Bot-Api-Secret": SECRET}
 URL = "https://bot.example.com/max"
 CHANNEL = -70801090403050
@@ -655,7 +655,8 @@ def test_token_health(e):
 
 
 @pytest.mark.parametrize("bad", [
-    {"token": "a b"}, {"account_id": "unit_bot"}, {"verify_token": "vt"}, {"verify_token": "with_underscore"},
+    {"token": "a b"}, {"account_id": "unit_bot"}, {"verify_token": "vt"}, {"verify_token": "a" * 23},
+    {"verify_token": "with_underscore_in_the_middle"},
     {"verify_token": "a" * 257}, {"public_url": "https://bot.example.com:8443/max"},
     {"options": {"subscribe_chat": "@channel"}}, {"options": {"subscribe_chat": True}}, {"options": {"chat": 1}}])
 def test_wrong_settings_stop_the_start(make, bad):

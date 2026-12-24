@@ -185,22 +185,26 @@ def revoke_token(db: Store, token_id: int, *, now: float) -> bool:
         return cur.rowcount == 1
 
 
-def close_key(db: Store, token_id: int, *, now: float, visitor: bool) -> bool:
+def close_key(db: Store, token_id: int, *, now: float, visitor: tuple[str | None, int | None] | None) -> bool:
     """revoke_token() for the panel, which cannot make a first key: somebody has to stay who can sign in as the owner.
 
-    ``visitor``: the caller came from another account and closes only such sign-ins.
+    ``visitor``: the issuer_url and issuer_key of a caller who came from another account. Such a caller closes only the
+    sign-ins made with the same key of the same account.
     """
     with db.tx() as c:
-        row = c.execute("SELECT scopes, revoked_at, expires_at FROM api_tokens WHERE id=?", (token_id,)).fetchone()
+        row = c.execute("SELECT scopes, revoked_at, expires_at, issuer_url, issuer_key FROM api_tokens WHERE id=?",
+                        (token_id,)).fetchone()
         if not is_live(row, now):
             return False
         if row["expires_at"] is None:
-            if visitor:
+            if visitor is not None:
                 raise KeyKept("session_key")
             others = c.execute("SELECT scopes FROM api_tokens WHERE id<>? AND revoked_at IS NULL AND expires_at IS NULL",
                                (token_id,)).fetchall()
             if "admin" in _load_scopes(row["scopes"]) and not any("admin" in _load_scopes(r["scopes"]) for r in others):
                 raise KeyKept("last_owner_key")
+        elif visitor is not None and (None in visitor or visitor != (row["issuer_url"], row["issuer_key"])):
+            raise KeyKept("foreign_session")
         c.execute("UPDATE api_tokens SET revoked_at=? WHERE id=?", (now, token_id))
         return True
 
@@ -234,7 +238,8 @@ def identify(db: Store, authorization: str | None, required: str, *, now: float)
         return None
     digest = _token_hash(token)
     row = db.q1(
-        "SELECT id, name, scopes, revoked_at, shared, expires_at, issuer FROM api_tokens WHERE token_hash=?",
+        "SELECT id, name, scopes, revoked_at, shared, expires_at, issuer, issuer_url, issuer_key "
+        "FROM api_tokens WHERE token_hash=?",
         (digest,),
     )
     if not is_live(row, now):
@@ -251,4 +256,5 @@ def identify(db: Store, authorization: str | None, required: str, *, now: float)
         )
         if cur.rowcount != 1:
             return None
-    return {"id": row["id"], "name": row["name"], "role": ROLES[granted[-1]], "shared": bool(row["shared"]), "issuer": row["issuer"]}
+    return {"id": row["id"], "name": row["name"], "role": ROLES[granted[-1]], "shared": bool(row["shared"]),
+            "issuer": row["issuer"], "issuer_url": row["issuer_url"], "issuer_key": row["issuer_key"]}

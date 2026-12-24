@@ -196,7 +196,7 @@ They belong to the account and not to a flow: `PUT /messaging-profile` names the
 
 One event starts at most one run. The first of these that can start takes the event:
 
-1. A STOP word: the person is opted out and nothing starts.
+1. A STOP word: the person is opted out and nothing starts. Only the person can come back: the message `START`, `subscribe`, `старт` or `подписаться` opts them in again and is then handled like any other message. The Start button of a messenger does not.
 2. `ref_link` or `ad_click`. A trigger with more filled lists goes first, so an exact ref goes before "any link".
 3. The flow of the tapped starter or menu item.
 4. For a typed message: the open question of a running flow.

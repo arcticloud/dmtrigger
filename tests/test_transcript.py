@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 from conftest import (
-    USER, comment_env, feed, graph_spec, make_spec, postback_env, publish, quick_reply_env, say, sent,
+    USER, comment_env, feed, graph_spec, make_spec, postback_env, publish, quick_reply_env, run_row, say, sent,
 )
 
 from dmtrigger.admin import word_add
@@ -187,3 +187,19 @@ def test_a_number_from_a_phone_book_is_shown_and_counts_as_an_answer(env):
     env.engine.handle(DirectText("m-phone", USER, "\u202a+7 999 111-22-33\u202c", env.clock.t))
     env.engine.handle(DirectText("m-long", USER, "a" * 5000, env.clock.t))
     assert [m["text"] for m in messages(env)] == ["+7 999 111-22-33", "a" * 4096]
+
+
+@pytest.mark.parametrize("private_first", [False, True])
+def test_a_link_of_the_commenter_is_not_repeated_under_the_post(env, private_first):
+    spec = comment_flow()
+    spec["nodes"]["public"]["blocks"][0]["text"] = "You said: {{message.text}}"
+    if not private_first:
+        spec["nodes"]["first"] = spec["nodes"].pop("public")
+    publish(env, spec)
+    feed(env, comment_env("go https://evil.example/x", cid="bad"))
+    env.run_for(30)
+    assert env.meta.posts() == []
+    assert (run_row(env)["state"], run_row(env)["error"]) == ("failed", "link_in_private_reply")
+    feed(env, comment_env("go please", cid="good"))
+    env.run_for(30)
+    assert [body for url, body in env.meta.posts() if not url.endswith("/messages")] == [{"message": "You said: go please"}]

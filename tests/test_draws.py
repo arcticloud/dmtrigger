@@ -61,9 +61,23 @@ def test_earlier_winners_by_the_option(db):
     second = draw(db, "giveaway", 2, now=NOW)
     assert not set(ids(first)) & set(ids(second))
     assert (second["participants"], second["excluded"]) == (2, 4)
-    assert preview(db, "giveaway") == {"participants": 0, "excluded": 6}
-    assert preview(db, "giveaway", exclude_previous=False) == {"participants": 6, "excluded": 0}
+    assert preview(db, "giveaway") == {"participants": 0, "excluded": 6, "web_visitors": 0}
+    assert preview(db, "giveaway", exclude_previous=False) == {"participants": 6, "excluded": 0, "web_visitors": 0}
     assert draw(db, "giveaway", 6, exclude_previous=False, now=NOW)["participants"] == 6
+
+
+def test_visitors_of_a_site_are_counted(db):
+    """A browser is one visitor, and one person can open many of them: the owner has to see how many there are."""
+    for igsid in PEOPLE[:4]:
+        db.q("INSERT INTO web_sessions (visitor, key_hash, created_at, last_at) VALUES (?,?,?,?)", (igsid, igsid, NOW, NOW))
+    delete_contact(db, PEOPLE[5], now=NOW)
+    tag(db, PEOPLE[3], "staff")                                      # left out, so not counted either
+    create_contact(db, "7000099", {"username": "one more"}, now=NOW)
+    tag(db, "7000099", "giveaway")
+    assert preview(db, "giveaway", exclude_tag="staff") == {"participants": 5, "excluded": 1, "web_visitors": 3}
+    made = draw(db, "giveaway", 2, exclude_tag="staff", now=NOW)
+    assert (made["participants"], made["web_visitors"]) == (5, 3)
+    assert get_draw(db, made["id"], now=NOW)["web_visitors"] == 3
 
 
 def test_winners_of_another_tag_still_take_part(db):

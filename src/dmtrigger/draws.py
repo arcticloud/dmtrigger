@@ -56,7 +56,8 @@ def preview(store: Store, tag: str, *, exclude_tag: str | None = None, exclude_p
         if exclude_tag is not None:
             _check_tag(c, exclude_tag, "exclude_tag")
         ids, excluded = _people(c, tag, exclude_tag, exclude_previous)
-    return {"participants": len(ids), "excluded": excluded}
+        visitors = {row[0] for row in c.execute("SELECT visitor FROM web_sessions")}
+    return {"participants": len(ids), "excluded": excluded, "web_visitors": sum(igsid in visitors for igsid in ids)}
 
 
 def _list_hash(ids: list[str]) -> str:
@@ -116,6 +117,9 @@ def _load(c: Any, draw_id: int, now: float) -> dict[str, Any]:
     row = c.execute(f"SELECT {_COLUMNS} FROM draws WHERE id=?", (draw_id,)).fetchone()
     if row is None:
         raise DrawError("not_found", "draw not found")
+    # visitors of the chat on a site: every browser is one, so the same person may be there many times
+    web_visitors = c.execute("SELECT COUNT(*) FROM draw_entries e JOIN web_sessions s ON s.visitor=e.contact_id "
+                             "WHERE e.draw_id=?", (draw_id,)).fetchone()[0]
     window = dm_window(c)
     winners = []
     for place, igsid, username, first_name, last_action, optin, stopped in c.execute(
@@ -129,7 +133,7 @@ def _load(c: Any, draw_id: int, now: float) -> dict[str, Any]:
             "opted_out": optin == "out",
             "window_open": bool(last_action) and stopped is None and now - last_action < window,
         })
-    return {**_shape(row), "winners": winners}
+    return {**_shape(row), "web_visitors": web_visitors, "winners": winners}
 
 
 def get_draw(store: Store, draw_id: int, *, now: float) -> dict[str, Any]:

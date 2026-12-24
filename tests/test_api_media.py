@@ -11,8 +11,8 @@ from types import SimpleNamespace
 import pytest
 
 from conftest import Clock
-from dmtrigger import api, demo
-from dmtrigger.api_media import CACHE_S, MediaFeed, media_routes
+from dmtrigger import api, demo, demo_media
+from dmtrigger.api_media import CACHE_S, KEPT_CURSORS, MediaFeed, media_routes
 from dmtrigger.api_tokens import create_token
 from dmtrigger.config import Account, Secrets
 from dmtrigger.meta import Graph
@@ -104,6 +104,42 @@ def test_pages_are_remembered_for_a_minute_per_account(panel):
     panel.graph.use("another-token", "17841400000000001")
     panel.get()
     assert len(panel.calls) == 4 and "17841400000000001" in panel.calls[3][1]
+
+
+def test_only_a_cursor_from_an_earlier_page_reaches_meta(panel):
+    for query in ("?after=x", "?after=QVFI_next-1="):           # the second one is real, but nobody got it here yet
+        status, error = panel.get(query)
+        assert (status, error["code"]) == (422, "invalid_query")
+    assert panel.calls == []
+    after = panel.get()[1]["next"]
+    assert panel.get(f"?after={after}")[0] == 200 and len(panel.calls) == 2
+    panel.graph.use("another-token", "17841400000000001")       # the cursor belongs to the other account
+    assert panel.get(f"?after={after}")[0] == 422 and len(panel.calls) == 2
+
+
+def test_the_newest_cursors_are_remembered(panel):
+    feed = MediaFeed(panel.graph, panel.store, clock=panel.clock)
+
+    def page(cursor, after=None):
+        panel.script.answer = (200, {"data": [], "paging": {"cursors": {"after": cursor}, "next": "https://x"}})
+        return feed.page(limit=5, after=after)["next"]
+
+    first = after = page("c0")
+    for n in range(1, KEPT_CURSORS + 1):
+        after = page(f"c{n}", after)
+        panel.clock.advance(1)
+    calls = len(panel.calls)
+    with pytest.raises(api.APIError) as caught:
+        feed.page(limit=6, after=first)
+    assert caught.value.status == 422 and len(panel.calls) == calls
+    assert page("more", after) == "more"
+
+
+@pytest.mark.parametrize("after", ["x", "-3", "1_0", "QVFI="])
+def test_the_demo_refuses_a_cursor_that_is_not_a_number(after):
+    with pytest.raises(api.APIError) as caught:
+        demo_media.page({"limit": "6", "after": after}, lang="en", now=0)
+    assert (caught.value.status, caught.value.code) == (422, "invalid_query")
 
 
 def test_a_key_that_changes_no_flows_does_not_spend_the_requests_to_meta(panel):

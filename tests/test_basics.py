@@ -115,9 +115,9 @@ def test_spec_rules():
 
 
 def test_render_and_delays():
-    assert render_greeting("Привет, {name}! Держи", "nik") == "Привет, nik! Держи"
+    assert render_greeting("Привет, {name}! Держи", "ada") == "Привет, ada! Держи"
     assert render_greeting("Привет, {name}! Держи", None) == "Привет! Держи"
-    assert render_greeting("Привет, {name}! Держи", "nik", "Никита") == "Привет, nik! Держи"
+    assert render_greeting("Привет, {name}! Держи", "ada", "Никита") == "Привет, ada! Держи"
     assert render_greeting("Привет, {name}! Держи", None, "Никита") == "Привет, Никита! Держи"
     assert render_greeting("Привет, {name}! Держи", None, "site.com") == "Привет! Держи"
     assert [press_delay_s(i) for i in (0, 6, 7, 13, 14, 19)] == [5, 5, 10, 10, 15, 15]
@@ -144,6 +144,7 @@ def test_classify():
     assert classify(500, {"error": {"code": 1}}).outcome == "unconfirmed"
     assert classify(400, {"error": {"code": 100}}).outcome == "permanent"
     assert classify(400, {"error": {"code": 551}}).outcome == "permanent"
+    assert classify(400, {"error": {"code": 368}}, post=True).outcome == "blocked"
 
 
 def test_quota_header():

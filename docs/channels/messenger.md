@@ -107,13 +107,33 @@ The program must already be running, because Meta checks the address at once.
 2. Enter your `public_url` with `/webhook` at the end as the **Callback URL**, for example
    `https://bot.example.com/fb/webhook`, and the content of `verify_token` as the **Verify token**.
 3. Subscribe to these fields of the object **Page**: `messages`, `messaging_postbacks`, `messaging_referrals`, `feed`.
-4. Publish the app. Meta asks for a link to a privacy policy.
+4. Enter the two addresses for removed permissions, as described below.
+5. Publish the app. Meta asks for a link to a privacy policy.
 
 Now write a keyword to the Page from an account that has a role on the app. The answer should arrive at once.
 
 Comments are different before the app is published: in our check Meta sent no events about them, not even for an
 administrator of the app. The program still answers them, but only when it reads the posts itself, every 15 minutes and
 right after a start.
+
+### When somebody removes the app
+
+Meta tells your server when a person removes the app from their Facebook account, and when they ask to have their data
+deleted. Enter these addresses in the app, with your own `public_url`:
+
+| Field of the app | Address |
+|---|---|
+| **Deauthorize callback URL**, in the settings of Facebook Login | `https://bot.example.com/fb/meta/deauthorize` |
+| **Data deletion request URL**, in *App settings > Basic* | `https://bot.example.com/fb/meta/data-deletion` |
+
+The first address stops all sending and raises the alert `meta_deauthorized`. Meta does not say whose token ended, so
+this happens after every such request. To go on, create a new token, put it into `access_token` and restart. A restart
+with the old token does not help.
+
+The second address deletes the person whose id is in the request and answers with a code and a link to a status page.
+Meta signs these requests with the id of a Facebook user, and the people who write to your Page have other ids. For
+most requests the status page therefore says that nothing is stored under this id, and it suggests writing to the Page. When
+somebody asks you there, delete the contact in the panel or with `DELETE /api/v1/contacts/{id}?erase=true`.
 
 ## 7. App Review
 

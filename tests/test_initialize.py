@@ -32,7 +32,8 @@ def test_flags_write_settings_the_server_accepts(tmp_path, capsys, docker):
     assert init(root, *FLAGS, "--app-secret", SECRET, "--username", "@my.brand", *(["--docker"] if docker else [])) == 0
     account = load_account(root / "account.toml")
     assert (account.login, account.graph_host) == ("instagram", "https://graph.instagram.com")
-    assert (account.ig_user_id, account.username, account.graph_version) == ("", "my.brand", "v27.0")
+    assert (account.ig_user_id, account.username, account.graph_version) == ("", "my.brand", "v26.0")
+    assert 'graph_version = "v26.0"' in (root / "account.toml").read_text(encoding="utf-8")
     assert account.public_url == "https://bot.example.com/hooks/ig" and account.dry_run is False
     assert account.listen_host == account.control.host == ("0.0.0.0" if docker else "127.0.0.1")
     assert docker or account.state_dir == root / "state"
@@ -162,7 +163,7 @@ def test_check_meta_uses_the_connected_token(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr("dmtrigger.meta.urllib_transport", transport)
     assert cli.main(["check-meta", "--account", str(tmp_path / "account.toml"),
                      "--secrets", str(tmp_path / "credentials")]) == 0
-    assert seen == [("https://graph.instagram.com/v27.0/me?fields=user_id", "Bearer stored")]
+    assert seen == [("https://graph.instagram.com/v26.0/me?fields=user_id", "Bearer stored")]
 
 
 # ---- dmtrigger serve ----

@@ -63,7 +63,7 @@ export function PostsField({ value, onChange }: { value: string[]; onChange: (ne
           const post = known.get(id)
           return (
             <li key={id}>
-              <Shot url={post?.thumbnail_url ?? undefined} />
+              <Shot trusted url={post?.thumbnail_url ?? undefined} />
               <div><b className="truncate">{post ? post.caption || t.noCaption : t.postUnknown}</b><small className="truncate">{post ? about(post) : id}</small></div>
               <IconButton label={t.removePost} icon={X} size="s" onClick={() => toggle(id)} />
             </li>)
@@ -77,7 +77,7 @@ export function PostsField({ value, onChange }: { value: string[]; onChange: (ne
         <div className="posts" aria-busy={feed.loading || undefined}>
           {shown.map((post) => (
             <button key={post.id} type="button" className="post" aria-pressed={value.includes(post.id)} onClick={() => toggle(post.id)}>
-              <Shot url={post.thumbnail_url ?? undefined} /><span className="post__mark" aria-hidden><Check size={14} /></span>
+              <Shot trusted url={post.thumbnail_url ?? undefined} /><span className="post__mark" aria-hidden><Check size={14} /></span>
               <b>{post.caption || t.noCaption}</b><small>{about(post)}</small>
             </button>))}
           {feed.loading && Array.from({ length: feed.first ? 8 : 4 }, (_, index) => <div key={index} className="post" aria-hidden><Skeleton height={180} /><Skeleton width="80%" /></div>)}
@@ -98,7 +98,7 @@ export function PostLine({ id }: { id: string }) {
   const post = usePosts((posts) => !posts.some((item) => item.id === id)).posts.find((item) => item.id === id)
   return (
     <ul className="posts-chosen">
-      <li><Shot url={post?.thumbnail_url ?? undefined} />
+      <li><Shot trusted url={post?.thumbnail_url ?? undefined} />
         <div><b className="truncate">{post ? post.caption || t.noCaption : t.postNumber}</b><small className="truncate">{post ? [t[KIND[post.type]], post.timestamp !== null && date(post.timestamp)].filter(Boolean).join(', ') : id}</small></div></li>
     </ul>
   )

@@ -12,7 +12,7 @@
  * response body consumption.
  */
 
-import { BASE } from './lib/base'
+import { BASE, FLOW_DRAFT } from './lib/base'
 
 export const API_BASE = `${BASE}api/v1`
 
@@ -109,7 +109,13 @@ const MAX_RAW_BYTES = 4 * 1024 * 1024
 
 /** Set when somebody signed out. What an unfinished request wrote after that goes too, before anything reads it. */
 const LEFT = 'dmtrigger-left'
-if (sessionStorage.getItem(LEFT) !== null) sessionStorage.clear()
+function clearWork(): void {
+  sessionStorage.clear()
+  for (const name of Array.from({ length: localStorage.length }, (_, at) => localStorage.key(at))) {
+    if (name?.startsWith(FLOW_DRAFT)) localStorage.removeItem(name)
+  }
+}
+if (sessionStorage.getItem(LEFT) !== null) clearWork()
 
 const TOKEN_KEY = `dmtrigger-key:${BASE}`
 /** Panels under one origin used to share this name. Whichever opens first in the tab takes the key; the others ask for theirs. */
@@ -128,13 +134,15 @@ export function setToken(token: string | null): void {
   else sessionStorage.setItem(TOKEN_KEY, authToken)
 }
 
-/** Signing out by hand: the next person at this tab finds no drafts, no unsent messages and nothing in memory. */
-export function forgetPerson(): void {
+/** Signing out by hand: the next person at this tab finds no drafts, no unsent messages and nothing in memory.
+ *  `closing` is the last request with the old key: the page reloads after it, because a reload would cut it off. */
+export function forgetPerson(closing?: Promise<void>): void {
   authToken = null
-  sessionStorage.clear()
+  clearWork()
   sessionStorage.setItem(LEFT, '1')
   window.history.replaceState(null, '', `${window.location.pathname}#/`)
-  window.location.reload()
+  if (closing) void closing.finally(() => window.location.reload())
+  else window.location.reload()
 }
 
 /** Current bearer token, if set. */
@@ -277,7 +285,7 @@ async function errorFromResponse(response: Response, path: string): Promise<ApiE
   }
   const parsed = parseErrorBody(body)
   // A revoked key ends the session everywhere; the sign-in check itself has no session yet.
-  if (response.status === 401) window.dispatchEvent(new Event('dmtrigger:unauthorized'))
+  if (response.status === 401) window.dispatchEvent(new Event('panel:unauthorized'))
   return new ApiError(response.status, parsed.code, parsed.message, parsed.details, path)
 }
 

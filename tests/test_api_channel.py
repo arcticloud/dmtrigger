@@ -14,7 +14,7 @@ ACCOUNTS = {"telegram": {"account_id": "7000001", "token": "7000001:abc", "app_s
             "messenger": {"account_id": "100200", "limits": {"follow_gate": False}},
             "whatsapp": {"account_id": "100200"}, "tiktok": {"account_id": "_abc"},
             "vk": {"account_id": "100200", "app_secret": ""},
-            "max": {"account_id": "229229229", "app_secret": "", "verify_token": "vt-12345"},
+            "max": {"account_id": "229229229", "app_secret": ""},
             "web": {"account_id": "shop-site", "limits": {"follow_gate": False}}}
 
 

@@ -30,6 +30,7 @@ from .store import Store
 from .window import dm_window
 
 MAX_OPEN = 3                            # bookings of one person that are still ahead
+NEW_PER_HOUR = 6                        # bookings people make at one service; at least the seats of one time
 MAX_SERVICES = 50
 MAX_EXCEPTIONS = 100
 MAX_REMINDERS = 3
@@ -75,12 +76,14 @@ _WORDS = {
            "number": "Cancel {}: {}", "gone": "This time is already taken.",
            "full": "There are already {} open bookings, no more can be added.",
            "zone": "Time zone: {}", "new": "New booking: {}", "wait": "New booking, waiting for your confirmation: {}",
-           "left": "A person cancelled a booking: {}", "block": "{}: closed"},
+           "left": "A person cancelled a booking: {}", "block": "{}: closed",
+           "limit": "Too many new bookings came within an hour. For now people read that nothing is free: {}"},
     "ru": {"more": "Ещё", "none": "Ничего не подходит", "back": "Другой день", "keep": "Оставить",
            "cancel": "Отменить {}", "number": "Отменить {}: {}", "gone": "Это время уже занято.",
            "full": "Открытых записей уже {}, больше добавить нельзя.",
            "zone": "Часовой пояс: {}", "new": "Новая запись: {}", "wait": "Новая запись ждёт подтверждения: {}",
-           "left": "Человек отменил запись: {}", "block": "{}: закрыто"}}
+           "left": "Человек отменил запись: {}", "block": "{}: закрыто",
+           "limit": "За час пришло слишком много новых записей. Пока люди видят, что свободного времени нет: {}"}}
 
 
 class BookingError(ValueError):
@@ -298,6 +301,8 @@ class Desk:
     services: dict[str, Service] = field(default_factory=dict)
     mine: list[dict[str, Any]] = field(default_factory=list)
     choices: int = CHOICES
+    ask_owner: bool = False             # nobody knows who this person is: the owner confirms every booking
+    crowded: bool = False               # the service of this turn takes no more new bookings for now
 
     def book(self, service_id: str, start: int, state: str, booking_id: int | None = None) -> None:
         """What a stored booking changes here."""
@@ -399,7 +404,9 @@ def _choose(node: dict, node_id: str, pick: str, desk: Desk, say: Any, words: di
         return {"next": leave, "effects": [_message(node_id, words["full"].format(MAX_OPEN))]}
     days, zone, gone = free(service, now=now), service.zone, ""
     if kind == "time" and int(value) in days.get(_local(int(value), zone).date().isoformat(), ()):
-        state = "pending" if service.spec["confirm"] else "confirmed"
+        if desk.crowded:
+            return {"next": leave, "effects": [say("none_text")], "crowded": True}
+        state = "pending" if service.spec["confirm"] or desk.ask_owner else "confirmed"
         desk.book(service.id, int(value), state)
         return {"next": node.get("booked"), "effects": [say(f"{state}_text")], "book": (service.id, int(value), state)}
     if kind in ("day", "time", "times"):
@@ -522,6 +529,13 @@ def _alert(c: Any, word: str, booking_id: int, contact_id: str, service: Service
            meta={"code": alerts.FLOW_NOTIFICATION, "text": text})
 
 
+def _crowded(c: Any, service: Service, *, now: float) -> bool:
+    """Whether people have made too many bookings here within an hour. Those the owner made by hand do not count."""
+    made = c.execute("SELECT COUNT(*) FROM bookings WHERE service_id=? AND block=0 AND run_id IS NOT NULL "
+                     "AND created_at>?", (service.id, now - 3600)).fetchone()[0]
+    return made >= max(NEW_PER_HOUR, service.spec["seats"])
+
+
 def _render(c: Any, contact_id: str, template: str, service: Service, start: int, *, now: float) -> str:
     from .sequence_delivery import render_text
 
@@ -613,7 +627,15 @@ def live(c: Any, node: dict, node_id: str, data: dict, context: dict, contact_id
     if pick.startswith("time:") and shown and zone and shown.key != zone:
         # the button said another wall clock than this moment has now: once more the times of the chosen day
         pick = f"day:{_local(int(pick[5:]), shown).date().isoformat()}"
+    if pick.startswith("time:") and service is not None:
+        desk.crowded = _crowded(c, service, now=now)
+        # a visitor of the chat on a site: a new one costs a single request
+        desk.ask_owner = c.execute("SELECT 1 FROM web_sessions WHERE visitor=?", (contact_id,)).fetchone() is not None
     out = step(node, node_id, pick, desk, context, now=now)
+    if "crowded" in out:                    # the owner hears about it once in an hour
+        title = service.spec["title"]
+        record(c, alerts.ALERT_TYPE, at=now, event_key=f"booking:limit:{service.id}:{int(now // 3600)}",
+               meta={"code": alerts.FLOW_NOTIFICATION, "text": _WORDS[language(title)]["limit"].format(title)})
     offers = any("quick_replies" in effect for effect in out["effects"])
     if "_booking" not in data or offers and pick.startswith("made:"):       # its booking is gone, so it offers again
         supersede(c, contact_id, run_id, now=now)

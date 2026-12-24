@@ -27,6 +27,8 @@ _NO_QUERY_KEYS: frozenset[str] = frozenset()
 _KEPT = {
     "session_key": (403, "You came here from another account, and such a sign-in cannot close the keys of this one. "
                          "Sign in with a key of this account."),
+    "foreign_session": (403, "You came here from another account, and such a sign-in can close only the sign-ins made with the "
+                             "same key. Sign in with a key of this account to close this one."),
     "last_owner_key": (409, "This is the last key of an owner, and without it nobody could manage this account. "
                             "Create another owner key first, or close this one on the server."),
 }
@@ -109,7 +111,9 @@ def _delete_token(req: Request, tell) -> Response:
     try:
         _reject_unknown_query(req.query)
         token_id = _parse_token_id(req.params.get("token_id"))
-        deleted = close_key(req.store, token_id, now=req.now, visitor=req.caller["issuer"] is not None)
+        caller = req.caller
+        visitor = None if caller["issuer"] is None else (caller["issuer_url"], caller["issuer_key"])
+        deleted = close_key(req.store, token_id, now=req.now, visitor=visitor)
         elsewhere = tell(req.store, token_id, req.now)
         return json_ok({"deleted": deleted, **({"open_elsewhere": elsewhere} if elsewhere else {})})
     except KeyKept as exc:

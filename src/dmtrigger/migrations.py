@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import sqlite3
 
-TARGET_VERSION = "5"
+TARGET_VERSION = "6"
 
 # v1 -> v2: flows, contacts, inbox and campaigns.
 MIGRATION_1_TO_2 = """
@@ -199,6 +199,24 @@ CREATE TABLE IF NOT EXISTS messaging_profile_items (
  title TEXT NOT NULL, flow_id TEXT, url TEXT,
  CHECK((flow_id IS NULL) <> (url IS NULL)), UNIQUE(kind,position)
 );
+"""
+
+# v5 -> v6: a payment can be given back. SQLite cannot change a CHECK, so the table is written anew; its older indexes
+# come from ADDED_TABLES again.
+_PAYMENT_COLUMNS = ("id, product_id, provider, contact_id, run_id, flow_id, node_id, button_id, status, amount, "
+                    "currency, payment_id, created_at, paid_at, order_id, payment_hash")
+MIGRATION_5_TO_6 = f"""
+ALTER TABLE payments RENAME TO payments_v5;
+CREATE TABLE payments (
+ id TEXT PRIMARY KEY, product_id TEXT NOT NULL, provider TEXT NOT NULL, contact_id TEXT,
+ run_id INTEGER, flow_id TEXT, node_id TEXT, button_id TEXT,
+ status TEXT NOT NULL DEFAULT 'waiting' CHECK(status IN ('waiting','paid','review','again','sorted','refunded')),
+ amount TEXT, currency TEXT, payment_id TEXT, created_at REAL NOT NULL, paid_at REAL, order_id TEXT,
+ payment_hash TEXT, intent_hash TEXT
+);
+INSERT INTO payments (rowid, {_PAYMENT_COLUMNS}) SELECT rowid, {_PAYMENT_COLUMNS} FROM payments_v5;
+DROP TABLE payments_v5;
+CREATE INDEX idx_payments_intent ON payments(intent_hash) WHERE intent_hash IS NOT NULL;
 """
 
 
@@ -418,6 +436,12 @@ def _migrate_4_to_5(conn: sqlite3.Connection) -> None:
         conn.execute(statement)
 
 
+def _migrate_5_to_6(conn: sqlite3.Connection) -> None:
+    _add_missing(conn)                                      # payments came without a version of its own
+    for statement in _split_sql(MIGRATION_5_TO_6):
+        conn.execute(statement)
+
+
 def _split_sql(script: str) -> list[str]:
     """Split SQL text into complete statements (handles CHECK(...) semicolons safely)."""
     statements: list[str] = []
@@ -442,6 +466,7 @@ STEPS = {
     "2": ("3", _migrate_2_to_3),
     "3": ("4", _migrate_3_to_4),
     "4": ("5", _migrate_4_to_5),
+    "5": ("6", _migrate_5_to_6),
 }
 SUPPORTED_VERSIONS = frozenset((*STEPS, TARGET_VERSION))
 

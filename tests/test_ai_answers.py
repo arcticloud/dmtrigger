@@ -359,6 +359,36 @@ def test_daily_limit(ai):
     assert len(ai.fake.calls) == 3 and codes(ai) == ["ai_daily_limit"]
 
 
+def test_one_person_cannot_use_up_the_day_of_everybody(ai):
+    ai.boot(daily_limit=200)
+    publish(ai, flow(exits=("answered", "failed")))
+    for n in range(25):
+        say(ai, "when do you open?", f"m{n}")
+        ai.clock.advance(300)
+    assert [text for text in texts(ai) if text.startswith("went")] == ["went to answered"] * 20 + ["went to failed"] * 5
+    assert len(ai.fake.calls) == 20 and used(ai) == 20 and codes(ai) == []
+    assert (job(ai)["status"], job(ai)["result"]) == ("cancelled", "person_limit")
+    say(ai, "when do you open?", "o1", user=OTHER)
+    assert texts(ai)[-1] == "went to answered" and used(ai) == 21
+    ai.clock.advance(86_400)
+    say(ai, "when do you open?", "m30")
+    assert texts(ai)[-1] == "went to answered"
+
+
+def test_an_answer_that_was_dropped_during_the_call_counts_for_the_person(ai):
+    ai.boot(per_person_limit=1)
+    publish(ai, flow(exits=("failed",)))
+    hang(ai)
+    feed(ai, dm_env("open?", mid="m2", ts=int(ai.clock() * 1000)))     # ends the first run while the model is asked
+    release(ai)
+    assert len(ai.fake.calls) == used(ai) == 1
+
+
+def used(e):
+    with e.store.tx() as c:
+        return ai_answers.used_today(c, e.clock())
+
+
 def test_no_key_and_no_words_in_logs_and_alerts(ai, caplog):
     caplog.set_level("DEBUG")
     ai.fake.raw = (401, {}, KEY.encode())

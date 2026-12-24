@@ -91,7 +91,8 @@ and +40 s (`openreply/lib/queue/dm-worker.ts:70-92,1169-1207`).
 | "The comment is invalid for a private reply" | second private reply to the same comment | permanent, mark spent |
 | 100 or 200 / 2534037 | another app owns the thread | first reply may pass, later sends fail; conflict with another automation tool on the same account |
 | 613 / 2534040, 4, 17, 32, 80002, HTTP 429 | rate limit | pause account 15 min (+jitter), then resume spread out |
-| 10, 200-299 | permission | permanent, alert |
+| 368 | the account is blocked for a while for breaking Meta's rules | `blocked`: pause everything 1 hour, alert `account_blocked`, keep the message |
+| 10, 200-299 on a send | permission withdrawn | `blocked`, the same as 368. With a subcode about one person or one conversation (`PERMANENT_SUBCODES` in `meta.py`) and for reads: permanent |
 | 551 | user unavailable | permanent for that user |
 | 190 | token invalid/expired | stop account, alert owner |
 | 2018001 | invalid IGSID | permanent |
@@ -113,6 +114,13 @@ means no cap:
 | `dms_per_hour` | 600 | Answers of flows and keywords, manual replies and API sends |
 | `campaign_dms_per_hour` | 200 | Broadcasts and sequences |
 | `hide_comments_per_hour` | 60 | Spam comments hidden or shown again (`moderation.py`); Meta documents no limit of its own for this |
+
+A message refused as `blocked` goes back to the queue behind the others and is tried again after the pause, or expires when
+its window closes earlier. When other messages of the same kind have arrived in the meantime and this one is refused with
+the same code again, the refusal is about this message, and it fails without another pause.
+
+One person gets at most 40 automatic messages an hour (`MAX_PER_HOUR` in `flow_messages.py`). Beyond that the flow run ends
+with the error `contact_hourly_cap`. Replies written by a human are neither counted nor stopped.
 
 All are counted apart, and campaign messages have the lowest priority in the queue. A campaign therefore never
 delays an answer, and the account sends at most the sum of both DM caps. A message that waits for a cap until the 24-hour window

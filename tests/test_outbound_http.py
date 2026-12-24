@@ -41,6 +41,7 @@ def test_owner_alert_sends_once_even_when_meta_is_blocked(env, monkeypatch):
         alerts.emit(connection, "meta_token_rejected", now=env.clock())
         env.store.set_state(connection, "token_blocked", True)
     worker.tick()
+    worker._alerts.join()                       # it is sent in the background
     worker.tick()
     assert sent == [("POST", {"account": env.engine.acc.name, "code": "meta_token_rejected",
                               "at": env.clock()}, False)]

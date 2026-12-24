@@ -1,10 +1,14 @@
 """The layer between the core and a messenger, on a made-up channel without a window and with odd ids."""
 import http.client
 import json
+import os
+import subprocess
+import sys
 import threading
 import urllib.error
 import urllib.request
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from channel_env import channel_env
@@ -68,10 +72,35 @@ class Pigeon(Channel):
             {**b, "payload": refs.shorten(self.store, b["payload"])} if "payload" in b else b for b in buttons])
 
 
+def test_the_token_goes_only_to_the_messenger_and_only_encrypted():
+    # a process of its own: the opener is built when the module is loaded
+    code = '''
+import urllib.request
+from dmtrigger.channels import base
+from dmtrigger.channels.max import Max
+for opener in (base._OPENER, Max.network().keywords["opener"]):
+    names = {type(handler).__name__ for handler in opener.handlers}
+    assert names == {"HTTPSHandler", "_NoRedirect", "HTTPDefaultErrorHandler", "HTTPErrorProcessor"}, names
+    assert not any(getattr(handler, "proxies", None) for handler in opener.handlers)
+    assert set(opener.handle_open) == {"https"}, opener.handle_open
+for url in ("file:///etc/passwd", "http://example.com/", "ftp://example.com/", "data:,x", "HTTP://example.com/", ""):
+    try:
+        base.urllib_transport("GET", url, {}, None)
+    except base.NotSent:
+        continue
+    raise AssertionError(url)
+'''
+    source = Path(__file__).parents[1] / "src"
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60, env={
+        **os.environ, "PYTHONPATH": str(source), "HTTPS_PROXY": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9",
+        "ALL_PROXY": "http://127.0.0.1:9"})
+    assert done.returncode == 0, done.stderr
+
+
 @pytest.fixture
 def e(tmp_path, monkeypatch):
     monkeypatch.setattr(channels, "channel_class", lambda name: Pigeon)
-    env = channel_env(tmp_path, "telegram", account_id="1", app_secret="")
+    env = channel_env(tmp_path, "telegram", account_id="1", app_secret="", verify_token="vt")
     yield env
     env.store.close()
 
@@ -296,6 +325,8 @@ def test_payloads_live_as_long_as_their_run_and_go_with_the_person(e):
     note(e)
     refs.shorten(e.store, "nobody")
     e.clock.advance(refs.PAYLOAD_KEEP + 86400)
+    with e.store.tx() as c:                              # a run that waits for longer than 30 days ends
+        c.execute("UPDATE flow_runs SET updated_at=?", (e.clock(),))
     e.engine.housekeeping()
     (left,) = e.store.q("SELECT payload FROM channel_payloads")
     assert left["payload"].startswith("dmtrigger2:")

@@ -508,3 +508,17 @@ def test_direct_run_job_preflight_blocks_cancelled_flow_without_network(env):
     assert env.store.q1("SELECT status FROM jobs WHERE id=?", (job_id,))["status"] == "cancelled"
     assert env.store.q1("SELECT COUNT(*) n FROM sends")["n"] == 0
     assert flow_rows(env, user)[0]["state"] == "cancelled"
+
+
+@pytest.mark.parametrize("text", ["START", "start!", "Подписаться"])
+def test_only_the_person_comes_back_after_stop(env, text):
+    add_word(env)
+    feed(env, stop_dm("stop", user=USER))
+    env.drain()
+    assert get_contact(env.store, USER)["optin"] == "out"
+    feed(env, dm_env("please start it now", user=USER, mid="no", ts=int(env.clock() * 1000)))
+    env.drain()
+    assert get_contact(env.store, USER)["optin"] == "out"
+    feed(env, dm_env(text, user=USER, mid="back", ts=int(env.clock() * 1000)))
+    env.drain()
+    assert get_contact(env.store, USER)["optin"] == "in"

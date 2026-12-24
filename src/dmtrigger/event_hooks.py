@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
-from . import analytics
+from . import alerts, analytics
 from .config import Account
 from .inbox import message_mark
 from .outbound_http import HTTPSClient, OutboundError
@@ -176,6 +176,7 @@ def create_hook(db: Store, payload: object, *, now: float) -> dict[str, Any]:
         # tells the ids of two installations apart that send to one service
         if not c.execute("SELECT 1 FROM account_state WHERE key=?", (SALT_KEY,)).fetchone():
             db.set_state(c, SALT_KEY, secrets.token_hex(4))
+        alerts.emit(c, "event_hook_changed", now=now, cooldown=0)
         hook_id = c.execute(
             "INSERT INTO event_hooks (url, events, fields, secret, active, cursor, created_at) VALUES (?,?,?,?,?,?,?)",
             (values["url"], json.dumps(values["events"]), json.dumps(values["fields"]), secret,
@@ -183,10 +184,13 @@ def create_hook(db: Store, payload: object, *, now: float) -> dict[str, Any]:
         return {**_shape(c, _load(c, hook_id)), "url": values["url"], "secret": secret}
 
 
-def update_hook(db: Store, hook_id: int, payload: object) -> dict[str, Any]:
+def update_hook(db: Store, hook_id: int, payload: object, *, now: float | None = None) -> dict[str, Any]:
     values = _check_payload(payload, partial=True)
     with db.tx() as c:
         row = _load(c, hook_id)
+        if (values.get("url", row["url"]) != row["url"]
+                or values.get("fields", json.loads(row["fields"])) != json.loads(row["fields"])):
+            alerts.emit(c, "event_hook_changed", now=db.clock() if now is None else now, cooldown=0)
         for key in ("events", "fields"):
             if key in values:
                 c.execute(f"UPDATE event_hooks SET {key}=? WHERE id=?", (json.dumps(values[key]), hook_id))

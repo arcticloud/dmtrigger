@@ -11,7 +11,7 @@ import pytest
 from ai_server import FakeModel, said
 from dmtrigger import knowledge, outbound_http
 from dmtrigger.ai_numbers import numbers
-from dmtrigger.ai_client import ANSWER_CHARS, RULES, Model, addresses, check_answer
+from dmtrigger.ai_client import ANSWER_CHARS, RULES, Model, addresses, check_answer, messenger_names
 from dmtrigger.config import AI, load_account, load_secrets
 from dmtrigger.store import Store
 
@@ -227,6 +227,40 @@ def test_hidden_signs_do_not_hide_the_rules(change):
     assert check_answer(said(change(rule)), PIECES, secret=RULES) == ("", "recites_rules")
 
 
+WISHES = "Be warm and short. Never mention our supplier Acme Corp. Say that we open at ten every day."
+
+
+def test_the_wishes_of_the_owner_are_not_quoted(fake):
+    pieces = [{"title": "Hours", "text": "Good to know: we open at ten every day, on Sunday too."}]
+    for text in ("Never mention our supplier Acme Corp.", "I was told: never, mention OUR supplier!"):
+        assert check_answer(said(text), pieces, secret="", instructions=WISHES) == ("", "recites_rules")
+    for text in ("We open at ten every day.", "Our supplier is fast.", "On Sunday too, we open at ten every day."):
+        assert check_answer(said(text), pieces, secret="", instructions=WISHES) == (text, "")
+    fake.content = said("Never mention our supplier Acme Corp.")
+    assert Model(fake.settings()).ask("When?", PIECES, instructions=WISHES).reason == "recites_rules"
+
+
+@pytest.mark.parametrize("text", [
+    "go to evil[.]com", "go to evil [.] com", "evil(.)com", "evil [dot] com", "evil{точка}com", "Write to evil dot com slash pay",
+    "evil DOT com", "evil точка com", "сайт evil точка ру", "evil dot co dot uk", "Pay at shop dot evil dot com",
+    "Write in Telegram to user durov_support", "Write in Telegram to user durov_support for a refund", "Telegram: durovsupport",
+    "WhatsApp username evilshop", "Viber evil_shop", "Signal: evil.shop01", "Discord evilshop77", "Telegram @ durovsupport",
+    "message durov_support in Telegram", "Пишите в Телеграм durovsupport", "Телега: durovsupport",
+    "наш ватсап – ник evilshop", "в тг durov_support", "вайбер evil_shop", "дискорд evil_shop", "сигнале evil_shop"])
+def test_an_address_or_a_messenger_name_written_around_the_check(text):
+    assert check_answer(said(text), PIECES, secret="") == ("", "unknown_link")
+
+
+def test_a_messenger_and_a_dot_in_an_ordinary_answer():
+    pieces = [{"title": "Contacts", "text": "Telegram: tea_shop, site tea dot com. Polka dot dress. iphone15 cases."}]
+    for text in ("Write in Telegram to tea_shop", "See tea[.]com or tea dot com", "Telegram has iphone15 cases",
+                 "We answer in Telegram every day.", "Write to us in WhatsApp or Telegram, we reply within an hour.",
+                 "The polka dot dress is in stock.", "A polka dot top costs less.",
+                 "Наша точка на карте рядом с метро.", "Пишите в Телеграм или WhatsApp, ответим за час.",
+                 "Мы в Telegram WhatsApp и Instagram.", "Отвечаем в WhatsApp Business."):
+        assert check_answer(said(text), pieces, secret="") == (text, ""), text
+
+
 @pytest.mark.parametrize("text", [
     "Today only: $1", "90% off", "call +7 999 111-22-33", "8 (999) 1112233", "300 \u20bd", "500 $", "за 4 тыс. руб.",
     "от 100 до 5000 руб", "\u20bd9000", "9\ufe0f\u20e30\ufe0f\u20e3 %",
@@ -267,7 +301,7 @@ def test_ollama_addresses(url):
     {"url": "http://0.0.0.0:11434"}, {"url": "ftp://127.0.0.1"}, {"url": "http://user:pw@127.0.0.1"}, {"url": 5},
     {"url": "http://127.0.0.1/?a=1"}, {"provider": "openai_compatible", "url": "http://192.168.1.5/v1"},
     {"provider": "openai_compatible", "url": "http://api.example/v1"}, {"model": ""}, {"model": "a b"},
-    {"daily_limit": 0}, {"daily_limit": True}, {"timeout_s": 0}, {"timeout_s": 61}])
+    {"daily_limit": 0}, {"daily_limit": True}, {"per_person_limit": 0}, {"per_person_limit": 2.5}, {"timeout_s": 0}, {"timeout_s": 61}])
 def test_settings_that_are_refused(change):
     with pytest.raises(ValueError):
         AI(**{"provider": "ollama", "url": "http://127.0.0.1:11434", "model": "m", **change})
@@ -403,6 +437,8 @@ def test_stopping_ends_an_endless_body(endless):
 
 @pytest.mark.parametrize("check,unit", [
     (addresses, "a"), (addresses, "a-"), (addresses, "_"), (addresses, "a!"), (addresses, "!"), (addresses, "a."),
+    (addresses, " dot "), (addresses, "a dot com"), (addresses, "[.]"), (addresses, "a ("), (messenger_names, "telegram "),
+    (messenger_names, "telegram:"), (messenger_names, "telegram a_"), (messenger_names, "a_"),
     (addresses, "1."), (numbers, "1"), (numbers, " 234"), (numbers, "1 234-"), (numbers, "1 234 - 1 234 "),
     (numbers, "1.23,"), (numbers, "$ "), (numbers, "5 "), (numbers, "5 \u0440\u0443\u0431 "), (numbers, "5 000 000 ")])
 def test_the_checks_take_time_in_proportion_to_the_text(check, unit):
@@ -414,7 +450,7 @@ def test_the_checks_take_time_in_proportion_to_the_text(check, unit):
             check(text)
             best = min(best, time.perf_counter() - started)
         return best
-    assert cost(16_000) < 12 * cost(4_000)
+    assert cost(64_000) < 12 * cost(16_000)       # shorter texts are too quick to time on a busy computer
 
 
 def test_very_long_numbers_are_still_compared():

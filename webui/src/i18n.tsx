@@ -36,9 +36,22 @@ function adapted<T>(entries: T, channel: Channel): T {
   return copy
 }
 
+const isLang = (value: string | null): value is Lang => value === 'en' || value === 'ru'
+
+/** A link can choose the language: `?lang=en`. It is kept like a choice in the menu and leaves the address bar. */
+function takeLangFromLink(): void {
+  const url = new URL(window.location.href)
+  const asked = url.searchParams.get('lang')
+  if (asked === null) return
+  if (isLang(asked)) localStorage.setItem('lang', asked)
+  url.searchParams.delete('lang')
+  window.history.replaceState(null, '', url.pathname + url.search + url.hash)
+}
+
 function initialLang(): Lang {
+  takeLangFromLink()
   const saved = localStorage.getItem('lang')
-  if (saved === 'en' || saved === 'ru') return saved
+  if (isLang(saved)) return saved
   return navigator.language.toLowerCase().startsWith('ru') ? 'ru' : 'en'
 }
 

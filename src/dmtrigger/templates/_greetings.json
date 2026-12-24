@@ -10,6 +10,12 @@
            "Hey hey, @N!", "@N, hi 🙂", "Hey @N 👋", "@N, thanks for writing!", "Hiya, @N!",
            "@N, good to see you!", "Good to see you, @N!", "@N, glad you wrote!", "Welcome, @N!", "@N, hey there!"]
   },
+  "assistant": {
+    "ru": ["Я автоматический помощник этого аккаунта.", "Это автоматический помощник.", "Здесь отвечает автоматический помощник.",
+           "Я отвечаю здесь автоматически.", "На связи автоматический помощник.", "Это автоматический ответ.", "Сообщения здесь приходят автоматически."],
+    "en": ["I'm the automated assistant of this account.", "This is an automated assistant.", "An automated assistant answers here.",
+           "I'm the automated assistant here.", "I answer here automatically.", "This is an automated reply.", "The messages here are automated."]
+  },
   "closers": {
     "send": {
       "informal": {

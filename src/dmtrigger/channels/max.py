@@ -34,7 +34,8 @@ REFUSED = (400, 403, 404, 405)
 DIALOG_GAP = 0.5                        # MAX takes two messages a second in one dialog
 ANSWER_GAP = 0.1                        # and 30 requests a second in total, which leaves enough for the messages
 
-_SECRET = re.compile(r"[A-Za-z0-9-]{5,256}")
+# the only proof that a webhook is genuine, so a short one would be guessed
+_SECRET = re.compile(r"[A-Za-z0-9-]{24,256}")
 _CHAT = re.compile(r"-?[0-9]{1,20}")
 _CODE = re.compile(r"[a-z][a-z0-9_.-]{0,63}")
 
@@ -117,7 +118,7 @@ class Max(Channel):
         self.allows_mailings = allowed
         self._dry = account.dry_run
         if secrets.verify_token and not _SECRET.fullmatch(secrets.verify_token):
-            raise ValueError("verify_token must be 5-256 characters: Latin letters, digits and '-'")
+            raise ValueError("verify_token must be 24-256 characters: Latin letters, digits and '-'")
         if re.search(r":[0-9]+(/|$)", account.public_url):
             raise ValueError("public_url must not name a port: MAX only sends to 443")
         super().__init__(account, secrets, transport)

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from .api_media import bad_cursor
+
 # (kind, picture, days ago, English, Russian)
 _POSTS = (
     ("REELS", "post-typing", 1, "The guide is ready. Write “guide” in the comments and I will send it to you.",
@@ -30,7 +32,10 @@ _POSTS = (
 
 
 def page(params: dict, *, lang: str, now: float) -> dict:
-    start, limit = int(params.get("after") or 0), int(params["limit"])
+    after = params.get("after") or "0"
+    if not after.isdecimal():
+        raise bad_cursor()
+    start, limit = int(after), int(params["limit"])
     posts = []
     for n, (kind, name, days, *captions) in list(enumerate(_POSTS))[start:start + limit]:
         picture = f"https://example.com/demo/{name}.webp"

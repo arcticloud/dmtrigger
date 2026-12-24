@@ -228,6 +228,26 @@ def open_new(page: Page, spec: dict) -> None:
     page.goto(page.url.split("#")[0] + f"#/flows/{spec['id']}")
 
 
+def foreign_picture(page: Page) -> None:
+    """A picture in somebody else's flow file is not asked for until the person clicks."""
+    asked = []
+    def answer(route) -> None:
+        asked.append(route.request.url)
+        route.fulfill(content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg"/>')
+    page.route("https://pictures.example.net/**", answer)
+    open_new(page, {"id": "foreign", "name": "Foreign", "entry": "start", "variables": {}, "triggers": [], "nodes": {
+        "start": {"type": "start", "next": "hello"}, "end": {"type": "end"},
+        "hello": {"type": "message", "blocks": [{"type": "text", "text": "Hello"}, {"type": "image", "url": "https://pictures.example.net/a.svg"}], "next": "end"}}})
+    ask = page.get_by_role("button", name="Show the picture from pictures.example.net")
+    expect(ask).to_be_visible()
+    assert page.locator(".shot img").count() == 0 and not asked
+    ask.click()
+    expect(page.locator(".shot img")).to_have_count(1)
+    expect(ask).to_have_count(0)
+    page.unroute("https://pictures.example.net/**")
+    assert asked == ["https://pictures.example.net/a.svg"]
+
+
 def rehearse_live(page: Page, shot) -> None:
     """The same flow answers a post and a live, but Instagram has no public replies under a live."""
     words = [{"id": "post", "type": "comment_keyword", "match": {"whole_word": ["guide"]}}, {"id": "live", "type": "live_comment", "match": {"whole_word": ["price"]}}]
@@ -523,8 +543,8 @@ def main() -> None:
             browser = driver.chromium.launch(headless=not wanted.headed)
             page = browser.new_context(viewport={"width": 1440, "height": 900}, locale="en-US").new_page()
             complaints: list[str] = []
-            # Many reloads in a row use up the eight event streams until the server notices the closed ones; the panel tries again by itself.
-            busy = re.compile(r"503 .*/events/stream$")
+            # Many reloads in a row use up the event streams of the key until the server notices the closed ones; the panel tries again by itself.
+            busy = re.compile(r"(429|503) .*/events/stream$")
             page.on("console", lambda message: complaints.append(said) if message.type == "error"
                     and not busy.search(said := f"{message.text} {message.location.get('url', '')}") else None)
             page.on("pageerror", lambda error: complaints.append(str(error)))
@@ -554,6 +574,7 @@ def main() -> None:
             assert saved["draft"]["triggers"][0]["match"]["media_ids"] == ["demo-media-0", "demo-media-12"]
             assert len(before) == len(after) == 5
             stop_and_start(person, flow)
+            foreign_picture(page)
             rehearse_live(page, person.shot)
             lose_a_sequence(page, person.shot)
             come_from_outside(page, person.shot)

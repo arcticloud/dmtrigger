@@ -4,8 +4,9 @@ You have a payment page at a payment service. A flow sends every person their ow
 that this link was paid, the person gets a tag, and a flow with the trigger **Tag added** can continue from there.
 
 The program never sees or stores card data, and it never creates a payment. It only adds an order number to your link
-and reads the notification of the service. Refunds and cancelled subscriptions are out of scope: when you give the money
-back, remove the tag from the contact yourself.
+and reads the notification of the service. When you give the money back or a subscription ends, remove the tag from the
+contact yourself: the program never takes a tag away because of a payment. Stripe also reports refunds and disputes, see
+[below](#refunds-and-disputes-at-stripe).
 
 | Service | Where our order number goes | What proves that a notification is real |
 |---|---|---|
@@ -46,18 +47,30 @@ The address is `<public_url>/pay/<service>`. **Settings > Payments** in the pane
 ### Stripe
 
 1. Create an endpoint in **Developers > Webhooks** with the address `<public_url>/pay/stripe`.
-2. Choose the events `checkout.session.completed` and `checkout.session.async_payment_succeeded`. The second one reports
-   payments that take days, for example a bank transfer.
+2. Choose the events `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `charge.refunded` and
+   `charge.dispute.created`. The second one reports payments that take days, for example a bank transfer. The last two
+   report money that went back. If your endpoint is older than this version, add these two to it.
 3. Copy the signing secret into the file `payment_stripe`. The test mode has its own endpoint and its own secret.
 4. You can try the connection with the secret of the test mode. The panel then shows that a test payment came. A test
    payment never counts: the order keeps waiting, and there is no tag. Put the live secret into the file afterwards.
 
 A session counts when its `payment_status` is `paid`. The free trial of a subscription has `no_payment_required` and does
 not count. A promotion code, a tax or a quantity that the buyer can change make the amount different, so leave the price
-of such a product empty in the panel.
+of such a product empty in the panel. Without a price in the panel only Stripe checks how much was paid.
 
 Stripe may offer buyers their own currency on the payment page. The notification still names the price and the currency
 that you set in Stripe, so enter exactly these in the panel.
+
+#### Refunds and disputes at Stripe
+
+When a payment is given back in full, or the buyer disputes it at their bank, the payment gets the status "refunded or
+disputed" and you get the alert `payment_review`. From then on the condition **Paid for** is no longer true for this
+payment. The tag is not removed automatically. Look at the person and remove it yourself if the access has to end.
+
+- A refund of only a part of the sum changes nothing.
+- When a dispute ends in your favour, the status stays, and the tag stays as well.
+- When somebody paid twice through one link and you give one of the payments back, the other one still counts.
+- Payments from before this version and payments of subscriptions cannot be matched with a refund, so they change nothing.
 
 ### Prodamus
 
@@ -85,7 +98,8 @@ X-Signature: sha256=f814a2e641c077f5e789b4846f66e13aa7fc9e00e197f14c68e5fe824e9a
 
 - `order` is what your page got in the address as `?order=...`.
 - `status` is `paid`. Everything else is ignored.
-- `amount` is a price with a point and `currency` is a code like `USD`. They are needed when the product has a price.
+- `amount` is a price with a point and `currency` is a code like `USD`. Both are needed, and a notification without an
+  amount gets the status "needs a look".
 - `id` is the number of the payment at your service. One number counts once.
 - `X-Timestamp` is the current time in Unix seconds. More than 5 minutes away from our clock is refused.
 - `X-Signature` is the HMAC-SHA256 of the timestamp, a point and the exact bytes of the body, written in hex. The key is
@@ -106,8 +120,8 @@ with 411. Send `body` as it is. When the next node builds the JSON again, the si
 
 ## 3. Use it in a flow
 
-1. Add a product in **Settings > Payments**: a name, the service, the link of your payment page and a tag. Enter the
-   price as well, then a payment of another amount does not give the tag.
+1. Add a product in **Settings > Payments**: a name, the service, the link of your payment page, a tag and the price. A
+   payment of another amount does not give the tag. Only a product of Stripe can be saved without a price.
 2. In a message of a flow add a link button and choose the product instead of typing an address. It cannot be in the
    first answer to a comment, because Instagram allows no links there.
 3. Make a second flow with the trigger **Tag added** and this tag, and hand over there what was paid for.
@@ -129,6 +143,7 @@ the same, until somebody pays through the link. The count of opened links works 
 | The same payment again | 200 | Nothing |
 | Another right payment for an order that is paid already, for example somebody who paid twice | 200 | Its own line "paid once more" in the list. The tag, the flow and the event do not come again |
 | Other amount or currency, the product, its tag or the contact was deleted, or the notification came from another service than the link. A second payment for the same order is checked in the same way | 200 | Status "needs a look", no tag, an alert to you |
+| A full refund or a dispute at Stripe | 200 | Status "refunded or disputed", an alert to you. The tag stays |
 | Paid | 200 | Status "paid", the tag, the event `payment_paid` in `/api/v1/events` and `payment.paid` for [your own services](event-hooks.md) |
 | The database is busy | 503 | The service sends it again |
 
@@ -136,10 +151,12 @@ the same, until somebody pays through the link. The count of opened links works 
   that only looks sees how many payments there are, and `/api/v1/events` leaves `payment_paid` out for it.
 - Payments that need a look stand first in the list. Compare such a payment at the service, give the tag to the contact
   by hand and mark the payment as sorted out in the panel. This mark gives no tag by itself.
-- The condition **Paid for** looks at the payments and not at the tag. It stays true after you have given the money back
-  and removed the tag. When a refund has to close the access, let the flow check the tag.
-- Always enter the price. Whoever knows how these links work could otherwise use the order number of an expensive product
-  on a cheaper payment page of yours.
+- The condition **Paid for** looks at the payments and not at the tag. With `prodamus` and `generic` it stays true after
+  you have given the money back and removed the tag. When a refund has to close the access there, let the flow check the
+  tag.
+- Always enter the price. A product of `prodamus` or `generic` cannot be saved without one. If you have such a product
+  from an older version, it keeps working, but any sum gives its tag until you open it and enter the price. Whoever knows
+  how these links work could use the order number of an expensive product on a cheaper payment page of yours.
 - **Tag added** starts only when the person did not have the tag. To sell the same thing to somebody twice, remove the tag
   in the flow that hands it over.
 - A payment does not allow you to write to somebody. Whoever unsubscribed gets nothing, and the 24 hours of the messenger

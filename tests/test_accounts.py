@@ -5,6 +5,7 @@ import dataclasses
 import http.client
 import json
 import logging
+import os
 import shutil
 import subprocess
 import threading
@@ -27,6 +28,7 @@ from dmtrigger.api_tokens import (
     SESSION_S,
     _token_hash,
     authenticate,
+    create_session,
     create_token,
     list_tokens,
     revoke_token,
@@ -418,14 +420,33 @@ def test_a_session_that_ends_while_its_request_starts_is_refused(panels, monkeyp
 
 
 def test_a_session_closes_sessions_but_no_key_of_the_account(panels):
-    owner = panels.tg.key(shared=False)
-    first, second = (panels.tg.enter(panels.shop.ticket(panels.shop.key()))[1]["token"] for _ in range(2))
+    owner, key = panels.tg.key(shared=False), panels.shop.key()
+    first, second = (panels.tg.enter(panels.shop.ticket(key))[1]["token"] for _ in range(2))
     ask = panels.tg.ask
     ids = {record["signed_in_from"]: record["id"] for record in ask(first, "GET", "/tokens")[1]}
     assert ask(first, "DELETE", f"/tokens/{ids.pop(None)}") == (403, "session_key")
     assert ask(owner, "GET", "/me")[0] == 200
     assert ask(first, "DELETE", f"/tokens/{ids.popitem()[1]}") == (200, {"deleted": True})
     assert ask(second, "GET", "/me")[0] == 401
+
+
+def test_a_session_closes_only_the_sessions_of_its_own_key(panels):
+    def issued(url, key):
+        return create_session(panels.tg.store, name="Ann", role="owner", issuer=url, issuer_url=url, issuer_key=key,
+                              nonce=f"{url} {key} {panels.clock()}", ticket_expires_at=panels.clock() + 60, now=panels.clock())
+
+    ask, other_url = panels.tg.ask, "https://bot.example.com/third"
+    caller = issued(SHOP, 1)["token"]
+    panels.clock.advance(1)
+    own, other_key, other_account = issued(SHOP, 1), issued(SHOP, 2), issued(other_url, 1)
+    for foreign in (other_key, other_account):
+        assert ask(caller, "DELETE", f"/tokens/{foreign['record']['id']}") == (403, "foreign_session")
+        assert ask(foreign["token"], "GET", "/me")[0] == 200
+    assert ask(caller, "DELETE", f"/tokens/{own['record']['id']}") == (200, {"deleted": True})
+    owner = panels.tg.key()
+    for foreign in (other_key, other_account):
+        assert ask(owner, "DELETE", f"/tokens/{foreign['record']['id']}")[1]["deleted"] is True
+        assert ask(foreign["token"], "GET", "/me")[0] == 401
 
 
 def test_the_last_owner_key_closes_only_on_the_server(panels):
@@ -586,26 +607,27 @@ def test_which_permissions_are_too_open(monkeypatch, mode, refused):
 def test_install_gives_the_unit_a_file_for_every_credential(tmp_path):
     """LoadCredential stops a service without the file, also the services that this run does not install."""
     root = Path(__file__).parent.parent
-    release, etc, tools = (tmp_path / name for name in ("release", "config", "tools"))
+    release, etc, tools = (tmp_path / name for name in ("release", "etc/dmtrigger", "tools"))
     for folder in ("src", "deploy", "accounts/new"):
         (release / folder).mkdir(parents=True)
     (release / "accounts/new/account.toml").write_text('channel = "web"\n', encoding="utf-8")
     for name in ("dmtrigger-run", "dmtrigger@.service", "install.sh"):
-        text = (root / "deploy" / name).read_text(encoding="utf-8")
-        if name == "install.sh":
-            for real, ours in (("/etc/systemd/system", tmp_path), ("/opt/dmtrigger", tmp_path / "opt"), ("/etc/dmtrigger", etc)):
-                text = text.replace(real, ours.as_posix())
-        (release / "deploy" / name).write_text(text, encoding="utf-8", newline="\n")
+        shutil.copy(root / "deploy" / name, release / "deploy" / name)
+    (tmp_path / "etc/systemd/system").mkdir(parents=True)
     (etc / "secrets/old").mkdir(parents=True)
     (etc / "secrets/kept").mkdir()
-    (etc / "secrets/new").mkdir()
+    (etc / "secrets/new").mkdir(mode=0o700)
     (etc / "secrets/kept/panel_secret").write_text(SECRET, encoding="utf-8")
     tools.mkdir()
     for name in ("systemctl", "sleep"):
         (tools / name).write_text("#!/bin/sh\n", encoding="utf-8", newline="\n")
         (tools / name).chmod(0o755)
+    if os.name == "nt":                                                       # no POSIX modes to look at
+        (tools / "find").write_text('#!/bin/sh\ncase "$*" in *-perm*) ;; *) exec /usr/bin/find "$@";; esac\n',
+                                    encoding="utf-8", newline="\n")
     done = subprocess.run(["sh", "-c", 'cd "$1" && PATH="$PWD:$PATH" sh "$2" new', "sh", tools.as_posix(),
-                           (release / "deploy/install.sh").as_posix()], capture_output=True, text=True, timeout=60)
+                           (release / "deploy/install.sh").as_posix()], capture_output=True, text=True, timeout=60,
+                          env={**os.environ, "DESTDIR": tmp_path.as_posix()})
     assert done.returncode == 0, done.stderr
     unit = (root / "deploy/dmtrigger@.service").read_text(encoding="utf-8")
     wanted = {line.split("=")[1].split(":")[0] for line in unit.splitlines() if line.startswith("LoadCredential=")}

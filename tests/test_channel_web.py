@@ -12,8 +12,10 @@ from types import SimpleNamespace
 import pytest
 from channel_env import channel_env
 from conftest import graph_spec, make_spec, publish
+from test_booking import SUNDAY, body as booking_service
+from test_booking_flow import flow as booking_flow
 
-from dmtrigger import admin, broadcasts, cli, mailings, sequences, webchat
+from dmtrigger import admin, booking, broadcasts, cli, mailings, sequences, webchat
 from dmtrigger.channels import make_channel
 from dmtrigger.config import Account, Limits, Secrets, load_secrets
 from dmtrigger.erasure import erase_account, erase_contact
@@ -238,6 +240,24 @@ def test_without_the_right_key_nothing_opens(e, value):
         assert ask(e, method, "messages", {"wait": "0"}, body, Authorization=value)[:2] == (401, {"error": "session"})
 
 
+def test_a_key_nobody_wrote_with_for_long_stops_working(e):
+    ann, bob = Visitor(e), Visitor(e)
+    for who in (ann, bob):
+        who.say("hello")
+    e.clock.advance(webchat.KEY_IDLE_S - 10)
+    bob.say("still here")
+    assert len(ann.read()) == 1
+    e.clock.advance(10)
+    assert ask(e, "GET", "messages", {"wait": "0"}, **ann.auth)[:2] == (401, {"error": "session"})
+    assert ann.post({"text": "again"}) == (401, {"error": "session"})
+    assert len(bob.read()) == 2
+    with serving(e) as call:                        # the script opens a new conversation on 401 and gives up on 422
+        body = json.dumps({"id": "client-0009", "text": "again"})
+        for key in (ann.key, "x" * 43):
+            status, answer, _ = call("POST", "/chat/messages", body, Origin=SITE, Authorization="Bearer " + key)
+            assert (status, json.loads(answer)) == (401, {"error": "session"})
+
+
 def test_the_key_is_not_kept(e):
     ann = Visitor(e)
     ann.say("hello")
@@ -331,17 +351,117 @@ def test_twenty_messages_a_minute(e):
     assert ann.post({"text": "x"})[0] == 202
 
 
-def test_new_visitors_of_a_day_and_polls(e, monkeypatch):
-    monkeypatch.setattr(webchat, "VISITORS_PER_DAY", 2)
+def test_a_conversation_cannot_fill_the_database(e):
+    ann, bob = Visitor(e), Visitor(e)
+    got = []
+    for _ in range(60):
+        got += [ann.post({"text": "x"})[0] for _ in range(20)]
+        e.clock.advance(60)
+    assert got == [202] * webchat.MESSAGES_PER_DAY + [429] * (1200 - webchat.MESSAGES_PER_DAY)
+    status, body, headers = ask(e, "POST", "messages", body={"id": "client-9999", "text": "x"}, **ann.auth)
+    assert (status, body) == (429, {"error": "too_many"}) and int(headers["Retry-After"]) > 3600
+    count = e.store.q1("SELECT COUNT(*) FROM web_messages WHERE visitor=?", (ann.id,))[0]
+    assert count == webchat.MESSAGES_PER_DAY
+    assert ann.post({"id": "client-0001", "text": "x"})[0] == 202       # a repeat of what has arrived is no new message
+    assert bob.post({"text": "x"})[0] == 202
+    e.clock.advance(86400)
+    assert ann.post({"text": "x"})[0] == 202
+
+
+@pytest.mark.parametrize("limit,homes", [
+    ("MESSAGES_PER_HOUR_ADDRESS", ["203.0.113.5", "203.0.113.5", "203.0.113.6"]),
+    ("MESSAGES_PER_HOUR_NETWORK", ["203.0.113.5", "203.0.113.6", "203.0.114.5"]),
+    ("MESSAGES_PER_HOUR", ["203.0.113.5", "198.51.100.7", None])])
+def test_messages_of_an_hour_are_counted_over_conversations(make, monkeypatch, limit, homes):
+    monkeypatch.setattr(webchat, limit, 3)
+    e = make()
+
+    def write(who, home):
+        who.sent += 1
+        return ask(e, "POST", "messages", body={"id": f"client-{who.sent:04}", "text": "x"}, peer=home, **who.auth)
+
+    ann, bob, eve = Visitor(e), Visitor(e), Visitor(e)
+    assert [write(ann, homes[0])[0] for _ in range(3)] == [202] * 3
+    status, _, headers = write(bob, homes[1])
+    assert status == 429 and int(headers["Retry-After"]) == 3600
+    if homes[2]:
+        assert write(eve, homes[2])[0] == 202               # somebody else still writes
+    e.clock.advance(3601)
+    assert write(bob, homes[1])[0] == 202
+
+
+def test_an_address_holds_only_some_living_conversations(e, monkeypatch):
+    monkeypatch.setattr(webchat, "LIVE_PER_ADDRESS", 6)
+
+    def visit(peer="203.0.113.5"):
+        status, body, headers = ask(e, "POST", "session", peer=peer)
+        if status == 201:
+            assert Visitor(e, key=body["key"]).post({"text": "x"})[0] == 202
+        return status, headers.get("Retry-After")
+
+    assert [visit()[0] for _ in range(5)] == [201] * 5
+    e.clock.advance(3601)
+    assert visit()[0] == 201 and visit() == (429, "3600")
+    assert visit("203.0.113.6")[0] == 201
+    e.clock.advance(86400)                                  # nobody wrote for a day: those are over
+    assert visit()[0] == 201
+
+
+def test_one_network_cannot_close_the_chat(e):
+    got = [ask(e, "POST", "session", X_Forwarded_For=f"2001:db8:0:{n:x}::1")[0] for n in range(400) for _ in range(5)]
+    assert got.count(201) == webchat.SESSIONS_PER_HOUR_NETWORK
+    assert ask(e, "POST", "session", X_Forwarded_For="203.0.113.77")[0] == 201
+    assert ask(e, "POST", "session", X_Forwarded_For="2001:db8:1::1")[0] == 201         # the next /48
+    got = [ask(e, "POST", "session", X_Forwarded_For=f"198.51.100.{n}")[0] for n in range(200)]
+    assert got.count(201) == webchat.SESSIONS_PER_HOUR_NETWORK
+    e.clock.advance(3601)
+    assert ask(e, "POST", "session", X_Forwarded_For="2001:db8::1")[0] == 201
+
+
+def test_silent_conversations_and_polls(e, monkeypatch):
+    monkeypatch.setattr(webchat, "MAX_SILENT", 2)
     ann = Visitor(e)
+    ann.say("who writes takes no place")
+    bob = Visitor(e)
     Visitor(e)
     status, body, headers = ask(e, "POST", "session", peer="10.9.9.9")
-    assert (status, body) == (429, {"error": "full"}) and "Retry-After" in headers
+    assert (status, body) == (429, {"error": "full"}) and 0 < int(headers["Retry-After"]) <= webchat.SILENT_S
     ann.say("still works for those who came before")
     polls = [ask(e, "GET", "messages", {"wait": "0"}, **ann.auth)[0] for _ in range(webchat.POLLS_PER_MINUTE)]
     assert polls[0] == 200 and polls[-1] == 429
-    e.clock.advance(86401)
-    Visitor(e)
+    bob.say("me too")
+    e.clock.advance(webchat.SILENT_S + 1)
+    Visitor(e)                                              # the silent one is forgotten, the others stay
+    assert e.store.q1("SELECT COUNT(*) FROM web_sessions")[0] == 3 and len(bob.read()) == 1
+
+
+# ---------------------------------------------------------------------------- bookings
+def book_first_free(who):
+    """The last text of the bot after the visitor has tried to take the first free time."""
+    who.say("go")
+    who.press(next(b["title"] for b in who.read()[-1]["replies"]))
+    seen = who.press(next(b["title"] for b in who.read()[-1]["replies"] if ":" in b["title"]))
+    return texts(seen)[-2]
+
+
+def test_strangers_cannot_take_every_free_time(e):
+    e.clock.t = SUNDAY
+    booking.create_service(e.store, booking_service(duration=10, days_ahead=2), now=e.clock())
+    publish(e, booking_flow())
+    answers = []
+    for _ in range(10):
+        who = Visitor(e)
+        for _ in range(3):
+            answers.append(book_first_free(who))
+            e.clock.advance(60)
+    assert answers == ["I will confirm it soon"] * booking.NEW_PER_HOUR + ["Nothing is free"] * (30 - booking.NEW_PER_HOUR)
+    # the service confirms by itself, but nobody knows who a visitor of a site is
+    assert [row["state"] for row in e.store.q("SELECT state FROM bookings")] == ["pending"] * booking.NEW_PER_HOUR
+    alerts = [json.loads(row["meta"])["text"] for row in e.store.q("SELECT meta FROM events WHERE type='owner_alert'")]
+    assert len([text for text in alerts if text.startswith("Too many new bookings")]) == 1
+    assert len(alerts) == booking.NEW_PER_HOUR + 1
+    e.clock.advance(3600)
+    assert book_first_free(Visitor(e)) == "I will confirm it soon"
 
 
 # ---------------------------------------------------------------------------- waiting for an answer
@@ -375,19 +495,21 @@ def test_the_answer_comes_to_the_one_who_waits(e):
 def test_only_a_few_wait_and_stop_lets_them_go(e, monkeypatch):
     monkeypatch.setattr(webchat, "MAX_WAITING", 4)
     ann, bob, eve = Visitor(e), Visitor(e), Visitor(e)
+    neighbour, home = Visitor(e), {"peer": "10.8.8.8"}
     threads, out = in_threads(3, lambda: ask(e, "GET", "messages", **ann.auth)[1])
     until(lambda: e.chat._waiting.total() == 3)
     began = time.monotonic()
     assert ask(e, "GET", "messages", **ann.auth)[:2] == (200, {"messages": []})       # the fourth tab
-    more, _ = in_threads(1, lambda: ask(e, "GET", "messages", **bob.auth))
+    assert ask(e, "GET", "messages", **neighbour.auth)[:2] == (200, {"messages": []})  # another visitor, the same address
+    more, _ = in_threads(1, lambda: ask(e, "GET", "messages", **home, **bob.auth))
     until(lambda: e.chat._waiting.total() == 4)
-    assert ask(e, "GET", "messages", **eve.auth)[:2] == (200, {"messages": []})       # everybody's places are taken
+    assert ask(e, "GET", "messages", peer="10.7.7.7", **eve.auth)[:2] == (200, {"messages": []})    # everybody's places
     assert time.monotonic() - began < 5
     e.chat.stop()
     for t in threads + more:
         t.join(5)
         assert not t.is_alive()
-    assert out == [{"messages": []}] * 3 and not e.chat._waiting
+    assert out == [{"messages": []}] * 3 and not e.chat._waiting and not e.chat._waiting_at
 
 
 def test_waiting_ends_by_itself(e, monkeypatch):
@@ -466,23 +588,48 @@ def held(srv, head):
 
 
 def test_a_stranger_who_never_sends_the_body_takes_no_place(e):
-    key = Visitor(e).key
+    key, other = Visitor(e).key, Visitor(e).key
     page = f"\r\nOrigin: {SITE}"
     with serving(e) as call:
         for head in ("POST /chat.js HTTP/1.1", f"POST /chat/session HTTP/1.1{page}", "POST /chat/messages HTTP/1.1",
                      f"POST /chat/messages HTTP/1.1{page}\r\nAuthorization: Bearer {'x' * 43}", "POST / HTTP/1.1"):
             with held(call.server, head) as conn:
                 assert conn.recv(20).startswith(b"HTTP/1.0 ")        # answered at once, without waiting for the body
-        # visitors who are known can hold a few places, and the others still open the chat and read
+        # a visitor who is known holds one place, and the others still open the chat, read and write
         slow = [held(call.server, f"POST /chat/messages HTTP/1.1{page}\r\nAuthorization: Bearer {key}")
                 for _ in range(MAX_CHAT_BODIES)]
         body = json.dumps({"id": "client-0001", "text": "go"})
-        until(lambda: call("POST", "/chat/messages", body, Origin=SITE, Authorization="Bearer " + key)[0] == 503)
+        assert call("POST", "/chat/messages", body, Origin=SITE, Authorization="Bearer " + key)[0] == 503
+        assert call("POST", "/chat/messages", body, Origin=SITE, Authorization="Bearer " + other)[0] == 202
         assert call("GET", "/chat.js")[0] == 200
         assert call("POST", "/chat/session", Origin=SITE)[0] == 201
         for conn in slow:
             conn.close()
         until(lambda: call("POST", "/chat/messages", body, Origin=SITE, Authorization="Bearer " + key)[0] == 202)
+
+
+def test_one_address_holds_two_bodies_and_not_for_long(e):
+    people = [Visitor(e) for _ in range(4)]
+    body = json.dumps({"id": "client-0001", "text": "go"})
+
+    def head(who, home):
+        return (f"POST /chat/messages HTTP/1.1\r\nOrigin: {SITE}\r\nX-Forwarded-For: {home}\r\n"
+                f"Authorization: Bearer {who.key}")
+
+    def write(who, home):
+        return call("POST", "/chat/messages", body, Origin=SITE, X_Forwarded_For=home, **who.auth)[0]
+
+    with serving(e) as call:
+        slow = [held(call.server, head(who, "203.0.113.5")) for who in people[:2]]
+        until(lambda: e.chat._bodies.total() == 4)                  # two visitors and twice their address
+        assert write(people[2], "203.0.113.5") == 503 and write(people[2], "203.0.113.6") == 202
+        began = time.monotonic()
+        assert [conn.recv(20)[:12] for conn in slow] == [b"HTTP/1.0 408"] * 2
+        assert time.monotonic() - began < 3
+        until(lambda: not e.chat._bodies)
+        assert write(people[3], "203.0.113.5") == 202
+        for conn in slow:
+            conn.close()
 
 
 def test_all_public_places_fit_into_the_connections():

@@ -19,13 +19,13 @@ connection.
 | Comment ids, post ids and times, linked to the person who commented | To answer each comment once | Until deleted |
 | Comments that match your stop words: text, post, person and what was decided. Only after you switch on hiding spam | To show you what was found and to hide each comment once | The text and the person: 365 days (`retention_days`) |
 | Tags, custom fields, opt-in or opt-out, sequence subscriptions | Set by your flows, by you or through the API | Until deleted |
-| Progress in flows, planned and finished messages, send results | To deliver each message once and to explain failures | Texts and answers in finished work: 365 days after its last change (`retention_days`). The bare status, with the person's id: until deleted. |
+| Progress in flows, planned and finished messages, send results | To deliver each message once and to explain failures | Texts and answers in finished work: 365 days after its last change (`retention_days`). A flow that has waited 30 days for a button counts as finished, and its buttons stop working. The bare status, with the person's id: until deleted. |
 | The `ref` of the link and the id of the ad through which a person opened the chat | To choose the flow and to use them in its texts and conditions | With the flow's progress and its start event: 365 days (`retention_days`) |
 | Bookings: service, time, state, your note and the person | To keep the time free for one person and to remind them | The person and the note: 365 days after the visit (`retention_days`), or until the person is deleted. The time and the state stay. |
 | Events such as "message sent" or "button pressed" | Statistics | Linked to the person: 365 days (`retention_days`). After that only the kind of event, its time and the flow stay, without the person. An opened link also keeps a random number that stands for one start of the flow, and the time of that start, so that three links opened by one person are not counted as three people. A start of a flow that was sent one of several random ways keeps such a number too, with the way it was sent and the steps, buttons and tags after it, so that the ways can still be compared. |
 | Links on the buttons of flows with `track_links = true`: the address, the person who got it, how often and when it was first opened | To count opened links | Linked to the person: 365 days (`retention_days`), then without the person until the link is 365 days old. While it is linked to the person, it is deleted together with them. A deleted link stops working. |
 | Payments through links from flows ([docs/payments.md](docs/payments.md)): the product, a random order number, the sum, the number of the payment at the service and the times. No card data, name or address | To give access to what was paid, and for your books | Unpaid links: 365 days. Payments linked to the person: 365 days (`retention_days`) or until the person is deleted. After 365 days the product, the sum, the time, the order number and a hash of the payment number stay, without the person |
-| Complete webhooks from Meta, with the text of comments and messages | To lose nothing when the service restarts | 7 days after receipt. A webhook that has not been processed yet is kept until it has been. |
+| Complete webhooks from Meta, with the text of comments and messages | To lose nothing when the service restarts | 7 days after receipt. A webhook that has not been processed yet is kept until it has been. The text of a webhook with nothing for this account is removed as soon as it has been processed. |
 | Ids of messages and button presses that were already handled | To ignore repeated deliveries | 9 days |
 | The texts you write for AI answers, and the number of calls to the model today | To answer questions | Until you delete them. They contain no data about people unless you write it there. |
 | Access token, id, username and permissions of the connected account | To work with Instagram | Until you disconnect |
@@ -49,9 +49,16 @@ such data and store the answer in a custom field. That is the decision of whoeve
   is listed in `http_hosts`. The list is empty by default.
 - **Your alert address.** If you set `alert_webhook`, DM Trigger sends the code and time of an alert to it. If a flow notifies
   the operator, the text of this notification is included, and this text can contain data about a person.
-- **Your own services.** If you add an address for events, DM Trigger sends it new contacts, answers and finished flows with the
-  contact id and the username. Email, phone number and the text of answers are included only if you choose them for this
-  address. See [docs/event-hooks.md](docs/event-hooks.md).
+- **Your own services.** If you add an address for events, the program sends it the events that you choose for this
+  address: a new contact (`contact.created`), an answer to a question (`answer.received`), a finished flow
+  (`flow.completed`), an opened link (`link.clicked`) and a payment (`payment.paid`). Every event has its own id and time,
+  the id and username of your account, the channel, the contact id and username of the person and, if the event belongs to
+  a flow, the id of the flow and of its step. An answer also carries the number of the run, the format of the answer and
+  the place where it is saved. A finished flow carries the number of the run, and an opened link the id of the button. A
+  payment carries the product, the payment service, the sum and the currency. The email, the phone number and the text of
+  answers are included only if you choose them for this address. In WhatsApp the contact id can be the phone number itself,
+  and then it is sent only if you choose the phone number. The address receives events until you switch it off or delete it.
+  See [docs/event-hooks.md](docs/event-hooks.md).
 - **Your AI model.** Only if you set up a model in `account.toml` and a flow with the step "AI answer" runs. When a person
   reaches this step, DM Trigger sends the text of their last message or comment to the address in `[ai]`, together with
   matching paragraphs of your texts and your wishes about the tone. If no paragraph matches, nothing is sent. The name,
@@ -96,11 +103,17 @@ signature, answers with a confirmation code and an address for the status, and d
   places, so this can happen although the person has written to the account. The page then suggests writing to the
   account.
 
-**The connection.** Disconnecting in the panel deletes the access token at once. Contacts and history stay, so that you
+**The connection.** **Disconnect** in the panel deletes the access token at once. Contacts and history stay, so that you
 can connect the same account again. A token that
 the operator placed in the credentials directory by hand stays in that file but is not used any more. After
-disconnecting, DM Trigger keeps the ids and the username of the former account, so that it recognises the account when it comes
+disconnecting this way, the program keeps the ids and the username of the former account, so that it recognises the account when it comes
 back and a deletion request that arrives later.
+
+**The connection and all data.** **Disconnect and delete all data** in the panel, or
+`DELETE /api/v1/connection?erase=true`, deletes the access token and then all contacts, conversations and statistics of
+the account, together with the stored webhooks. It cannot be undone. Your flows, keywords, tags, fields, segments,
+sequences, the texts of broadcasts and your settings stay. For people who had written STOP, a hash of their id stays, so
+that the bot does not write to them if you connect the account again.
 
 **Another account.** Instagram gives every person a different id for every business account, so the data of two accounts
 never stays in one database. If you connect a different account, DM Trigger first asks you to confirm, and then it erases all

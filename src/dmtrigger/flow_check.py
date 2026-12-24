@@ -6,13 +6,16 @@ hint that a message is waiting, and nothing arrives later than 24 hours after th
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Collection
 
 from .flow_spec import AI_EXITS, asked_links, asks_hours, product_buttons
+from .texts import _HANDLE, _URLISH
 
 MIN_GREETINGS = MIN_REPLIES = 10
 FIRST_MESSAGE_MAX = 160
 WINDOW_S = 23 * 3600                    # an hour below Meta's 24, for the queue
+_TEMPLATE = re.compile(r"\{\{.*?\}\}")
 _WORD_TRIGGERS = ("comment_keyword", "live_comment", "dm_keyword", "story_reply")
 
 _TEXT = {
@@ -26,6 +29,10 @@ _TEXT = {
                  "Под комментарием нет ответа, и человек не узнает, что ему написали в директ."),
     "replies": ("warn", "There are {0} different replies under the comment. Make at least 10.",
                 "Под комментарием {0} разных ответов. Сделайте хотя бы 10."),
+    "reply_link": ("error", "The public reply in step {0} contains a link. The program does not send such a reply, and the flow "
+                   "stops there. Move the link to a direct message.",
+                   "В ответе под комментарием в шаге {0} есть ссылка. Программа не отправит такой ответ, и сценарий на нём "
+                   "остановится. Перенесите ссылку в сообщение в директ."),
     "fallback": ("tip", "Name the code word in the replies under the comment, so people whose message got lost can "
                  "write it to you.",
                  "Назовите кодовое слово в ответах под комментарием: если сообщение потеряется, человек напишет его "
@@ -189,6 +196,10 @@ def check(spec: dict, others: list[dict] = (), *, lang: str = "en", hours_set: b
     kinds, words = {trigger["type"] for trigger in spec["triggers"]}, _words(spec)
     for link in sorted(link for link in _links(spec) if link.startswith("https://example.com")):
         add("placeholder", link)
+    for node_id, node in sorted(spec["nodes"].items()):
+        if node.get("delivery") == "comment_reply" \
+                and any(_URLISH.search(_HANDLE.sub(" ", _TEMPLATE.sub(" ", text))) for text in _variants(node)):
+            add("reply_link", node_id)
     first, replies, early = _before_first_tap(spec)
     if kinds & {"comment_keyword", "live_comment"}:
         if len(set(first)) < MIN_GREETINGS:

@@ -43,7 +43,7 @@ log warns about this at the start.
 | File | Content |
 |---|---|
 | `access_token` | The token of the bot |
-| `verify_token` | A random string that you make up. MAX sends it with every event, and that is how the bot knows that an event is genuine. 5-256 characters: Latin letters, digits and `-` |
+| `verify_token` | A random string that you make up. MAX sends it with every event, and that is how the bot knows that an event is genuine. 24-256 characters: Latin letters, digits and `-`. A shorter one is refused at the start, because whoever guesses it can invent events. |
 
 ```sh
 mkdir -m 700 credentials

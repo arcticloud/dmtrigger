@@ -483,6 +483,7 @@ def run(*, host: str = "127.0.0.1", port: int = 8702, lang: str = "en", static_d
                                                             accounts=account_routes(lambda: account, graph,
                                                                                     secrets.panel_secret),
                                                             tell=closing(lambda: account, secrets.panel_secret)))
+            server.demo = True          # the panel takes the key out of the link below only from a demo
             token = api_tokens.create_token(store, "demo", ["admin"], now=time.time())["token"]
             sender = EventSender(store, lambda: account, dry_run=True, connect=lambda url: _DemoReceiver())
             threads = [threading.Thread(target=worker.run, name="worker", daemon=True),

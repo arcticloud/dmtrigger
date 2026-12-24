@@ -66,8 +66,8 @@
     {
      "type": "text",
      "text": {
-      "ru": "Привет! Что тебе показать?",
-      "en": "Hi! What can I show you?"
+      "ru": "Привет! [[assistant_1]] Что тебе показать?",
+      "en": "Hi! [[assistant_1]] What can I show you?"
      }
     },
     {

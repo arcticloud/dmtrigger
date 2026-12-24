@@ -53,7 +53,7 @@ def _seed(conn: sqlite3.Connection, *, full_flows: bool = True) -> None:
     conn.execute("INSERT INTO media_home (media_id, word_id, checked_at) VALUES (?, ?, ?)", ("m300", None, 1001.0))
 
     conn.execute("INSERT INTO contacts (igsid, username, last_user_action_at) VALUES (?, ?, ?)",
-                 ("1784", "nik", 1700000000.25))
+                 ("1784", "ada", 1700000000.25))
     conn.execute("INSERT INTO contacts (igsid, username, last_user_action_at) VALUES (?, ?, ?)",
                  ("999", None, None))
 
@@ -65,10 +65,10 @@ def _seed(conn: sqlite3.Connection, *, full_flows: bool = True) -> None:
         f"INSERT INTO flows ({flow_cols}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         if full_flows else
         f"INSERT INTO flows ({flow_cols}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (10, 1, "1784", "nik", "comment", "c1", "m100", 1700000001.0, 4,
+        (10, 1, "1784", "ada", "comment", "c1", "m100", 1700000001.0, 4,
          "n1", "greeted", 2, 1700000002.0, 1700000003.0, None, None, 1, 1700000100.0)
         if full_flows else
-        (10, 1, "1784", "nik", "comment", "c1", "m100", 1700000001.0, 4,
+        (10, 1, "1784", "ada", "comment", "c1", "m100", 1700000001.0, 4,
          "n1", "greeted", 2, 1700000002.0, 1700000003.0, None, None),
     )
     conn.execute(
@@ -346,7 +346,7 @@ def test_migration_rolls_back_on_error(tmp_path, obstacle):
         conn.close()
 
 
-@pytest.mark.parametrize("bad_version", ["6", "99", "0", "2.0", "abc", ""])
+@pytest.mark.parametrize("bad_version", ["7", "99", "0", "2.0", "abc", ""])
 def test_unknown_or_malformed_version_rejected(tmp_path, bad_version):
     path = tmp_path / "unknown.db"
     create_v1_file(path, schema=bad_version)
@@ -422,7 +422,7 @@ def test_store_upgrades_legacy_file_and_reopens(tmp_path):
         assert row["contact_id"] is None and row["status"] == "pending"
         assert store.q1("SELECT first_name, email, deleted_at FROM contacts WHERE igsid='2001'")[:] == (
             "New", "new@example.com", None)
-        assert store.q1("SELECT username FROM contacts WHERE igsid='1784'")["username"] == "nik"
+        assert store.q1("SELECT username FROM contacts WHERE igsid='1784'")["username"] == "ada"
     finally:
         store.close()
 
@@ -545,7 +545,7 @@ def test_v3_to_v4_fills_search_keys_and_marks_messages_automation_took(tmp_path)
     try:
         assert read_version(store._con) == TARGET_VERSION
         keys = {r["igsid"]: (r["search"], r["sort_name"]) for r in store.q("SELECT igsid, search, sort_name FROM contacts")}
-        assert keys == {"1784": ("1784\nnik\n\n", "nik"), "999": ("999\n\n\n", None), "31": ("31\n\n\n", None),
+        assert keys == {"1784": ("1784\nada\n\n", "ada"), "999": ("999\n\n\n", None), "31": ("31\n\n\n", None),
                         "32": ("32\nmasha\n\u043c\u0430\u0448\u0430\n", "\u043c\u0430\u0448\u0430")}
         payloads = {r["external_id"]: json.loads(r["payload"]) for r in store.q("SELECT external_id, payload FROM messages")}
         assert payloads == {"dm:taken": {"run_id": 70}, "dm:word": {"flow_id": 80}, "dm:question": {}}
@@ -553,6 +553,34 @@ def test_v3_to_v4_fills_search_keys_and_marks_messages_automation_took(tmp_path)
             c.execute("UPDATE contacts SET first_name=NULL, email='A@B.C' WHERE igsid='32'")
         assert store.q1("SELECT search, sort_name FROM contacts WHERE igsid='32'")[:] == ("32\nmasha\n\na@b.c", "masha")
         assert store.q("PRAGMA foreign_key_check") == []
+    finally:
+        store.close()
+
+
+def test_v5_to_v6_keeps_the_payments_and_knows_refunds(tmp_path):
+    path = tmp_path / "v5.db"
+    Store(path).close()
+    conn = connect(path)
+    conn.execute("DROP TABLE payments")
+    migrations._add_missing(conn)                       # the table as version 5 made it
+    assert "refunded" not in conn.execute("SELECT sql FROM sqlite_master WHERE name='payments'").fetchone()[0]
+    conn.executemany("INSERT INTO payments (id, product_id, provider, contact_id, status, amount, payment_id, "
+                     "payment_hash, created_at) VALUES (?, 'course', 'stripe', '32', ?, '19.90', ?, ?, 1)",
+                     [("b", "paid", "cs_1", "h1"), ("a", "waiting", None, None)])
+    before = [tuple(row) for row in conn.execute("SELECT rowid, * FROM payments ORDER BY rowid")]
+    conn.execute("UPDATE meta SET value='5' WHERE key='schema'")
+    conn.commit()
+    conn.close()
+    store = Store(path)
+    try:
+        assert read_version(store._con) == TARGET_VERSION
+        assert [tuple(row) for row in store.q("SELECT rowid, * FROM payments ORDER BY rowid")] == [
+            (*row, None) for row in before]
+        store.q("UPDATE payments SET status='refunded', intent_hash='x' WHERE id='b'")
+        with pytest.raises(sqlite3.IntegrityError):
+            store.q("UPDATE payments SET status='nonsense'")
+        indexes = {row["name"] for row in store.q("PRAGMA index_list(payments)")}
+        assert {"idx_payments_step", "idx_payments_hash", "idx_payments_contact", "idx_payments_intent"} <= indexes
     finally:
         store.close()
 

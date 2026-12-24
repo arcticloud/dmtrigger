@@ -24,7 +24,7 @@ The secrets are files in one folder, and each file holds nothing but the value.
 | File | Content |
 |---|---|
 | `access_token` | The whole token from BotFather |
-| `verify_token` | A random string that you make up. Telegram sends it with every message, and that is how the bot knows that a message is genuine. 1-256 characters: Latin letters, digits, `_` and `-` |
+| `verify_token` | A random string that you make up. Telegram sends it with every message, and that is how the bot knows that a message is genuine. 24-256 characters: Latin letters, digits, `_` and `-`. A shorter one is refused at the start, because whoever guesses it can invent messages. |
 
 ```sh
 mkdir -m 700 credentials

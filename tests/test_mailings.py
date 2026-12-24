@@ -19,7 +19,7 @@ from dmtrigger.inbox import manual_reply
 from dmtrigger.sequences import SequenceError, subscribe
 
 ANN, BOB = 123456789, 987654321
-MAX = {"account_id": "229229229", "token": "AAHdq-made_up", "app_secret": "", "verify_token": "made-up-secret"}
+MAX = {"account_id": "229229229", "token": "AAHdq-made_up", "app_secret": "", "verify_token": "made-up-secret-of-the-webhook"}
 CONTRACT = {**MAX, "options": {"mailings_allowed": True}}
 CAST = {"name": "Sale", "message": {"text": "Sale"}}
 STEPS = {"key": "course", "name": "Course", "steps": [{"delay_s": delay, "message": {"text": f"Lesson {n}"}}

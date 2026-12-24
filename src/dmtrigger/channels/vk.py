@@ -58,7 +58,8 @@ NOT_ALLOWED_CODES = {NOT_ALLOWED, 902, 1021}        # the person neither wrote t
 # the two forms of flow_messages.py and flow.py; anything else was made up or belongs to another program
 _OURS = re.compile(r"dmtrigger2?:[1-9][0-9]*:[A-Za-z0-9_-]+:[0-9a-f]+")
 _ID = re.compile(r"[1-9][0-9]{0,18}")
-_SECRET = re.compile(r"[A-Za-z0-9_-]{1,50}")
+# the only proof that a webhook is genuine, so a short one would be guessed
+_SECRET = re.compile(r"[A-Za-z0-9_-]{24,50}")
 _LINK = re.compile(r"https?://|www\.|\w\.[a-z]{2,24}(?:/|(?!\w))", re.IGNORECASE)
 _CODE = re.compile(r"[A-Za-z0-9]{1,64}")
 
@@ -176,7 +177,7 @@ class VK(Channel):
         if not _ID.fullmatch(account.ig_user_id):
             raise ValueError("account_id must be the numeric id of the community, without a minus")
         if secrets.verify_token and not _SECRET.fullmatch(secrets.verify_token):
-            raise ValueError("verify_token must be 1-50 characters: Latin letters, digits, '_' and '-'")
+            raise ValueError("verify_token must be 24-50 characters: Latin letters, digits, '_' and '-'")
         self._by_hand = code is not None
         self._code = code or ""
         self._dry = account.dry_run
@@ -199,8 +200,8 @@ class VK(Channel):
         event = _object(raw)
         if not self.verify_token or event.get("group_id") != int(self.ig):
             return False
-        if event.get("type") == "confirmation" and "secret" not in event:
-            return True         # the address may be entered before the key; the answer is of use to our community only
+        if self._by_hand and event.get("type") == "confirmation" and "secret" not in event:
+            return True         # somebody may enter the address before the key; start() always sends both together
         secret = event.get("secret")
         return isinstance(secret, str) and hmac.compare_digest(
             secret.encode("utf-8", "replace"), self.verify_token.encode("utf-8"))

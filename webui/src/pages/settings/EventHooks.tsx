@@ -13,6 +13,7 @@ import './eventhooks.css'
 
 const M = messages({
   en: {
+    ownerOnly: 'Only the owner of this panel can add or change addresses, because they receive personal data. Ask the owner to do it with their key.',
     none: 'No address has been added yet.', add: 'Add an address', most: 'You have 10 addresses, and this is the limit. Delete one to add another.', guide: 'What the service receives',
     on: 'On', off: 'Off', sends: (list: string) => `Sends: ${list}.`, andData: (list: string) => ` Includes ${list}.`,
     contact_created: 'new contacts', answer_received: 'answers', flow_completed: 'finished flows', link_clicked: 'opened links', payment_paid: 'payments', email: 'the email', phone: 'the phone number', answer: 'the text of answers',
@@ -35,6 +36,7 @@ const M = messages({
     readyTitle: 'Copy the secret now', ready: 'With this secret your service can check that an event really came from here. The panel shows it once. If you do not check signatures, you can skip it.', secret: 'Signing secret', done: 'Done',
   },
   ru: {
+    ownerOnly: 'Добавлять и менять адреса может только владелец панели, потому что туда уходят личные данные. Попросите его сделать это со своим ключом.',
     none: 'Вы пока не добавили ни одного адреса.', add: 'Добавить адрес', most: 'У вас уже 10 адресов, больше добавить нельзя. Удалите один, чтобы добавить новый.', guide: 'Что получает сервис',
     on: 'Включён', off: 'Выключен', sends: (list: string) => `Отправляем: ${list}.`, andData: (list: string) => ` Вместе с ними передаём ${list}.`,
     contact_created: 'новые контакты', answer_received: 'ответы', flow_completed: 'пройденные сценарии', link_clicked: 'переходы по ссылкам', payment_paid: 'оплаты', email: 'почту', phone: 'телефон', answer: 'текст ответов',
@@ -99,7 +101,7 @@ export function EventHooks() {
   const t = useMessages(M)
   const common = useCommon()
   const errorText = useErrorText()
-  const { canEdit } = useRole()
+  const { owner } = useRole()
   const list = useResource('event-hooks', (signal) => call<EventHook[]>(PATH, { signal }))
   const [editing, setEditing] = useState<EventHook | 'new' | null>(null)
   const [secret, setSecret] = useState<string | null>(null)
@@ -111,9 +113,10 @@ export function EventHooks() {
   return <>
     {list.data.length ? <ul className="hooks">{list.data.map((hook) => (
       <Row key={hook.id} hook={hook} reload={list.reload} onEdit={() => setEditing(hook)} onSecret={setSecret} />))}</ul> : <p className="muted">{t.none}</p>}
-    {canEdit && full && <p className="muted">{t.most}</p>}
+    {owner && full && <p className="muted">{t.most}</p>}
+    {!owner && <p className="muted">{t.ownerOnly}</p>}
     <div className="settings__actions">
-      {canEdit && !full && <Button icon={Plus} onClick={() => setEditing('new')}>{t.add}</Button>}
+      {owner && !full && <Button icon={Plus} onClick={() => setEditing('new')}>{t.add}</Button>}
       <a className="btn btn--secondary" href={`${SOURCE_URL}/blob/main/docs/event-hooks.md`} target="_blank" rel="noreferrer"><BookOpen size={17} aria-hidden />{t.guide}</a>
     </div>
     {editing && <Editor hook={editing === 'new' ? null : editing} onClose={() => setEditing(null)}
@@ -131,7 +134,7 @@ function Row({ hook, reload, onEdit, onSecret }: { hook: EventHook; reload: () =
   const format = useFormat()
   const errorText = useErrorText()
   const why = useWhy()
-  const { canEdit } = useRole()
+  const { canEdit, owner } = useRole()
   const { toast, confirm } = useFeedback()
   const [testing, setTesting] = useState(false)
   const item = `${PATH}/${hook.id}`
@@ -178,12 +181,12 @@ function Row({ hook, reload, onEdit, onSecret }: { hook: EventHook; reload: () =
       {hook.dropped > 0 && <p className="hook__line">{t.dropped(hook.dropped)}</p>}
       {canEdit && <div className="hook__actions">
         <Button size="s" icon={Send} busy={testing} onClick={() => void test()}>{t.test}</Button>
-        <Button size="s" icon={Pencil} variant="ghost" onClick={onEdit}>{common.edit}</Button>
-        <Menu trigger={(props) => <IconButton {...props} size="s" icon={Ellipsis} label={t.actions(name)} />} items={[
+        {owner && <Button size="s" icon={Pencil} variant="ghost" onClick={onEdit}>{common.edit}</Button>}
+        {owner && <Menu trigger={(props) => <IconButton {...props} size="s" icon={Ellipsis} label={t.actions(name)} />} items={[
           { label: hook.active ? t.turnOff : t.turnOn, icon: Power, onSelect: () => void turn() },
           { label: t.newSecret, icon: KeyRound, onSelect: () => void rotate() },
           { label: common.delete, icon: Trash2, danger: true, onSelect: () => void remove() },
-        ]} />
+        ]} />}
       </div>}
     </li>
   )

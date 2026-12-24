@@ -17,7 +17,7 @@ import pytest
 from conftest import USER, Clock, dm_env, feed, graph_spec, publish, say, sent
 
 from channel_env import channel_env
-from dmtrigger import analytics, cli, contact_attributes, contacts, event_hooks, inbox, outbound_http, payments
+from dmtrigger import alerts, analytics, cli, contact_attributes, contacts, event_hooks, inbox, outbound_http, payments
 from dmtrigger.api import make_server
 from dmtrigger.api_event_hooks import event_hook_routes
 from dmtrigger.api_tokens import create_token
@@ -524,7 +524,8 @@ def test_collecting_reads_a_range_of_the_primary_key_in_batches(out, monkeypatch
     monkeypatch.setattr(out.store, "_con", Watch())
     while out.sender.step(out.clock()):
         seen.append(row(out)["cursor"])
-    assert seen == [10, 20] and row(out)["cursor"] == 25 == out.store.q1("SELECT MAX(id) FROM events")[0]
+    # the first row of the log is the alert about the new address
+    assert seen == [11, 21] and row(out)["cursor"] == 26 == out.store.q1("SELECT MAX(id) FROM events")[0]
     assert plans == ["SEARCH events USING INTEGER PRIMARY KEY (rowid>? AND rowid<?)"] * 3
 
 
@@ -1049,7 +1050,7 @@ def test_client_tells_the_status_and_follows_nothing(wire):
 
 # ---------------------------------------------------------------- REST
 @contextlib.contextmanager
-def running(db, scopes=("write",)):
+def running(db, scopes=("admin",)):
     srv = make_server("127.0.0.1", 0, store=db, wake=lambda: None, origins=(), clock=Clock(1000.0),
                       routes=event_hook_routes())
     thread = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
@@ -1126,6 +1127,52 @@ def test_scopes(env):
         for method, target in (("GET", PATH + "/1"), ("POST", PATH), ("PATCH", PATH + "/1"), ("DELETE", PATH + "/1"),
                                ("POST", PATH + "/1/test"), ("POST", PATH + "/1/rotate-secret")):
             assert call(method, target, {} if method in ("POST", "PATCH") else None)[0] == 403
+
+
+def test_only_the_owner_can_send_events_somewhere_else(env):
+    good = {"url": URL, "events": ["contact.created"], "fields": ["email"]}
+    with running(env.store, ("write",)) as call:
+        assert call("POST", payload=good)[0] == 403 and list_hooks(env.store) == [] and not alerts_of(env)
+        hook(env)
+        before = dict(row(env))
+        for method, target, body in (("PATCH", PATH + "/1", {"fields": ["phone"]}), ("DELETE", PATH + "/1", None),
+                                     ("POST", PATH + "/1/rotate-secret", None)):
+            assert call(method, target, body)[0] == 403
+        assert dict(row(env)) == before and call("GET", PATH + "/1")[0] == 200
+    env.store.q("DELETE FROM events")
+    with running(env.store) as call:
+        assert call("POST", payload=good)[0] == 201
+    assert alerts_of(env) == ["event_hook_changed"]
+
+
+def alerts_of(e):
+    return [json.loads(r["meta"])["code"] for r in e.store.q("SELECT meta FROM events WHERE type='owner_alert'")]
+
+
+def test_the_owner_hears_about_every_new_address_and_new_data(env):
+    hook(env)
+    for change, count in (({"fields": ["email"]}, 2), ({"fields": ["email"]}, 2), ({"url": URL}, 2),
+                          ({"url": URL + "5"}, 3), ({"active": False}, 3), ({"events": ["contact.created"]}, 3)):
+        update_hook(env.store, 1, change, now=env.clock())
+        assert alerts_of(env) == ["event_hook_changed"] * count, change
+    with env.store.tx() as c:
+        alerts.queue_notifications(c, now=env.clock())
+    assert {json.loads(job["params"])["code"] for job in env.store.q("SELECT params FROM jobs WHERE kind='owner_alert'")} \
+        == {"event_hook_changed"}
+
+
+def test_the_privacy_document_names_everything_that_is_sent():
+    names = {"contact.created": "a new contact", "answer.received": "an answer to a question",
+             "flow.completed": "a finished flow", "link.clicked": "an opened link", "payment.paid": "a payment"}
+    assert set(names) == set(ALL)
+    text = (DOCS.parent / "PRIVACY.md").read_text(encoding="utf-8")
+    paragraph = " ".join(re.search(r"- \*\*Your own services\.\*\*.*?(?=\n- \*\*)", text, re.S)[0].split())
+    for event, name in names.items():
+        assert f"{name} (`{event}`" in paragraph
+    for field in ("id and username of your account", "the channel", "id of the flow and of its step", "contact id",
+                  "username", "id of the button", "the product", "the payment service", "the sum and the currency",
+                  "email", "phone number", "text of answers"):
+        assert field in paragraph, field
 
 
 def test_mounted_and_described():

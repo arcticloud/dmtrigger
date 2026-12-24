@@ -31,7 +31,7 @@ def test_draw_read_and_repeat(db, monkeypatch):  # noqa: F811
     writer = token(db, "writer", ("read", "write"))
     with serve(db, monkeypatch) as (port, _):
         status, answer = call(port, writer, "GET", "/api/v1/draws/preview?tag=giveaway")
-        assert (status, answer["data"]) == (200, {"participants": 6, "excluded": 0})
+        assert (status, answer["data"]) == (200, {"participants": 6, "excluded": 0, "web_visitors": 0})
         body = {"tag": "giveaway", "count": 2, "title": "Spring"}
         status, made = call(port, writer, "POST", "/api/v1/draws", body, key="k1")
         assert status == 201 and len(made["data"]["winners"]) == 2

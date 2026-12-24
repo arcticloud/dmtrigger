@@ -38,7 +38,7 @@ def test_profile_resolution_and_unknowns():
     raw = make_spec()
     assert parse_spec(raw).profile == "strict"
     assert parse_spec(raw, profile="strict").profile == "strict"
-    assert parse_spec(raw, profile="chatplace").profile == "strict"
+    assert parse_spec(raw, profile="classic").profile == "strict"
     assert parse_spec(raw, profile="relaxed").profile == "relaxed"
     assert parse_spec(raw, profile="default").profile == "relaxed"
     assert parse_spec({**raw, "profile": "default"}).profile == "relaxed"

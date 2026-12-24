@@ -21,6 +21,12 @@
 .shot > svg { opacity: .8; }
 .shot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .shot img[hidden] { display: none; }
+.shot__ask { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 3px; width: 100%; padding: 4px 10px; border: 0; border-radius: inherit; background: none; color: var(--text-2); font-size: 12.5px; line-height: 1.35; text-align: center; transition: background .15s, color .15s; }
+.shot__ask:hover { background: color-mix(in srgb, var(--text) 7%, transparent); color: var(--text); }
+.shot__ask:focus-visible { outline-offset: -3px; }
+.shot__ask span { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+/* A narrow card has room for the name of the host or for the icon. */
+.reel__card .shot__ask svg { display: none; }
 
 /* ---------- list ---------- */
 .flows__search { max-width: 320px; margin-bottom: 16px; }

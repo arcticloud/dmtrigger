@@ -154,3 +154,10 @@ t=1800000000,v1=e828d80505a6e6e34ebf7ecb5e7a8ce2f3baf54d45e88787bce9ebe5a06c6b2e
 `GET /api/v1/event-hooks` needs the scope `read` and shows only the id and the host, because the rest of an address often
 contains a key. The whole address is only in `GET /api/v1/event-hooks/{id}`, which needs the scope `write`. The secret is
 only in the answers to `POST /api/v1/event-hooks` and `POST /api/v1/event-hooks/{id}/rotate-secret`.
+
+Adding, changing and deleting an address and creating a new secret need the scope `admin`, which is the role of the owner in
+the panel. An address keeps receiving personal data after the key that added it was closed, so a key that only edits flows
+cannot add one. Sending a test needs the scope `write`, because a test contains an invented person.
+
+When somebody adds an address, or changes where an address leads or which personal data it gets, you get the alert
+`event_hook_changed`. If it was not you, delete the address and close the owner key that was used.

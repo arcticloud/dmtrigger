@@ -13,6 +13,7 @@ from .inbox import _TAKEOVER_KEY, _dump_run_data, _load_run_data
 from .window import dm_window
 
 MAX_UNANSWERED = 20          # flow DMs in a row to a person who does not write or tap anything
+MAX_PER_HOUR = 40            # automatic DMs to one person: nobody uses up the hourly budget of the account alone
 SIGNATURE_KEY = "signature"  # account_state: the setting of the account, written by the engine at start
 _CYRILLIC = re.compile("[\u0400-\u04ff]")
 
@@ -62,6 +63,11 @@ def queue_message(c, run_id, flow_id, contact_id, node_id, steps, data,
                      "AND status<>'cancelled' AND created_at>=?",
                      (contact_id, last_action)).fetchone()[0] >= MAX_UNANSWERED:
             raise ContactError("too_many_unanswered_messages")
+        needed = 2 if "image" in effect and data.get("_image_sent") != node_id else 1      # an image is its own message
+        if c.execute("SELECT COUNT(*) FROM jobs WHERE contact_id=? AND created_at>? AND kind='send_dm' "
+                     "AND status<>'cancelled' AND json_extract(params, '$.author_type')<>'agent'",
+                     (contact_id, now - 3600)).fetchone()[0] + needed > MAX_PER_HOUR:
+            raise ContactError("contact_hourly_cap")
         deadline = last_action + dm_window(c)
     else:
         comment_id, media_id = event.get("comment_id"), event.get("media_id")

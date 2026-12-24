@@ -69,7 +69,7 @@ def test_full_feature_document():
         nodes={
             "start": {"type": "start", "next": "branch", "ui": {"x": 1.5, "y": -2}},
             "branch": {"type": "condition", "branches": [
-                {"when": {"field": "contact.username", "op": "eq", "value": "nik"}, "next": "rnd"},
+                {"when": {"field": "contact.username", "op": "eq", "value": "ada"}, "next": "rnd"},
                 {"when": {"field": "field.score", "op": "gte", "value": 5}, "next": "wait"},
                 {"when": {"field": "flow.src", "op": "exists"}, "next": "act"},
                 {"when": {"field": "message.text", "op": "contains", "value": "гайд"}, "next": "go"},

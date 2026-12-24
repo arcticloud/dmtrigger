@@ -48,7 +48,7 @@ export const M = messages({
     /* cards */
     addTrigger: 'Add a trigger', emptyText2: 'Write the message', emptyQuestion: 'Write the question', emptyReply: 'Write the reply', otherwise: 'Otherwise', afterwards: 'Next step', underComment: 'Reply under the comment',
     savesTo: 'Saves the answer to', noAnswer: 'No answer', yourPage: 'Your page', reply: 'Reply', chooseTag: 'choose a tag', chooseField: 'choose a field', chooseStep: 'Choose a step', chooseWhat: 'Choose what to do',
-    addMore: (n: number) => `${n} more`, statPeople: (n: string) => `${n} came here`, statSent: (n: string) => `${n} sent`, statTaps: (n: string) => `${n} tapped`, statErrors: (n: string) => `${n} failed`,
+    showPicture: (host: string) => `Show the picture from ${host}`, addMore: (n: number) => `${n} more`, statPeople: (n: string) => `${n} came here`, statSent: (n: string) => `${n} sent`, statTaps: (n: string) => `${n} tapped`, statErrors: (n: string) => `${n} failed`,
     /* triggers, as the end of "Starts when ..." */
     tComment: 'someone comments', tCommentNext: 'someone comments on your next post', tLive: 'someone comments on your live', tDm: 'someone writes to you', tWelcome: 'someone writes to you for the first time', tDefault: 'no other flow answers a message',
     tStoryReply: 'someone replies to your story', tStoryMention: 'someone mentions you in a story', tPostback: 'someone taps a menu button', tEvent: 'your site or service sends an event', tTag: 'a person gets a tag', tField: 'a field changes',
@@ -172,7 +172,7 @@ export const M = messages({
     kStart: 'Запускается, когда', kActionTitle: 'Действия', stepMenu: 'Меню шага', copy: 'Скопировать', emptyPicture: 'Картинка',
     addTrigger: 'Добавить запуск', emptyText2: 'Напишите сообщение', emptyQuestion: 'Напишите вопрос', emptyReply: 'Напишите ответ', otherwise: 'Иначе', afterwards: 'Следующий шаг', underComment: 'Ответ под комментарием',
     savesTo: 'Сохранит ответ в поле', noAnswer: 'Нет ответа', yourPage: 'Ваша страница', reply: 'Ответить', chooseTag: 'выберите тег', chooseField: 'выберите поле', chooseStep: 'Выберите шаг', chooseWhat: 'Выберите, что сделать',
-    addMore: (n: number) => `ещё ${n}`, statPeople: (n: string) => `Дошли: ${n}`, statSent: (n: string) => `Отправлено: ${n}`, statTaps: (n: string) => `нажали ${n}`, statErrors: (n: string) => `ошибок: ${n}`,
+    showPicture: (host: string) => `Показать картинку с сайта ${host}`, addMore: (n: number) => `ещё ${n}`, statPeople: (n: string) => `Дошли: ${n}`, statSent: (n: string) => `Отправлено: ${n}`, statTaps: (n: string) => `нажали ${n}`, statErrors: (n: string) => `ошибок: ${n}`,
     tComment: 'пишут комментарий', tCommentNext: 'пишут комментарий под следующим постом', tLive: 'комментируют ваш эфир', tDm: 'пишут вам в директ', tWelcome: 'человек пишет вам впервые', tDefault: 'на сообщение не ответил другой сценарий',
     tStoryReply: 'отвечают на вашу историю', tStoryMention: 'отмечают вас в истории', tPostback: 'нажимают кнопку меню', tEvent: 'ваш сайт или сервис присылает событие', tTag: 'человек получает тег', tField: 'меняется поле',
     nComment: 'Комментарий под постом или рилс', nLive: 'Комментарий в эфире', nDm: 'Сообщение в директ', nWelcome: 'Самое первое сообщение', nDefault: 'Сообщение, на которое никто не ответил', nStoryReply: 'Ответ на историю', nStoryMention: 'Отметка в истории',

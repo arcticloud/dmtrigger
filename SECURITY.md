@@ -32,6 +32,7 @@ Port 8702 serves the panel and its API and is meant for the operator.
 | Somebody with an API token | What the scope of the token allows: `read`, `operator`, `write` or `admin` | Tokens are stored as hashes and can be revoked one by one. |
 | Somebody with a key that works in all accounts | The same role in every account that has the same `panel_secret` and lists this one | The key itself never leaves its account. The browser carries a signed ticket, which works once, within a minute and for one address. It becomes a key that ends after 12 hours and cannot create other keys. Closing the first key ends it at once in every account that answers; the panel names the others. The owner of a single account cannot create a key for all of them. |
 | The author of a flow | Send messages, and make HTTPS requests to the hosts in `http_hosts` | Every other host is refused, and so are private addresses and redirects. |
+| A service that receives events | The events and the personal data that the owner chose for its address, for as long as the address exists | Only a key with the scope `admin` can add, change or delete an address. The owner gets the alert `event_hook_changed` when an address is added, or when its destination or its personal data changes. Closing a key does not delete the addresses that were added with it. Private addresses and redirects are refused, and every request is signed. |
 
 These parties are trusted completely:
 

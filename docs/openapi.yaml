@@ -3929,9 +3929,13 @@ paths:
                         type: integer
                       excluded:
                         type: integer
+                      web_visitors:
+                        type: integer
+                        description: Participants from the chat on a site. Every browser is one, so a person can be there many times.
                     required:
                     - participants
                     - excluded
+                    - web_visitors
                 required:
                 - ok
                 - data
@@ -5492,8 +5496,18 @@ paths:
     delete:
       operationId: disconnectAccount
       x-required-scope: admin
-      description: Forgets the access token and stops the workers from sending. Contacts, flows and history stay. Answers 409
+      description: Forgets the access token and stops the workers from sending. Contacts, flows and history stay. With
+        erase=true the contacts, conversations and statistics of the account are erased for good as well; flows, words,
+        tags, fields, segments, sequences, broadcast texts and settings stay, and so does a SHA-256 hash of the id of
+        everybody who had written STOP. The request can be repeated, also after a disconnect without erase. Answers 409
         login_not_supported when the account uses a Facebook Login token from the credentials directory.
+      parameters:
+      - in: query
+        name: erase
+        required: false
+        schema:
+          type: boolean
+          default: false
       responses:
         '200':
           description: Success
@@ -5659,7 +5673,7 @@ paths:
     post:
       operationId: createEventHook
       description: At most 10. The address gets the events that happen from now on.
-      x-required-scope: write
+      x-required-scope: admin
       responses:
         '201':
           description: Success
@@ -5753,7 +5767,7 @@ paths:
     patch:
       operationId: updateEventHook
       description: Switching off deletes the waiting events. Switching on starts from now.
-      x-required-scope: write
+      x-required-scope: admin
       responses:
         '200':
           description: Success
@@ -5796,7 +5810,7 @@ paths:
               $ref: '#/components/schemas/EventHookPatch'
     delete:
       operationId: deleteEventHook
-      x-required-scope: write
+      x-required-scope: admin
       responses:
         '200':
           description: Success
@@ -5840,7 +5854,7 @@ paths:
     post:
       operationId: rotateEventHookSecret
       description: The old secret stops working at once.
-      x-required-scope: write
+      x-required-scope: admin
       responses:
         '200':
           description: Success
@@ -6560,6 +6574,11 @@ components:
       - $ref: '#/components/schemas/Draw'
       - type: object
         properties:
+          web_visitors:
+            type: integer
+            description: >-
+              Participants from the chat on a site that are still known. Every browser is one, so a person can be there
+              many times.
           winners:
             type: array
             items:
@@ -8556,9 +8575,11 @@ components:
           - review
           - again
           - sorted
+          - refunded
           description: review means that the amount or the service did not match, or that the product, its tag or the contact was
             deleted. No tag was set. again is
             one more payment through a link that was paid before. sorted is a payment that needed a look and was sorted out.
+            refunded is a payment that Stripe reported as given back or disputed. The tag stays.
         amount:
           type: string
           nullable: true

@@ -54,7 +54,7 @@ from .api_token_routes import token_routes
 from .booking_feed import Feed
 from .channels import channel_class, claim_database, make_channel
 from .config import Account, Secrets, load_account, load_secrets
-from .connection import Connection, effective
+from .connection import Connection, MetaCallbacks, effective
 from .event_hooks import EventSender
 from .flow import Engine
 from .flow_spec import load_spec
@@ -157,17 +157,19 @@ def cmd_serve(a) -> int:
             connection = Connection(acc, sec, store) if instagram else None
             if connection is not None:
                 connection.attach(engine)
+            # Meta also posts its deauthorize and data-deletion forms to the channels without a login of their own.
+            callbacks = MetaCallbacks(acc, sec, store) if acc.channel in ("messenger", "whatsapp") else connection
             answers = Answers(store, Model(acc.ai, sec.ai_key)) if acc.ai is not None else None
-            worker = Worker(engine, alert_webhook=getattr(sec, "alert_webhook", None), connection=connection,
+            worker = Worker(engine, alert_webhook=getattr(sec, "alert_webhook", None), connection=callbacks,
                             answers=answers)
-            if connection is not None:
-                connection.wake = worker.wake.set
+            if callbacks is not None:
+                callbacks.wake = worker.wake.set
             payments = Payments(store, sec.payments, acc.public_url, worker.wake.set)
             if acc.channel == "web":
                 chat = WebChat(engine, wake=worker.wake.set)
             srv = make_server(acc.listen_host, acc.listen_port, app_secret=sec.signing_secrets,
                               verify_token=sec.verify_token, ingest=engine.ingest, wake=worker.wake.set,
-                              connection=connection, channel=None if instagram else graph,
+                              connection=callbacks, channel=None if instagram else graph,
                               links=Links(store, acc.public_url), payments=payments, chat=chat,
                               feed=Feed(store, acc.public_url))
             # Request handlers are drained by server_close() before the Store is closed.
@@ -181,6 +183,7 @@ def cmd_serve(a) -> int:
                     wake=worker.wake.set,
                     static_dir=acc.control.static_dir,
                     origins=acc.control.origins,
+                    panel_url=acc.panel_url,
                     routes=_control_routes(connection, MediaFeed(graph, store) if instagram else None,
                                            channel_routes(acc, graph, connection=not instagram),
                                            lambda: describe(acc, graph), acc.public_url, payments, answers,

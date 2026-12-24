@@ -55,6 +55,8 @@ ASKS = {
 ADMIN = {
     ("GET", "/api/v1/tokens"), ("POST", "/api/v1/tokens"), ("DELETE", "/api/v1/tokens/{token_id}"),
     ("POST", "/api/v1/connection/start"), ("POST", "/api/v1/connection/refresh"), ("DELETE", "/api/v1/connection"),
+    ("POST", "/api/v1/event-hooks"), ("PATCH", "/api/v1/event-hooks/{id}"), ("DELETE", "/api/v1/event-hooks/{id}"),
+    ("POST", "/api/v1/event-hooks/{id}/rotate-secret"),
 }
 
 

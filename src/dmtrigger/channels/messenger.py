@@ -11,7 +11,7 @@ from dataclasses import replace
 from .. import events
 from ..config import LOGIN_HOSTS, Account, Secrets
 from ..entrypoints import ITEM_PREFIX
-from ..meta import Graph
+from ..meta import POLICY_BLOCK, Graph
 from . import refs
 from .base import Channel, Result, Transport
 
@@ -82,7 +82,7 @@ class Messenger(Graph):
         """Install the app on the Page. The list replaces the previous one, so repeating it is harmless."""
         result = self._call("POST", f"{self.ig}/subscribed_apps", params={"subscribed_fields": WEBHOOK_FIELDS})
         self.note(result)
-        if result.outcome in ("retry", "rate_limit", "unconfirmed"):
+        if result.outcome in ("retry", "rate_limit", "unconfirmed") or result.code == POLICY_BLOCK:
             return False
         if not result.ok:
             log.error("Meta refused to subscribe the Page to the app (code %s/%s): no events will arrive. Check the "
@@ -96,7 +96,7 @@ class Messenger(Graph):
         result = super()._call(method, path, params=params, body=body)
         if result.outcome == "thread_refused":
             return replace(result, outcome="permanent")         # a block that only Instagram has
-        if result.outcome == "permanent":
+        if result.outcome in ("permanent", "blocked"):
             if result.code == MESSENGER_QUOTA or result.subcode == PAGE_RESTRICTED:
                 return replace(result, outcome="rate_limit")
             if result.code == SESSION_EXPIRED:

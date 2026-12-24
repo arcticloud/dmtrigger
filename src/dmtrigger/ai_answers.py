@@ -21,6 +21,7 @@ from typing import Any, Callable
 from . import alerts, inbox, knowledge
 from .actions import _resume, _suspend
 from .ai_client import STOPPED, Model, Reply
+from .config import AI
 from .contacts import opted_out
 from .delivery import enqueue
 from .flow_spec import TEXT_PLAIN_BYTES
@@ -31,6 +32,7 @@ log = logging.getLogger("dmtrigger.ai")
 
 KIND = "ai_answer"
 READY_KEY = "ai_ready"              # account_state, written by the engine at start: a model is set up
+PERSON_KEY = "ai_per_person"        # account_state, written there too: ai.per_person_limit
 NOTICE_KEY = "ai_notice"            # {"on": bool, "text": str | null}
 USAGE_KEY = "ai_usage"              # {"day": "2026-12-22", "count": 5}, days in UTC
 NOTICE_CHARS = 200
@@ -39,6 +41,7 @@ MAX_ATTEMPTS = 2                    # a restart during the call repeats it once:
 DROPPED = "ai_answer_dropped"
 SUPERSEDED = "ai_answer_superseded"
 WINDOW_CLOSED = "window_closed"
+PERSON_LIMIT = "person_limit"
 _CYRILLIC = re.compile("[\u0400-\u04ff]")
 
 
@@ -114,6 +117,14 @@ def _spend(c: Any, limit: int, now: float) -> bool:
         return False
     Store.set_state(c, USAGE_KEY, {"day": _day(now), "count": count + 1})
     return True
+
+
+def _person_limit_reached(c: Any, contact_id: str, now: float) -> bool:
+    """A job that was cancelled after the worker had taken it may have cost a call as well, so it counts."""
+    asked = c.execute("SELECT COUNT(*) FROM jobs WHERE contact_id=? AND kind=? AND created_at>? "
+                      "AND (status IN ('pending','sending','done') OR attempts>0)",
+                      (contact_id, KIND, now - 86400)).fetchone()[0]
+    return asked >= _state(c, PERSON_KEY, AI.per_person_limit)
 
 
 # ---------- the step in a run ----------
@@ -192,6 +203,12 @@ def visit(c: Any, run_id: int, contact_id: str, node: dict, steps: int, data: di
         elif _taken(c, contact_id, run_id, message_id):
             _cancel(c, run_id, data, SUPERSEDED, now=now)
             return None
+        elif _person_limit_reached(c, contact_id, now):
+            out = "failed"
+            refused = enqueue(c, KIND, contact_id=contact_id, run_id=run_id, due_at=now, now=now,
+                              dedupe_key=f"run:{run_id}:ai:{steps}", params={"message_id": message_id})
+            # never asked: the row only says why
+            c.execute("UPDATE jobs SET status='cancelled', result=? WHERE id=?", (PERSON_LIMIT, refused))
         else:
             _supersede(c, contact_id, run_id, now=now)
             data["_action_job"] = enqueue(

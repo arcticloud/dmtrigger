@@ -31,6 +31,8 @@ SSE_CONTENT_TYPE = "text/event-stream; charset=utf-8"
 HEARTBEAT_FRAME = b": heartbeat\n\n"
 
 MAX_STREAMS = 8
+MAX_STREAMS_PER_KEY = 2
+WAIT_FOR_PLACE = 1.0         # a page that is loaded again comes back before its old stream has ended
 MAX_PAGE_SIZE = 100
 DEFAULT_PAGE_SIZE = 100
 DEFAULT_IDLE_WAIT = 0.25
@@ -289,7 +291,7 @@ def _event_frames(
     if announce:
         # an id without data fires no event, but a client that reconnects before the first event resumes from here
         yield f"id: {cursor}\n\n".encode("ascii")
-    while not shutdown.is_set():
+    while not shutdown.is_set() and not req.gone():
         now = time.monotonic()
         if now >= deadline:
             return
@@ -354,17 +356,37 @@ def events_stream_route(
     if max_streams < 1:
         raise ValueError("max_streams must be a positive integer")
 
-    gate = threading.BoundedSemaphore(max_streams)
+    held: dict[int, int] = {}                   # open streams of each key
+    places = threading.Condition()
+
+    def release(key_id: int) -> None:
+        with places:
+            held[key_id] -= 1
+            if not held[key_id]:
+                del held[key_id]
+            places.notify_all()
 
     def handler(req: Request) -> StreamResponse:
         cursor, at_end = _start_cursor(req)
-        if not gate.acquire(blocking=False):
-            raise APIError(
-                503,
-                "service_unavailable",
-                "Too many event streams",
-                headers={"Retry-After": "1"},
-            )
+        key_id = req.caller["id"]
+        with places:
+            if sum(held.values()) < max_streams:
+                places.wait_for(lambda: held.get(key_id, 0) < MAX_STREAMS_PER_KEY, WAIT_FOR_PLACE)
+            if sum(held.values()) >= max_streams:
+                raise APIError(
+                    503,
+                    "service_unavailable",
+                    "Too many event streams",
+                    headers={"Retry-After": "1"},
+                )
+            if held.get(key_id, 0) >= MAX_STREAMS_PER_KEY:
+                raise APIError(
+                    429,
+                    "rate_limited",
+                    "Too many event streams with this key",
+                    headers={"Retry-After": "1"},
+                )
+            held[key_id] = held.get(key_id, 0) + 1
         try:
             frames = _event_frames(
                 req,
@@ -383,10 +405,10 @@ def events_stream_route(
                     "Cache-Control": "no-store",
                     "X-Accel-Buffering": "no",
                 },
-                on_close=gate.release,
+                on_close=lambda: release(key_id),
             )
         except BaseException:
-            gate.release()
+            release(key_id)
             raise
 
     return Route("GET", STREAM_PATH, "read", handler)

@@ -19,7 +19,12 @@ from .channels.base import (Channel, NotSent, Result, Transport, _NoRedirect, ch
 from .config import Account, Secrets
 
 RATE_CODES = {4, 17, 32, 613, 80001, 80002}
-PERMANENT_SUBCODES = {2534025, 2534029, 2018001, 2018028, 2534014}
+POLICY_BLOCK = 368                      # the account is blocked for a while for breaking Meta's rules
+# About one person or one comment, also when they come with a permission code: the next message may well arrive.
+PERMANENT_SUBCODES = {2534025, 2534029, 2018001, 2018028, 2534014,
+                      2534022, 2018065, 2018278,        # the messaging window of this person is closed
+                      2534037, 2018300,                 # another app has this conversation
+                      1545041, 2018108}                 # this person is not available
 
 
 def quota_pause_s(headers: dict) -> int:
@@ -72,7 +77,9 @@ def classify(status: int, payload: dict, *, post: bool = False) -> Result:
         return Result("token", status, code, sub)
     if code in (1, 2) or status >= 500 or code is None:
         return Result("unconfirmed", status, code, sub)   # may have been delivered: never resend
-    return Result("permanent", status, code, sub)         # 3, 10, 100, 200-299, 551, known subcodes
+    if code == POLICY_BLOCK or (post and (code == 10 or 200 <= code <= 299) and sub not in PERMANENT_SUBCODES):
+        return Result("blocked", status, code, sub)       # nothing was sent, and the next send would fail too
+    return Result("permanent", status, code, sub)         # 3, 100, 551, reads without permission, known subcodes
 
 
 class Graph(Channel):

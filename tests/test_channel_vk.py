@@ -26,7 +26,7 @@ from dmtrigger.webhook import make_server
 from dmtrigger.window import NO_WINDOW
 
 GROUP, ANN, BOB, POST = 700100, 5550001, 5550002, 45
-TOKEN, SECRET = "vk1.a.made-up_TOKEN", "made_up_key"
+TOKEN, SECRET = "vk1.a.made-up_TOKEN", "made_up_key_of_the_webhook"
 WORD = "\u0433\u0430\u0439\u0434"
 URL = "https://bot.example.com/vk"
 PEOPLE = {ANN: {"id": ANN, "first_name": "Ann", "last_name": "E", "screen_name": "ann_example"},
@@ -1010,9 +1010,19 @@ def test_the_web_server_answers_as_vk_expects(make, web):
 
 def test_an_unknown_confirmation_code_is_an_error(e, web, caplog):
     post, check = web(e), {"type": "confirmation", "group_id": GROUP}
-    assert post(check) == post({**check, "secret": SECRET}) == (503, b"")
-    assert post({**check, "group_id": 5}) == post({"type": "confirmation"}) == (401, b"")
+    assert post({**check, "secret": SECRET}) == post({**check, "secret": SECRET}) == (503, b"")
+    assert post({**check, "group_id": 5, "secret": SECRET}) == post({"type": "confirmation"}) == (401, b"")
     assert caplog.text.count("confirmation code is not known") == 2 and not e.store.q("SELECT 1 FROM inbox")
+
+
+def test_only_vk_gets_the_confirmation_code_of_an_address_we_registered(make, web):
+    e = make(public_url=URL)
+    Servers(e)
+    assert e.channel.start()
+    post, check = web(e), {"type": "confirmation", "group_id": GROUP}
+    for stranger in (check, {**check, "secret": ""}, {**check, "secret": None}, {**check, "secret": "wrong"}):
+        assert post(stranger) == (401, b"")
+    assert post({**check, "secret": SECRET}) == (200, b"c0de")
 
 
 def test_the_secret_key_is_not_stored(e, web):
@@ -1179,13 +1189,14 @@ def test_check_of_the_key(e):
 
 
 @pytest.mark.parametrize("bad", [
-    {"account_id": "shop"}, {"account_id": "-5"}, {"account_id": "0"}, {"verify_token": "a b"},
-    {"verify_token": "a" * 51}, {"options": {"confirmation_code": ""}},
+    {"account_id": "shop"}, {"account_id": "-5"}, {"account_id": "0"}, {"verify_token": "a b" * 9},
+    {"verify_token": "a" * 51}, {"verify_token": "short"}, {"verify_token": "a" * 23}, {"options": {"confirmation_code": ""}},
     {"options": {"confirmation_code": 5}}, {"options": {"code": "x"}}])
 def test_wrong_settings_stop_the_start(make, bad):
     with pytest.raises(ValueError) as exc:
         make(**bad)
     assert TOKEN not in str(exc.value)
+    assert ("verify_token" in str(exc.value)) == ("verify_token" in bad)
 
 
 def test_the_key_is_only_in_the_header(make, caplog):

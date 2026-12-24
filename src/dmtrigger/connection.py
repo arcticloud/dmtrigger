@@ -216,15 +216,180 @@ def parse_signed_request(value: object, secrets: tuple[str, ...]) -> dict | None
     return data
 
 
-class Connection:
-    def __init__(self, account: Account, secrets: Secrets, db: Store, *, clock=time.time,
-                 transport: Transport | None = None, wake=lambda: None):
+class MetaCallbacks:
+    """The two forms Meta posts when somebody removes the app, the status page, and the queued work behind them.
+
+    This class alone serves the channels whose token lives in the credentials directory (Messenger, WhatsApp).
+    ``Connection`` adds what can only be done where the account signs in here.
+    """
+
+    grant = None                            # the worker asks: there is no login here
+
+    def __init__(self, account: Account, secrets: Secrets, db: Store, *, clock=time.time, wake=lambda: None):
         self.acc = account                  # as configured; the engine carries the connected account
-        self.login = account.login
         self.db = db
         self.clock = clock
         self.wake = wake
         self._secrets = secrets
+        self._refusals_lock = threading.Lock()
+        self._refusals = 0                  # since the last line about them in the journal
+        self._refusals_logged_at: float | None = None
+
+    def maintain(self) -> None:
+        """Called by the worker about once a minute. The operator looks after this token."""
+
+    def webhook_bad_signature(self) -> None:
+        """The listener reports a refused webhook. Only the status of an Instagram connection shows it."""
+
+    def _signed(self, body: bytes) -> dict | None:
+        try:
+            form = urllib.parse.parse_qs(body.decode("ascii"), max_num_fields=10)
+        except ValueError:
+            return None
+        data = parse_signed_request(form.get("signed_request", [None])[0], self._secrets.signing_secrets)
+        if data is None:
+            self._refused()
+            return None
+        user_id = data.get("user_id")
+        user_id = str(user_id) if type(user_id) in (str, int) else ""
+        issued_at = data.get("issued_at")
+        # Only the signed part identifies a request: the form around it can be changed by whoever resends it.
+        digest = hashlib.sha256(form["signed_request"][0].split(".")[1].encode()).hexdigest()
+        return {"digest": digest, "user_id": user_id if _USER_ID.fullmatch(user_id) else "",
+                "issued_at": issued_at if type(issued_at) in (int, float) else None}
+
+    def _refused(self) -> None:
+        """Anybody can post to these addresses, so refusals write one line a minute at most."""
+        with self._refusals_lock:
+            self._refusals += 1
+            now, last = self.clock(), self._refusals_logged_at
+            if last is not None and 0 <= now - last < 60:
+                return
+            count, self._refusals, self._refusals_logged_at = self._refusals, 0, now
+        log.warning("Meta callbacks with a bad signature rejected: %d", count)
+
+    def deauthorize(self, body: bytes) -> Reply:
+        """The owner removed the app from the account: Meta already revoked the token, the worker forgets it."""
+        data = self._signed(body)
+        if data is None or not data["user_id"]:
+            return Reply(403 if data is None else 400)
+        self._queue("deauthorize", data.pop("digest"), data)
+        return _json_reply({"ok": True})
+
+    def data_deletion(self, body: bytes) -> Reply:
+        data = self._signed(body)
+        if data is None or not data["user_id"]:
+            return Reply(403 if data is None else 400)
+        if not self.acc.public_url:
+            log.error("a data deletion request needs public_url in account.toml")
+            return Reply(503)
+        # Derived from the signed request, so a repeated delivery gets the same code and cannot be guessed.
+        code = hmac.new(self._secrets.app_secret.encode(), b"dmtrigger-deletion:" + data.pop("digest").encode(),
+                        hashlib.sha256).hexdigest()[:32]
+        self._queue("data_deletion", code, data)
+        return _json_reply({"url": f"{self.acc.public_url}{DELETION_STATUS_PATH}?code={code}",
+                            "confirmation_code": code})
+
+    def _queue(self, op: str, key: str, data: dict) -> None:
+        now, dedupe_key = self.clock(), f"meta:{op}:{key}"
+        with self.db.tx() as c:
+            if c.execute("SELECT 1 FROM jobs WHERE dedupe_key=?", (dedupe_key,)).fetchone():
+                return
+            enqueue(c, "meta_request", contact_id=None, dedupe_key=dedupe_key, due_at=now, now=now,
+                    params={"op": op, "key": key, **data})
+            if op == "data_deletion":
+                Store.set_state(c, f"meta_deletion:{key}", {"status": "pending", "requested_at": now})
+        self.wake()
+
+    def deletion_status(self, query: dict[str, str]) -> Reply:
+        code = query.get("code", "")
+        record = self.db.get_state(f"meta_deletion:{code}") if _CODE.fullmatch(code) else None
+        if record is None:
+            return Reply(404, b"There is no data deletion request with this code.\n")
+        text = {"pending": "Status: in progress. The data is being deleted.",
+                "done": "Status: completed. The data this service held for this request has been deleted.",
+                "not_found": "Status: completed. This service holds no data under the id in this request. If you have "
+                             "written to the account and want that erased, please message the account.",
+                "failed": "Status: delayed. The deletion hit an error and the operator of this service has been "
+                          "notified to complete it."}[record["status"]]
+        lines = [f"Data deletion request {code}", text, f"Received: {_utc(record['requested_at'])}"]
+        if record.get("finished_at"):
+            lines.append(f"Finished: {_utc(record['finished_at'])}")
+        return Reply(200, ("\n".join(lines) + "\n").encode("utf-8"))
+
+    def run_request(self) -> bool:
+        """Worker: one step of one queued Meta request. Every step can be repeated after a crash."""
+        now = self.clock()
+        job = self.db.q1("SELECT id, params, attempts FROM jobs WHERE kind='meta_request' AND status='pending' "
+                         "AND due_at<=? ORDER BY id LIMIT 1", (now,))
+        if job is None:
+            return False
+        params = json.loads(job["params"])
+        try:
+            if params["op"] == "deauthorize":
+                self._run_deauthorize(params, now)
+                result = "done"
+            else:
+                result = self._run_deletion(job["id"], params, now)
+        except Exception as exc:
+            log.error("Meta request %s failed: %s", job["id"], type(exc).__name__)
+            final = job["attempts"] + 1 >= REQUEST_ATTEMPTS
+            with self.db.tx() as c:
+                c.execute("UPDATE jobs SET attempts=attempts+1, due_at=?, status=?, result='exception', updated_at=? "
+                          "WHERE id=?", (now + 60 * 2 ** job["attempts"], "failed" if final else "pending", now, job["id"]))
+                if final:                       # nobody runs it again, so the person's id is not kept
+                    c.execute("UPDATE jobs SET params=? WHERE id=?",
+                              (json.dumps({"op": params["op"], "key": params["key"]}), job["id"]))
+                    if params["op"] == "data_deletion":
+                        self._finish_deletion(c, params["key"], "failed", now)
+                    alerts.emit(c, "meta_request_failed", now=now)
+            return True
+        if result:
+            with self.db.tx() as c:             # the person's id is not kept once the work is done
+                c.execute("UPDATE jobs SET status='done', params='{}', result=NULL, updated_at=? WHERE id=?",
+                          (now, job["id"]))
+                if params["op"] == "data_deletion":
+                    self._finish_deletion(c, params["key"], result, now)
+        return True
+
+    def _finish_deletion(self, c, code: str, status: str, now: float) -> None:
+        record = self.db.get_state(f"meta_deletion:{code}") or {"requested_at": now}
+        Store.set_state(c, f"meta_deletion:{code}", {**record, "status": status, "finished_at": now})
+
+    def _run_deauthorize(self, params: dict, now: float) -> None:
+        """Meta does not say which token was revoked, and here nobody can be compared with its owner: stop sending.
+
+        Like after a refused token, sending resumes with another token in the credentials directory.
+        """
+        with self.db.tx() as c:
+            Store.set_state(c, "token_blocked", True)
+            Store.set_state(c, "token_fp", fingerprint(self._secrets.access_token))
+            alerts.emit(c, "meta_deauthorized", now=now)
+        log.error("Meta reported that the app was removed: all sends stopped until the token is replaced")
+
+    def _run_deletion(self, job_id: int, params: dict, now: float) -> str | None:
+        """The final status of the request, or None while something is left for the next step."""
+        return "done" if erase_contact(self.db, params["user_id"], now=now) else "not_found"
+
+    # ------------------------------------------------------------------ public listener
+    def local_path(self, path: str) -> str:
+        """Path below public_url, whether or not the reverse proxy strips the prefix."""
+        prefix = urllib.parse.urlsplit(self.acc.public_url).path
+        return path[len(prefix):] if prefix and path.startswith(prefix + "/") else path
+
+    def public_get(self, path: str, query: dict[str, str]) -> Reply | None:
+        return self.deletion_status(query) if self.local_path(path) == DELETION_STATUS_PATH else None
+
+    def public_post(self, path: str):
+        """Handler for one of Meta's form callbacks, None for an ordinary webhook."""
+        return {DEAUTHORIZE_PATH: self.deauthorize, DELETION_PATH: self.data_deletion}.get(self.local_path(path))
+
+
+class Connection(MetaCallbacks):
+    def __init__(self, account: Account, secrets: Secrets, db: Store, *, clock=time.time,
+                 transport: Transport | None = None, wake=lambda: None):
+        super().__init__(account, secrets, db, clock=clock, wake=wake)
+        self.login = account.login
         self._http_transport = transport or urllib_transport
         self._path = token_path(account)
         self._op = threading.RLock()        # one login, refresh or disconnect at a time
@@ -560,10 +725,18 @@ class Connection:
                     self._store(subscribed)
             log.info("access token refreshed")
 
-    def disconnect(self) -> None:
-        """Forget the token. A token in the credentials directory stays there but is not used until it is replaced."""
+    def disconnect(self, *, erase: bool = False) -> None:
+        """Forget the token. A token in the credentials directory stays there but is not used until it is replaced.
+
+        ``erase``: the people, conversations and statistics of the account go as well. Without a token nothing new
+        arrives in between, and after a failure the call can be repeated.
+        """
         self._require_instagram()
-        self._drop()
+        with self._op:
+            self._drop()
+            if erase:
+                erase_account(self.db, now=self.clock())
+                log.info("the data of the disconnected account was erased")
 
     def _drop(self) -> None:
         with self._op:
@@ -586,11 +759,14 @@ class Connection:
     # ------------------------------------------------------------------ worker side
     def maintain(self) -> None:
         """Called by the worker about once a minute; most calls only compare timestamps."""
-        if self.login != "instagram" or not self._op.acquire(blocking=False):
+        if not self._op.acquire(blocking=False):
             return                              # a login or a manual refresh is running
         try:
             grant, now = self._grant, self.clock()
             if grant is None:
+                return
+            if self.login == "facebook":
+                self._look_up_owner(now)
                 return
             if not grant.stored:
                 self._identify(grant, now)
@@ -638,110 +814,39 @@ class Connection:
         self._own_data(replace(grant, ig_user_id=ig_user_id, username=username))
         self._apply(replace(grant, ig_user_id=ig_user_id, username=username, user_ids=ids))
 
-    # ------------------------------------------------------------------ Meta callbacks
-    def _signed(self, body: bytes) -> dict | None:
+    def _look_up_owner(self, now: float) -> None:
+        if self.acc.dry_run or now < self._next_lookup or self._owner_known():
+            return
+        self._next_lookup = now + RETRY_LOOKUP
         try:
-            form = urllib.parse.parse_qs(body.decode("ascii"), max_num_fields=10)
-        except ValueError:
-            return None
-        data = parse_signed_request(form.get("signed_request", [None])[0], self._secrets.signing_secrets)
-        if data is None:
-            log.warning("a Meta callback with a bad signature was rejected")
-            return None
-        user_id = data.get("user_id")
-        user_id = str(user_id) if type(user_id) in (str, int) else ""
-        issued_at = data.get("issued_at")
-        # Only the signed part identifies a request: the form around it can be changed by whoever resends it.
-        digest = hashlib.sha256(form["signed_request"][0].split(".")[1].encode()).hexdigest()
-        return {"digest": digest, "user_id": user_id if _USER_ID.fullmatch(user_id) else "",
-                "issued_at": issued_at if type(issued_at) in (int, float) else None}
+            self._ask_owner()
+        except ConnectError as exc:
+            log.warning("could not look up whose access token this is: %s", exc.code)
 
-    def deauthorize(self, body: bytes) -> Reply:
-        """The owner removed the app from the account: Meta already revoked the token, the worker forgets it."""
-        data = self._signed(body)
-        if data is None or not data["user_id"]:
-            return Reply(403 if data is None else 400)
-        self._queue("deauthorize", data.pop("digest"), data)
-        return _json_reply({"ok": True})
+    def _owner_known(self) -> bool:
+        """With Facebook Login the settings name the account, but Meta's callbacks name the person behind the token."""
+        known = self.db.get_state("connection_identity") or {}
+        return self.login != "facebook" or self._grant is None or known.get("fp") == fingerprint(self._grant.access_token)
 
-    def data_deletion(self, body: bytes) -> Reply:
-        if not self.acc.public_url:
-            log.error("a data deletion request needs public_url in account.toml")
-            return Reply(503)
-        data = self._signed(body)
-        if data is None or not data["user_id"]:
-            return Reply(403 if data is None else 400)
-        # Derived from the signed request, so a repeated delivery gets the same code and cannot be guessed.
-        code = hmac.new(self._secrets.app_secret.encode(), b"dmtrigger-deletion:" + data.pop("digest").encode(),
-                        hashlib.sha256).hexdigest()[:32]
-        self._queue("data_deletion", code, data)
-        return _json_reply({"url": f"{self.acc.public_url}{DELETION_STATUS_PATH}?code={code}",
-                            "confirmation_code": code})
-
-    def _queue(self, op: str, key: str, data: dict) -> None:
-        now, dedupe_key = self.clock(), f"meta:{op}:{key}"
+    def _ask_owner(self) -> None:
+        """Learn the id of the person who gave us the Facebook Login token. The app secret stays out of the address."""
+        if self.acc.dry_run:
+            raise ConnectError(409, "dry_run", "Meta is not asked in a dry run")
+        grant = self._grant
+        data = self._call("GET", f"{self.acc.graph_host}/{self.acc.graph_version}/debug_token",
+                          params={"input_token": grant.access_token},
+                          token=f"{self.acc.app_id}|{self._secrets.app_secret}").get("data")
+        owner = _ids(data.get("user_id")) if isinstance(data, dict) else ()
+        if not owner:
+            raise ConnectError(502, "meta_error", "Meta did not tell whose token this is")
+        ids = _ids(grant.ig_user_id, *owner)
         with self.db.tx() as c:
-            if c.execute("SELECT 1 FROM jobs WHERE dedupe_key=?", (dedupe_key,)).fetchone():
-                return
-            enqueue(c, "meta_request", contact_id=None, dedupe_key=dedupe_key, due_at=now, now=now,
-                    params={"op": op, "key": key, **data})
-            if op == "data_deletion":
-                Store.set_state(c, f"meta_deletion:{key}", {"status": "pending", "requested_at": now})
-        self.wake()
+            Store.set_state(c, "connection_identity", {
+                "fp": fingerprint(grant.access_token), "ig_user_id": grant.ig_user_id, "username": grant.username,
+                "user_ids": ids})
+        self._grant = replace(grant, user_ids=ids)
 
-    def deletion_status(self, query: dict[str, str]) -> Reply:
-        code = query.get("code", "")
-        record = self.db.get_state(f"meta_deletion:{code}") if _CODE.fullmatch(code) else None
-        if record is None:
-            return Reply(404, b"There is no data deletion request with this code.\n")
-        text = {"pending": "Status: in progress. The data is being deleted.",
-                "done": "Status: completed. The data this service held for this request has been deleted.",
-                "not_found": "Status: completed. This service holds no data under the id in this request. If you have "
-                             "written to the account and want that erased, please message the account.",
-                "failed": "Status: delayed. The deletion hit an error and the operator of this service has been "
-                          "notified to complete it."}[record["status"]]
-        lines = [f"Data deletion request {code}", text, f"Received: {_utc(record['requested_at'])}"]
-        if record.get("finished_at"):
-            lines.append(f"Finished: {_utc(record['finished_at'])}")
-        return Reply(200, ("\n".join(lines) + "\n").encode("utf-8"))
-
-    def run_request(self) -> bool:
-        """Worker: one step of one queued Meta request. Every step can be repeated after a crash."""
-        now = self.clock()
-        job = self.db.q1("SELECT id, params, attempts FROM jobs WHERE kind='meta_request' AND status='pending' "
-                         "AND due_at<=? ORDER BY id LIMIT 1", (now,))
-        if job is None:
-            return False
-        params = json.loads(job["params"])
-        try:
-            if params["op"] == "deauthorize":
-                self._run_deauthorize(params, now)
-                result = "done"
-            else:
-                result = self._run_deletion(job["id"], params, now)
-        except Exception as exc:
-            log.error("Meta request %s failed: %s", job["id"], type(exc).__name__)
-            final = job["attempts"] + 1 >= REQUEST_ATTEMPTS
-            with self.db.tx() as c:
-                c.execute("UPDATE jobs SET attempts=attempts+1, due_at=?, status=?, result='exception', updated_at=? "
-                          "WHERE id=?", (now + 60 * 2 ** job["attempts"], "failed" if final else "pending", now, job["id"]))
-                if final:
-                    if params["op"] == "data_deletion":
-                        self._finish_deletion(c, params["key"], "failed", now)
-                    alerts.emit(c, "meta_request_failed", now=now)
-            return True
-        if result:
-            with self.db.tx() as c:             # the person's id is not kept once the work is done
-                c.execute("UPDATE jobs SET status='done', params='{}', result=NULL, updated_at=? WHERE id=?",
-                          (now, job["id"]))
-                if params["op"] == "data_deletion":
-                    self._finish_deletion(c, params["key"], result, now)
-        return True
-
-    def _finish_deletion(self, c, code: str, status: str, now: float) -> None:
-        record = self.db.get_state(f"meta_deletion:{code}") or {"requested_at": now}
-        Store.set_state(c, f"meta_deletion:{code}", {**record, "status": status, "finished_at": now})
-
+    # ------------------------------------------------------------------ Meta callbacks
     def _is_owner(self, user_id: str) -> bool:
         return self._grant is not None and user_id in (*self._grant.user_ids, self._grant.ig_user_id)
 
@@ -750,6 +855,8 @@ class Connection:
         return bool(connected_at and issued_at and issued_at < connected_at - 60)
 
     def _run_deauthorize(self, params: dict, now: float) -> None:
+        if not self._owner_known():
+            self._ask_owner()                   # a failure repeats the request later: this may be the owner
         if not self._is_owner(params["user_id"]):
             log.warning("Meta reported a deauthorization for an account that is not connected here")
             return
@@ -766,10 +873,14 @@ class Connection:
         """
         if "after" not in params:
             user_id = params["user_id"]
-            owner = self._is_owner(user_id)
-            connected = owner and not self._before_login(params)
-            if not owner and user_id not in (self.db.get_state("connection_former_ids") or ()):
-                return "done" if erase_contact(self.db, user_id, now=now) else "not_found"
+            if not self._is_owner(user_id) and user_id not in (self.db.get_state("connection_former_ids") or ()):
+                if erase_contact(self.db, user_id, now=now):
+                    return "done"
+                if not self._owner_known():
+                    self._ask_owner()           # a failure repeats the request later: this may be the owner
+                if not self._is_owner(user_id):
+                    return "not_found"
+            connected = self._is_owner(user_id) and not self._before_login(params)
             # When this or another account has been connected since, only what is older than that connection is the owner's.
             params = {**params, "after": ""}
             if connected:
@@ -804,6 +915,10 @@ class Connection:
         with self.db.tx() as c:
             c.execute("DELETE FROM inbox WHERE ? IS NULL OR received_at<?", (before, before))
             c.execute("DELETE FROM held_comments WHERE ? IS NULL OR created_at<?", (before, before))
+            c.execute("DELETE FROM media_home WHERE ? IS NULL OR checked_at<?", (before, before))
+            # as in erase_account: the flows stay published and wait for the next post
+            c.execute("UPDATE trigger_media SET since=?, media_id=NULL, bound_at=NULL, counts_from=NULL "
+                      "WHERE ? IS NULL OR bound_at<?", (now, before, before))
             c.execute("DELETE FROM account_state WHERE key='connection_former_ids'")
             if self._grant is None:
                 c.execute("DELETE FROM account_state WHERE key='data_account'")
@@ -862,18 +977,10 @@ class Connection:
         }
 
     # ------------------------------------------------------------------ public listener
-    def local_path(self, path: str) -> str:
-        """Path below public_url, whether or not the reverse proxy strips the prefix."""
-        prefix = urllib.parse.urlsplit(self.acc.public_url).path
-        return path[len(prefix):] if prefix and path.startswith(prefix + "/") else path
-
     def public_get(self, path: str, query: dict[str, str]) -> Reply | None:
-        handler = {CALLBACK_PATH: self.callback, DELETION_STATUS_PATH: self.deletion_status}.get(self.local_path(path))
-        return handler(query) if handler else None
-
-    def public_post(self, path: str):
-        """Handler for one of Meta's form callbacks, None for an ordinary webhook."""
-        return {DEAUTHORIZE_PATH: self.deauthorize, DELETION_PATH: self.data_deletion}.get(self.local_path(path))
+        if self.local_path(path) == CALLBACK_PATH:
+            return self.callback(query)
+        return super().public_get(path, query)
 
 
 def _digest(value: str) -> str:

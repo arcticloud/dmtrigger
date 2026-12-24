@@ -12,7 +12,7 @@ import { actionIcon, colorOf, iconOf, KindIcon, triggerIcon } from './kinds'
 import { useRegistry } from './registry'
 import { isPublicReply, isUnknown, linksOf, partsOf, percentages, waitsForPress, type MessageStep, type Slot, type Step } from './spec'
 import { M } from './text'
-import { pictureSrc } from '../../lib/picture'
+import { foreignHost, pictureSrc, showPicture, useAgreed } from '../../lib/picture'
 
 export interface StepData extends Record<string, unknown> {
   id: string
@@ -242,8 +242,16 @@ function Wordings({ count }: { count: number }) {
   return <p className="step__note wordings near"><Shuffle size={13} aria-hidden />{t.variants(count)}</p>
 }
 
-export function Shot({ url, height }: { url?: string; height?: number }) {
-  return <div className="shot" style={{ height }}><Picture size={20} aria-hidden />{url && (goodUrl(url) || url.startsWith('data:image/svg+xml,')) && <img src={pictureSrc(url)} alt="" loading="lazy" draggable={false} referrerPolicy="no-referrer" onError={(event) => { event.currentTarget.hidden = true }} />}</div>
+/** A flow file may come from anybody, so a picture on another host loads only after a click: loading it tells that host the
+ *  address of the person. `trusted` is for pictures that the messenger itself gave to the server. */
+export function Shot({ url = '', height, trusted }: { url?: string; height?: number; trusted?: boolean }) {
+  const t = useMessages(M)
+  const shows = goodUrl(url) || url.startsWith('data:image/svg+xml,')
+  const agreed = useAgreed(url)
+  const host = shows && !trusted && !agreed ? foreignHost(url) : null
+  if (host !== null) return <div className="shot" style={{ height }}>
+    <button type="button" className="shot__ask nodrag" title={t.showPicture(host)} onClick={(event) => { event.stopPropagation(); showPicture(url) }}><Picture size={16} aria-hidden /><span>{t.showPicture(host)}</span></button></div>
+  return <div className="shot" style={{ height }}><Picture size={20} aria-hidden />{shows && <img src={pictureSrc(url)} alt="" loading="lazy" draggable={false} referrerPolicy="no-referrer" onError={(event) => { event.currentTarget.hidden = true }} />}</div>
 }
 
 function Stats({ step, stats }: { step: Step; stats: FlowNodeStats }) {

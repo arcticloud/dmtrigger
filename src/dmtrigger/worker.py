@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import json
 import logging
+import queue
 import sqlite3
 import threading
 import time
+from typing import Any, Callable
 
 from . import ai_answers, alerts, analytics
 from . import booking, broadcast_delivery, mailings, messaging_profile, moderation
@@ -83,6 +85,57 @@ def _count_interrupted(c, job, now: float) -> None:
         c.execute("INSERT INTO sends (job_id, at, kind, ok) VALUES (?, ?, ?, 0)", (job["id"], now, job["kind"]))
 
 
+class Outbound:
+    """One request to an outside server at a time, in the background: a slow server must not hold up the messages.
+
+    The thread does not touch the database. The worker writes the outcome down in its next tick.
+    """
+
+    def __init__(self, name: str):
+        self.name = name
+        self.busy = False                                   # only the worker's thread reads and writes it
+        self._thread: threading.Thread | None = None
+        self._done: queue.SimpleQueue[tuple[Any, str, Any]] = queue.SimpleQueue()
+
+    def start(self, job: Any, call: Callable[[], tuple[str, Any]], wake: Callable[[], None]) -> None:
+        """``call`` makes the request and returns the status of the job and the answer."""
+        def work() -> None:
+            try:
+                status, answer = call()
+            except Exception as exc:                        # the type only: a text may quote the request
+                log.error("%s failed: %s", self.name, type(exc).__name__)
+                status, answer = "unconfirmed", None        # the request may have left
+            self._done.put((job, status, answer))
+            wake()
+
+        self.busy = True
+        try:
+            thread = threading.Thread(target=work, name=self.name, daemon=True)
+            thread.start()
+            self._thread = thread
+        except RuntimeError as exc:                         # no more threads: nothing was sent
+            log.error("%s failed: %s", self.name, type(exc).__name__)
+            self._done.put((job, "failed", None))
+
+    def settle(self, write: Callable[[Any, str, Any], None]) -> bool:
+        """Hand the outcome that has come back to ``write``. True when there was one."""
+        try:
+            done = self._done.get_nowait()
+        except queue.Empty:
+            return False
+        self.busy = False
+        try:
+            write(*done)
+        except sqlite3.Error:                               # a full disk or a lock: the next tick tries again
+            self._done.put(done)
+            raise
+        return True
+
+    def join(self) -> None:
+        if self._thread is not None:
+            self._thread.join()
+
+
 class Worker:
     def __init__(self, engine: Engine, *, clock=time.time, sleep=None, alert_webhook: str | None = None,
                  connection=None, answers: ai_answers.Answers | None = None):
@@ -105,6 +158,8 @@ class Worker:
         self._alert_webhook = alert_webhook if not engine.acc.dry_run else None
         self._alert_http = HTTPSClient.for_destination(self._alert_webhook) if self._alert_webhook else None
         self._action_http = HTTPSClient(engine.acc.http_hosts)
+        self._alerts = Outbound("owner-alert")
+        self._actions = Outbound("http-action")
 
     def recover(self) -> int:
         now = self.clock()
@@ -158,6 +213,8 @@ class Worker:
         if float(self.db.get_state("pause_all_until", 0) or 0) > now:
             return kinds
         blocked = {ai_answers.KIND} if self.answers is not None and self.answers.busy else set()
+        if self._actions.busy:
+            blocked.add("action_http")
         if float(self.db.get_state("pause_private_until", 0) or 0) > now:
             blocked.update(PRIVATE_KINDS)
         caps = [(PRIVATE_KINDS, self.lim.private_replies_per_hour, PRIVATE_KINDS),
@@ -320,7 +377,8 @@ class Worker:
             return resume_elapsed(c, now=now, limit=RESUME_BATCH)
 
     def _send_owner_alert(self) -> bool:
-        if self._alert_http is None:
+        """Start the next alert. True when one was due."""
+        if self._alert_http is None or self._alerts.busy:
             return False
         now = self.clock()
         with self.db.tx() as c:
@@ -337,20 +395,28 @@ class Worker:
             if code not in alerts.SYSTEM_CODES and code != alerts.FLOW_NOTIFICATION:
                 raise ValueError("invalid alert")
             payload = {"account": self.e.acc.name, "code": code, "at": params["at"]}
-            if code == alerts.FLOW_NOTIFICATION:
+            if code == alerts.FLOW_NOTIFICATION or code in alerts.TEXTS:
                 payload["text"] = params["text"]
-            self._alert_http.request(self._alert_webhook, "POST",
-                                     payload, read_json=False)
-        except OutboundError as exc:
-            status, result = "unconfirmed", str(exc)
         except (KeyError, TypeError, ValueError):
-            status, result = "failed", "invalid alert"
-        else:
-            status, result = "done", None
+            self._alert_done(job, "failed", "invalid alert")
+            return True
+
+        def call() -> tuple[str, str | None]:
+            try:
+                self._alert_http.request(self._alert_webhook, "POST", payload, read_json=False)
+            except OutboundError as exc:
+                return "unconfirmed", str(exc)
+            except (TypeError, ValueError):
+                return "failed", "invalid alert"
+            return "done", None
+
+        self._alerts.start(job, call, self.wake.set)
+        return True
+
+    def _alert_done(self, job, status: str, result: str | None) -> None:
         with self.db.tx() as c:
             c.execute("UPDATE jobs SET status=?, result=?, updated_at=? WHERE id=? AND status='sending'",
                       (status, result, self.clock(), job["id"]))
-        return True
 
     def _tend_connection(self) -> bool:
         """Keep the access token alive and carry out Meta's queued requests, also while sending is paused."""
@@ -422,6 +488,7 @@ class Worker:
                     did |= self.e.reconcile() > 0
                 except Exception as exc:
                     log.error("reconcile failed: %s", type(exc).__name__)
+        did |= self._settle_outbound()
         did |= self._send_owner_alert()
         did |= self.answers is not None and self.answers.settle()
         did |= self._close_mailings()
@@ -518,23 +585,34 @@ class Worker:
     def _run_http_action(self, job) -> None:
         from .actions import complete_http, fetch_http
 
-        status, response = "done", None
         with self.db.tx() as c:
             if job_suppressed(c, job):
                 return complete_http(c, job, "cancelled", now=self.clock())
             if _job_paused(c, job, self.clock()):
                 c.execute("UPDATE jobs SET status='pending' WHERE id=? AND status='sending'", (job["id"],))
                 return
-        try:
-            response = fetch_http(self._action_http, job, dry_run=self.e.acc.dry_run)
-        except (OutboundError, KeyError, TypeError, ValueError) as exc:
-            status = "unconfirmed" if str(exc) in ("https_timeout", "https_request_failed") else "failed"
+
+        def call() -> tuple[str, Any]:
+            try:
+                return "done", fetch_http(self._action_http, job, dry_run=self.e.acc.dry_run)
+            except (OutboundError, KeyError, TypeError, ValueError) as exc:
+                return "unconfirmed" if str(exc) in ("https_timeout", "https_request_failed") else "failed", None
+
+        self._actions.start(job, call, self.wake.set)
+
+    def _http_action_done(self, job, status: str, response: Any) -> None:
+        from .actions import complete_http
+
         try:
             with self.db.tx() as c:
                 complete_http(c, job, status, now=self.clock(), response=response)
         except (ContactError, TypeError, ValueError):
             with self.db.tx() as c:
                 complete_http(c, job, "failed", now=self.clock())
+
+    def _settle_outbound(self) -> bool:
+        alert = self._alerts.settle(self._alert_done)
+        return self._actions.settle(self._http_action_done) or alert
 
     def run(self) -> None:
         self.recover()
@@ -547,3 +625,10 @@ class Worker:
             if not busy:
                 self.wake.wait(1.0)
                 self.wake.clear()
+        # A request ends within a few seconds. Without its outcome the next start would count it as unconfirmed.
+        for outbound in (self._alerts, self._actions):
+            outbound.join()
+        try:
+            self._settle_outbound()
+        except Exception as exc:
+            log.error("outcome of the last request not saved: %s", type(exc).__name__)

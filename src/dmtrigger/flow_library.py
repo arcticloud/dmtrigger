@@ -1,11 +1,12 @@
 """Ready funnels: `templates/*.json` turned into complete FlowSpec documents.
 
 A template file holds only its own conversation. Everything that keeps an account safe is added here, the
-same way for every template: 20 different greetings with the person's handle, one button and no link in the
-first message, 12 different replies under the comment that name the way back in, and a pause of 5 to 15 seconds
+same way for every template: 20 different greetings with the person's handle, a sentence in the first message
+that an automated assistant writes (Meta asks for it), one button and no link in the first message, 12 different replies under the comment that name the way back in, and a pause of 5 to 15 seconds
 after the tap. Texts are picked by the flow id, so two flows of one account do not repeat each other.
 
-Strings in a template are `{"ru": ..., "en": ...}`; `[[key]]` is a parameter the owner fills in.
+Strings in a template are `{"ru": ..., "en": ...}`; `[[key]]` is a parameter the owner fills in. A template that
+writes its first messages itself puts `[[assistant_1]]`, `[[assistant_2]]` and so on into them.
 """
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .flow_check import FIRST_MESSAGE_MAX
 from .flow_spec import ValidationError, parse_spec
 
 DIR = Path(__file__).with_name("templates")
@@ -113,16 +115,30 @@ def _texts(texts: list[str]) -> dict:
     return {"type": "text", "text": first, **({"variants": others} if others else {})}
 
 
+def _assistant(lang: str, salt: int) -> list[str]:
+    """The sentences that say an automated assistant writes, in the order of this flow."""
+    lines = _pick(json.loads(_file("_greetings")), lang)["assistant"]
+    return [lines[(salt // 3 + i) % len(lines)] for i in range(len(lines))]
+
+
+def _greeting(opening: str, closers: list[str], at: int) -> str:
+    """The greeting with the closer at `at`, or with the next one that keeps the first message short."""
+    texts = [f"{opening} {closers[(at + i) % len(closers)]}" for i in range(len(closers))]
+    return next((text for text in texts if len(text) <= FIRST_MESSAGE_MAX), texts[0])
+
+
 def _opening(hello: dict, lang: str, word: str, salt: int, greetings: int, public: bool) -> dict:
     """Nodes from `start` to the first step of the template, including the replies under the comment."""
     pool = _pick(json.loads(_file("_greetings")), lang)
     openers, closers = pool["openers"], pool["closers"][hello["close"]][hello["tone"]]
     starts, ways = pool["replies"], pool["fallbacks"][hello["tone"]]
+    assistant = _assistant(lang, salt)
     # one step through the openers, another through the closers: neither repeats next to itself
-    greets = [f"{openers[(salt + i) % len(openers)].replace('@N', '@' + _NAME)} {hello['offer']} "
-              f"{closers[(salt // 7 + i * 3) % len(closers)]}" for i in range(greetings)]
+    greets = [_greeting(f"{openers[(salt + i) % len(openers)].replace('@N', '@' + _NAME)} "
+                        f"{assistant[i % len(assistant)]} {hello['offer']}", closers, salt // 7 + i * 3)
+              for i in range(greetings)]
     # a direct message does not carry the handle, and "Hi @!" looks broken: then this one is sent
-    greets.append(f"{pool['plain']} {hello['offer']} {closers[salt % len(closers)]}")
+    greets.append(_greeting(f"{pool['plain']} {assistant[-1]} {hello['offer']}", closers, salt))
     nodes = {
         "start": {"type": "start", "next": "hello"},
         "hello": {"type": "message", "blocks": [_texts(greets), {"type": "buttons", "buttons": [
@@ -176,16 +192,18 @@ def build(template_id: str, *, lang: str = "en", params: dict | None = None, flo
     words = _words(values["word"]) if "word" in values else []
     if words:
         values["word"] = words[0]
+    flow_id = flow_id or template_id
+    salt = zlib.crc32(flow_id.encode())
+    values |= {f"assistant_{i}": line for i, line in enumerate(_assistant(lang, salt), 1)}
     item = _fill(item, values)
     triggers = item["triggers"]
     for trigger in triggers:
         if trigger.get("match", {}).get("whole_word") == ["*"]:
             trigger["match"]["whole_word"] = words
-    flow_id = flow_id or template_id
     nodes = {}
     if "hello" in item:
         public = any(trigger["type"] == "comment_keyword" for trigger in triggers)
-        nodes = _opening(item["hello"], lang, words[0], zlib.crc32(flow_id.encode()), greetings, public)
+        nodes = _opening(item["hello"], lang, words[0], salt, greetings, public)
     else:
         nodes["start"] = {"type": "start", "next": item["first"]}
     nodes |= item["nodes"]

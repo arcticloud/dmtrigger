@@ -38,11 +38,11 @@ def test_item_has_contact_last_message_and_window(env):
     save_tag(env.store, "buyer", "Buyer", create=True)
     dm(env, "how much is it?", "m1")
     with env.store.tx() as c:
-        c.execute("UPDATE contacts SET username='nik', first_name='Nik' WHERE igsid=?", (USER,))
+        c.execute("UPDATE contacts SET username='ada', first_name='Nik' WHERE igsid=?", (USER,))
         for tag in ("vip", "buyer"):
             set_tag(c, USER, tag, present=True, now=env.clock.t)
     item = only(env)
-    assert item["contact"] == {"id": USER, "username": "nik", "first_name": "Nik", "tags": ["buyer", "vip"]}
+    assert item["contact"] == {"id": USER, "username": "ada", "first_name": "Nik", "tags": ["buyer", "vip"]}
     assert item["last_message"] == {"type": "text", "direction": "in", "author_type": "contact", "text": "how much is it?",
                                     "created_at": env.clock.t, "status": "received"}
     assert item["window_closes_at"] == env.clock.t + 86400

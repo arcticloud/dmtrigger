@@ -31,10 +31,21 @@ Put a web server with HTTPS in front of port 8701. With [Caddy](https://caddyser
 configuration, and it obtains the certificate by itself:
 
 ```
+{
+    servers {
+        timeouts {
+            read_body 5s
+        }
+    }
+}
+
 bot.example.com {
     reverse_proxy 127.0.0.1:8701
 }
 ```
+
+The first block closes connections that announce a message and then do not send it within five seconds. It has to be at
+the top of the file and applies to every site in it.
 
 If the address has a path, for example `https://example.com/hooks/ig`, use that whole address as the public URL later.
 It does not matter whether your proxy removes the path before it passes the request on.
@@ -325,6 +336,7 @@ titles of services, no people. Whoever has the address can read it, so create a 
 
 They keep working without any change. Their token starts with `EAA`, stays in the credentials directory and is replaced
 there. For them **Settings** shows how to replace the token on the server instead of the buttons **Connect Instagram**,
-**Renew access** and **Disconnect**. When such an account needs the data deletion address, set `public_url`. Meta then
-sends the id of a Facebook user, which DM Trigger cannot match with an Instagram contact, so the status page answers that
-nothing is stored under this id. Delete the contacts yourself in that case.
+**Renew access** and **Disconnect**. When such an account needs the deauthorize and data deletion addresses,
+set `public_url` and enter the same two addresses as in step 7 in the settings of the app. Meta sends the id of the
+Facebook user who created the token, so the bot asks Meta once for every token whose it is. The values `app_id` and
+`app_secret` must belong to the app that issued the token, otherwise Meta does not answer this question.

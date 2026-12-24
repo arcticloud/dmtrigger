@@ -316,12 +316,86 @@ def test_facebook_login_accounts_keep_their_file_token(make, tmp_path):
                username="my.brand", public_url="")
     status = env.c.status()
     assert status["connected"] and status["login"] == "facebook" and status["problems"] == []
-    for call in (lambda: env.c.start(env.token_id), env.c.refresh, env.c.disconnect):
+    for call in (lambda: env.c.start(env.token_id), env.c.refresh, env.c.disconnect,
+                 lambda: env.c.disconnect(erase=True)):
         with pytest.raises(ConnectError, match="Facebook Login"):
             call()
     env.drain()
-    assert env.meta.calls == [] and env.meta.graph.calls == []
+    assert env.meta.calls == []                              # only whose token it is was asked
+    assert [url.partition("?")[0] for _, url, _ in env.meta.graph.calls] == ["https://graph.facebook.com/v24.0/debug_token"]
     assert env.c.callback({"state": "A" * 43, "code": "x"}).status == 404
+
+
+def facebook(make, *, answer=None, **account):
+    env = make(token="EAAtoken", login="facebook", graph_host="https://graph.facebook.com", ig_user_id=IG,
+               username="my.brand", **account)
+    env.meta.fail = {"/debug_token": answer or (200, {"data": {
+        "app_id": "100000000000001", "type": "PAGE", "is_valid": True, "user_id": APP_USER, "profile_id": "1002"}})}
+    return env
+
+
+def test_the_owner_of_a_facebook_login_token_can_deauthorize_and_delete(make):
+    env = facebook(make)
+    seed_contacts(env, 3)
+    assert env.store.q("SELECT 1 FROM contacts")
+    (method, path, params, headers), = env.meta.calls        # once per token
+    assert (method, path) == ("GET", "graph.facebook.com/v24.0/debug_token")
+    assert params == {"input_token": "EAAtoken"}             # the app secret never goes into an address
+    assert headers["Authorization"] == f"Bearer 100000000000001|{SECRET}"
+    assert env.c.status()["connected"] and env.c.status()["ig_user_id"] == IG
+
+    env.meta.fail = {"/debug_token": OSError("gone")}
+    env = make(token="EAAtoken", login="facebook", graph_host="https://graph.facebook.com", ig_user_id=IG,
+               username="my.brand", meta=env.meta, clock=env.clock)              # a restart remembers it
+    env.c.deauthorize(form(signed("555")))
+    env.drain()
+    assert len(env.meta.calls) == 1 and env.c.status()["connected"]
+    env.c.deauthorize(form(signed(APP_USER)))
+    env.drain()
+    assert env.c.status()["connected"] is False and not env.engine.graph.ready
+    assert "meta_deauthorized" in alert_codes(env)
+    code = json.loads(env.c.data_deletion(form(signed(APP_USER))).body)["confirmation_code"]
+    env.drain()
+    assert env.store.q("SELECT 1 FROM contacts") == [] and b"completed" in env.c.deletion_status({"code": code}).body
+    dump = "\n".join(env.store._con.iterdump())
+    assert APP_USER not in dump and "500001" not in dump
+
+
+@pytest.mark.parametrize("answer", [OSError("https://graph.facebook.com/debug_token?input_token=EAAtoken"),
+                                    (400, {"error": {"code": 190, "message": "EAAtoken"}}),
+                                    (200, {"data": {"is_valid": False}}), (200, {"data": "x"})])
+def test_a_token_owner_that_meta_does_not_name_is_asked_for_later(make, caplog, answer):
+    env = facebook(make, answer=answer)
+    seed_contacts(env, 1)
+    assert env.meta.graph.posts() and env.c.status()["connected"]                # sending goes on
+    env.clock.advance(120)
+    env.drain()
+    assert len(env.meta.calls) == 1
+    # nobody can say yet whether this is the owner, so the request waits instead of being answered wrongly
+    code = json.loads(env.c.data_deletion(form(signed(APP_USER))).body)["confirmation_code"]
+    env.drain()
+    assert b"in progress" in env.c.deletion_status({"code": code}).body and env.store.q("SELECT 1 FROM contacts")
+    facebook_answer = {"data": {"user_id": APP_USER}}
+    env.meta.fail = {"/debug_token": (200, facebook_answer)}
+    env.clock.advance(700)
+    env.drain()
+    assert b"has been deleted" in env.c.deletion_status({"code": code}).body
+    assert env.store.q("SELECT 1 FROM contacts") == [] and env.c.status()["connected"] is False
+    assert "EAAtoken" not in caplog.text and SECRET not in caplog.text
+
+
+def test_a_person_is_deleted_while_the_token_owner_is_unknown(make):
+    env = facebook(make, answer=OSError("down"))
+    seed_contacts(env, 2)
+    env.c.data_deletion(form(signed("500000")))
+    env.drain()
+    assert [r["igsid"] for r in env.store.q("SELECT igsid FROM contacts")] == ["500001"]
+
+
+def test_a_dry_run_asks_meta_nothing_about_a_facebook_login_token(make):
+    env = facebook(make, dry_run=True)
+    env.drain()
+    assert env.meta.calls == [] and env.c.status()["connected"]
 
 
 # ------------------------------------------------------------------------------------------------ refresh
@@ -402,6 +476,36 @@ def test_disconnect_forgets_the_token_and_survives_a_restart(make):
     assert make(token="replaced-by-the-operator").c.grant is not None
 
 
+def test_disconnecting_with_erase_deletes_the_people_and_keeps_the_flows(served):
+    env = served
+    connect(env)
+    seed_contacts(env, 3)
+    env.engine.ingest(json.dumps(comment_env("later", cid="c9", user="500009")).encode())      # not handled yet
+    for path, scope, expected in (("?erase=true", "write", 403), ("?erase=true", "read", 403), ("?erase=yes", "admin", 422),
+                                  ("?erase=", "admin", 422), ("?other=true", "admin", 422)):
+        assert env.api("DELETE", path, scope)[0] == expected
+    assert env.c.status()["connected"] and len(env.store.q("SELECT 1 FROM contacts")) == 3
+    status, _, raw = env.api("DELETE", "?erase=true", "admin")
+    data = json.loads(raw)["data"]
+    assert status == 200 and data["connected"] is False and data["previous_username"] is None
+    for table in ("contacts", "threads", "messages", "inbox", "flows", "sends", "comment_claims"):
+        assert env.store.q(f"SELECT 1 FROM {table}") == [], table
+    dump = "\n".join(env.store._con.iterdump())
+    assert not any(value in dump for value in ("500000", "500009", IG, APP_USER, "my.brand"))
+    assert env.store.q("SELECT 1 FROM words") and not token_path(env.acc).exists()
+    assert env.api("DELETE", "?erase=true", "admin")[0] == 200                   # a repeat is harmless
+
+
+@pytest.mark.parametrize("query", ["", "?erase=false"])
+def test_disconnecting_without_erase_keeps_the_people(served, query):
+    connect(served)
+    seed_contacts(served, 3)
+    status, _, raw = served.api("DELETE", query, "admin")
+    data = json.loads(raw)["data"]
+    assert status == 200 and data["connected"] is False and data["previous_username"] == "my.brand"
+    assert len(served.store.q("SELECT 1 FROM contacts")) == 3
+
+
 def test_jobs_wait_while_no_account_is_connected(make):
     env = make()
     admin.word_add(env.store, make_spec(), now=env.clock())
@@ -473,16 +577,42 @@ def test_deletion_of_a_contact_runs_as_a_job_and_reports_progress(make):
     assert env.c.status()["connected"]
 
 
+def bind_posts(env, *, bound_at):
+    with env.store.tx() as c:
+        c.execute("INSERT INTO media_home (media_id, word_id, checked_at) VALUES ('17900000000000001', NULL, ?)", (bound_at,))
+        c.execute("INSERT INTO trigger_media (flow_id, trigger_id, since, media_id, bound_at, counts_from) "
+                  "VALUES ('f', 't', 1, '17900000000000001', ?, 1)", (bound_at,))
+
+
+@pytest.mark.parametrize("later, kept", [(-60, 0), (60, 1)])
+def test_owner_deletion_leaves_the_posts_of_a_newer_login_alone(make, later, kept):
+    env = make()
+    connect(env)
+    env.c._drop()
+    env.clock.advance(DAY)
+    connect(env)
+    bind_posts(env, bound_at=env.clock() + later)
+    env.c.data_deletion(form(signed(issued_at=int(env.clock()) - 3600)))
+    env.drain()
+    assert env.c.status()["connected"]
+    assert len(env.store.q("SELECT 1 FROM trigger_media WHERE media_id IS NOT NULL")) == kept
+    assert len(env.store.q("SELECT 1 FROM media_home WHERE media_id='17900000000000001'")) == kept
+
+
 def test_owner_deletion_after_deauthorization_erases_everything_received(make):
     env = make()
     connect(env)
     seed_contacts(env, 60)                                   # more than one batch
+    bind_posts(env, bound_at=env.clock())
     env.c.deauthorize(form(signed(issued_at=int(env.clock()) + 1)))
     env.drain()
     answer = json.loads(env.c.data_deletion(form(signed())).body)
     env.drain()
     assert b"completed" in env.c.deletion_status({"code": answer["confirmation_code"]}).body
     assert env.store.q("SELECT 1 FROM contacts") == env.store.q("SELECT 1 FROM inbox") == []
+    assert env.store.q("SELECT 1 FROM media_home") == []
+    row = env.store.q1("SELECT * FROM trigger_media")        # the flow stays and waits for the next post
+    assert (row["since"], row["media_id"], row["bound_at"], row["counts_from"]) == (env.clock(), None, None, None)
     dump = "\n".join(env.store._con.iterdump())
     assert APP_USER not in dump and IG not in dump and "my.brand" not in dump and "500001" not in dump
     assert env.store.q("SELECT 1 FROM words")                # the operator's own content stays
@@ -503,7 +633,22 @@ def test_unknown_person_and_failures_are_reported_honestly(make, monkeypatch):
         env.drain()
         env.clock.advance(DAY)
     assert b"delayed" in env.c.deletion_status({"code": code}).body
+    job = env.store.q1("SELECT params FROM jobs WHERE kind='meta_request' AND status='failed'")
+    assert json.loads(job["params"]) == {"op": "data_deletion", "key": code}     # the id of the person is gone
     assert "meta_request_failed" in alert_codes(env)
+
+
+@pytest.mark.parametrize("public_url", [PUBLIC, ""])
+def test_forged_callbacks_do_not_flood_the_journal(make, caplog, public_url):
+    env = make(public_url=public_url)
+    caplog.clear()
+    for _ in range(50):
+        assert env.c.data_deletion(form(signed(secret="wrong"))).status == 403
+        assert env.c.deauthorize(form(signed(secret="wrong"))).status == 403
+    assert len(caplog.records) == 1
+    env.clock.advance(61)
+    env.c.deauthorize(form(signed(secret="wrong")))
+    assert len(caplog.records) == 2 and "100" in caplog.records[1].getMessage()  # those since the first line
 
 
 def test_deletion_status_rejects_unknown_codes(make):

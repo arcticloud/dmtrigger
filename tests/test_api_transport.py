@@ -993,3 +993,96 @@ def test_helpers_never_expose_internal_error_or_invalid_headers(db):
         assert status == 200
         assert headers["x-ok"] == "yes"
         assert "x-bad" not in headers
+
+
+def test_silent_connections_do_not_stop_the_api(db):
+    tok = token(db)
+    routes = (Route("GET", "/api/v1/me", "read", lambda req: json_ok({})),)
+    with running(db, routes=routes) as (_, port, _, _):
+        idle = [socket.create_connection(("127.0.0.1", port), timeout=5) for _ in range(64)]
+        try:
+            time.sleep(0.3)
+            for _ in range(3):
+                status, _, _ = request(port, "GET", "/api/v1/me", headers={"Authorization": "Bearer " + tok["token"]})
+                assert status == 200
+        finally:
+            for sock in idle:
+                sock.close()
+
+
+def test_a_burst_of_real_requests_is_answered(db):
+    tok = token(db)
+    routes = (Route("GET", "/api/v1/me", "read", lambda req: json_ok({})),)
+    with running(db, routes=routes) as (_, port, _, _):
+        answers = []
+        ask = lambda: answers.append(  # noqa: E731
+            request(port, "GET", "/api/v1/me", headers={"Authorization": "Bearer " + tok["token"]}, timeout=20)[0])
+        people = [threading.Thread(target=ask) for _ in range(50)]
+        for person in people:
+            person.start()
+        for person in people:
+            person.join()
+        assert answers == [200] * 50
+
+
+@pytest.mark.parametrize("path", ["/api/v1/echo", "/api/v1/accounts/enter", "/api/v1/nowhere"])
+def test_bodies_of_strangers_do_not_stop_the_api(db, path):
+    tok = token(db)
+    routes = (Route("GET", "/api/v1/me", "read", lambda req: json_ok({})),
+              Route("POST", "/api/v1/echo", "write", lambda req: json_ok({})),
+              Route("POST", "/api/v1/accounts/enter", api.NO_KEY, lambda req: json_ok(req.json())))
+    with running(db, routes=routes) as (_, port, _, _):
+        held = []
+        try:
+            for _ in range(64):
+                sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+                sock.sendall(f"POST {path} HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\n".encode())
+                held.append(sock)
+            time.sleep(0.3)
+            status, _, _ = request(port, "GET", "/api/v1/me", headers={"Authorization": "Bearer " + tok["token"]})
+            assert status == 200
+            status, _, body = request(port, "POST", "/api/v1/accounts/enter", body=b'{"a":1}')
+            assert status == 200 and json_body(body)["data"] == {"a": 1}
+        finally:
+            for sock in held:
+                sock.close()
+
+
+def test_the_key_is_checked_before_the_body_arrives(db):
+    calls = []
+    routes = (Route("POST", "/api/v1/echo", "write", lambda req: calls.append(1) or json_ok({})),)
+    reader = token(db)["token"]
+    with running(db, routes=routes) as (_, port, _, _):
+        for lines, expected in (([], 401), (["Authorization: Bearer " + reader], 403)):
+            started = time.monotonic()
+            status, _, _ = headers_first_request(port, "POST", "/api/v1/echo", [*lines, "Content-Length: 1000"])
+            assert status == expected and time.monotonic() - started < 2
+        # A refused upload still gets its answer instead of a reset connection.
+        for _ in range(5):
+            assert request(port, "POST", "/api/v1/echo", body=b"x" * MAX_BODY_BYTES)[0] == 401
+    assert calls == []
+
+
+def test_a_key_revoked_while_the_body_arrives_does_nothing(db):
+    calls = []
+    routes = (Route("POST", "/api/v1/echo", "write", lambda req: calls.append(1) or json_ok({})),)
+    made = token(db, scopes=("write",))
+    with running(db, routes=routes) as (_, port, _, _):
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+            sock.sendall((f"POST /api/v1/echo HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {made['token']}\r\n"
+                          "Content-Length: 2\r\n\r\n").encode())
+            time.sleep(0.3)
+            revoke_token(db, made["record"]["id"], now=1000.0)
+            sock.sendall(b"{}")
+            assert sock.recv(100).split()[1] == b"401"
+    assert calls == []
+
+
+def test_the_panel_does_not_name_its_software(db):
+    with running(db) as (_, port, _, _):
+        for method, expected in (("PUT", 405), ("BREW", 501), ("GET", 404)):
+            status, headers, body = request(port, method, "/x")
+            assert status == expected and headers["server"] == "dmtrigger"
+            if method != "GET":
+                assert body == b"" and headers["content-type"] == "text/plain"
+            assert b"ig" b"dm" not in body and "ig" "dm" not in str(headers) and b"Error response" not in body

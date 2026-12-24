@@ -3,6 +3,7 @@ import { KeyRound, Plus } from 'lucide-react'
 import { ApiError, call, request } from '../../client'
 import { messages, useCommon, useFormat, useMessages } from '../../i18n'
 import { useAccounts } from '../../lib/accounts'
+import { COMMAND } from '../../lib/base'
 import { useChannel } from '../../lib/channel'
 import { useErrorText, useResource } from '../../lib/data'
 import { useRole, type RoleName } from '../../lib/role'
@@ -174,7 +175,7 @@ function CreateKey({ open, sharing, onClose, onCreated }: { open: boolean; shari
           ))}
         </fieldset>
         {sharing === 'other' && <p className="field__hint">{t.sharedOther}</p>}
-        {sharing === 'first' && <p className="field__hint">{t.sharedFirst}<br /><code style={{ fontFamily: 'var(--mono)', overflowWrap: 'anywhere' }}>dmtrigger --socket /run/dmtrigger/admin.sock token create me --scope admin --shared</code></p>}
+        {sharing === 'first' && <p className="field__hint">{t.sharedFirst}<br /><code style={{ fontFamily: 'var(--mono)', overflowWrap: 'anywhere' }}>{`${COMMAND} --socket /run/${COMMAND}/admin.sock token create me --scope admin --shared`}</code></p>}
         {sharing === 'yes' && <label className="scope"><input type="checkbox" className="check" checked={shared} onChange={(event) => setShared(event.target.checked)} /><span><strong>{t.all}</strong><span>{t.allText}</span></span></label>}
       </form>
     </Dialog>

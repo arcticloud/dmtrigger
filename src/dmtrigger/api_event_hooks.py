@@ -1,7 +1,8 @@
 """REST routes for the addresses that receive events (event_hooks.py).
 
 An address may contain a key, so the list shows only the id and the host. The whole address is only in the answer
-for one hook, which the edit form needs, and it takes the scope that could change the address anyway.
+for one hook, and it takes the scope `write`. Adding, changing and deleting a hook takes `admin`: a hook sends personal
+data away for as long as it exists, also after the key that made it was revoked.
 """
 from __future__ import annotations
 
@@ -42,13 +43,13 @@ def event_hook_routes() -> tuple[Route, ...]:
     item = EVENT_HOOKS_PATH + "/{id}"
     return (
         Route("GET", EVENT_HOOKS_PATH, "read", _handler(lambda req: event_hooks.list_hooks(req.store))),
-        Route("POST", EVENT_HOOKS_PATH, "write",
+        Route("POST", EVENT_HOOKS_PATH, "admin",
               _handler(lambda req: event_hooks.create_hook(req.store, req.json(), now=req.now), 201)),
         Route("GET", item, "write", _handler(lambda req: event_hooks.get_hook(req.store, _hook_id(req)))),
-        Route("PATCH", item, "write",
-              _handler(lambda req: event_hooks.update_hook(req.store, _hook_id(req), req.json()))),
-        Route("DELETE", item, "write", _handler(_delete)),
-        Route("POST", item + "/rotate-secret", "write",
+        Route("PATCH", item, "admin",
+              _handler(lambda req: event_hooks.update_hook(req.store, _hook_id(req), req.json(), now=req.now))),
+        Route("DELETE", item, "admin", _handler(_delete)),
+        Route("POST", item + "/rotate-secret", "admin",
               _handler(lambda req: event_hooks.rotate_secret(req.store, _hook_id(req)))),
         Route("POST", item + "/test", "write",
               _handler(lambda req: event_hooks.queue_test(req.store, _hook_id(req), now=req.now), 202)),
