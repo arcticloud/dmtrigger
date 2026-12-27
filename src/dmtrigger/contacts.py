@@ -23,7 +23,12 @@ _FIELD_CAPS = {"username": 100, "first_name": 120, "email": 254}
 _PROFILE_KEYS = frozenset(("username", "first_name", "email", "optin"))
 _OPTS = frozenset(("in", "out"))
 # one word, or a phrase; a phrase is only needed where its first word alone does not say it
-_STOP_WORDS = frozenset(("stop", "stop all", "unsubscribe", "стоп", "стоп рассылка", "отписаться", "отпишись", "отписка"))
+_STOP_WORDS = frozenset((
+    "stop", "stop all", "unsubscribe",
+    "стоп", "стоп рассылка", "отписаться", "отпишись", "отписка",
+    "parar", "pare", "basta", "cancelar",  # Spanish, Portuguese
+    "abmelden", "beenden",  # German
+))
 _STOP_MAX_WORDS = 3
 # the way back: only the whole message, and only from the person
 _START_WORDS = frozenset(("start", "subscribe", "старт", "подписаться"))

@@ -43,6 +43,8 @@ def err_code(fn, *args, **kwargs) -> str:
     "Stop.", "stop!", "stop,", "стоп,", "стоп.", "(stop)", "stop-", "stop \U0001f6d1", "\u26d4\ufe0fСТОП!!!", "\uff33\uff34\uff2f\uff30",
     "STOP please", "stop, please", "stop stop", "stop now", "STOP\nnow", "стоп пожалуйста", "stop all",
     "unsubscribe", "Unsubscribe me", "Отписаться", "отпишись", "отписка", "Стоп рассылка",
+    "parar", "PARAR", "Pare", "basta", "cancelar", "parar por favor",
+    "abmelden", "Abmelden!", "beenden", "abmelden bitte",
 ])
 def test_is_stop_accepts_stop_words_with_punctuation_and_up_to_two_more_words(text):
     assert is_stop(text) is True
@@ -53,6 +55,7 @@ def test_is_stop_accepts_stop_words_with_punctuation_and_up_to_two_more_words(te
     "don't stop sending", "don't stop", "stop sending me this right now please", "stop it right now",
     "non-stop", "stop-motion",
     "stopp", "stops", "sto", "стопп", "сстоп", "s t o p", "стoп",
+    "quiero parar esto", "ich will abmelden", "não quero parar agora",
     None, 123, ["stop"],
 ])
 def test_is_stop_rejects_phrases_punctuation_and_fuzzy(text):
