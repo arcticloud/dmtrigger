@@ -99,6 +99,11 @@ a.thread[aria-current] { background: var(--surface-2); }
 .msg__card .msg__buttons { margin: 10px 8px 8px; min-width: 0; }
 .msg__card .msg__buttons > * { background: var(--surface-3); }
 .msg__bubble:has(> a.picture) { padding: 4px; }
+.msg__files { display: grid; gap: 4px; }
+.msg__file { display: flex; align-items: center; gap: 8px; }
+.msg__file svg { flex: none; color: var(--text-3); }
+.msg__files small { font-size: 12px; color: var(--text-3); }
+.msg__files:not(:last-child) { margin-bottom: 6px; }
 .picture { display: block; }
 .picture img { display: block; min-width: 120px; min-height: 90px; max-width: 100%; max-height: 300px; border-radius: 14px 14px 4px; background: var(--surface-2); object-fit: contain; }
 .picture--lost { display: flex; align-items: center; gap: 11px; color: var(--text-2); }

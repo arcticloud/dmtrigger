@@ -24,6 +24,8 @@ TEXT_MAX = 4096
 CAPTION_MAX = 1024
 CALLBACK_BYTES = 64
 CARD_NAME_MAX = 30                      # of a card title in front of a button title
+_MEDIA = (("photo", "image"), ("voice", "audio"), ("audio", "audio"), ("video", "video"), ("video_note", "video"),
+          ("document", "file"))
 SHORT = "~"                             # callback_data that is a token of refs.py and not the payload itself
 
 _TOKEN = re.compile(r"([0-9]{1,25}):[A-Za-z0-9_-]+")
@@ -134,13 +136,16 @@ class Telegram(Channel):
         sender, number, at = _dict(message.get("from")), message.get("message_id"), message.get("date")
         who = _person(sender, message)
         text = _str(message.get("text")) or _str(message.get("caption")) or ""
-        if who is None or type(number) is not int or number <= 0 or not text.strip():
+        # a GIF ("animation") carries a document as well, for old clients
+        media = () if "animation" in message else tuple(kind for field, kind in _MEDIA if field in message)
+        if who is None or type(number) is not int or number <= 0 or not (text.strip() or media):
             return None
         referral, opened, start = None, "", _START.fullmatch(text.strip())
         if start:                       # t.me/<bot>?start=<ref> arrives as "/start <ref>"
             text, referral, opened = "/start", parse_referral({"ref": start[1]}), "link" if start[1] else "start"
         return DirectText(f"{who}:{number}", who, text, float(at) if type(at) is int else 0.0, referral,
-                          username=_str(sender.get("username")), first_name=_str(sender.get("first_name")), opened=opened)
+                          username=_str(sender.get("username")), first_name=_str(sender.get("first_name")), opened=opened,
+                          media=media)
 
     def _press(self, query: dict) -> Postback | None:
         sender, message = _dict(query.get("from")), _dict(query.get("message"))

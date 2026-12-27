@@ -1,10 +1,12 @@
 import json
+from dataclasses import replace
 
 import pytest
 
 from dmtrigger.channels.base import Result
 from dmtrigger import admin
 from dmtrigger.admin import AdminError
+from dmtrigger.config import Limits
 
 from conftest import IG, USER, comment_env, dm_env, feed, make_spec, postback_env
 
@@ -627,3 +629,70 @@ def test_codes_of_meta_pause_only_the_channels_of_meta(env, meta, paused):
         for code in (4, 32, 190):                                # in other messengers they mean something else
             env.engine._account_effects(c, {"id": 1, "kind": "send_dm"}, Result("permanent", 400, code), env.clock(), False)
     assert bool(env.store.get_state("pause_all_until")) is bool(env.store.get_state("token_blocked")) is paused
+
+
+TITLES = ("I follow you now", "Give it to me")
+
+
+def soft_env(env):
+    env.engine.lim = env.worker.lim = replace(env.engine.lim, soft_ask=TITLES)
+    add_word(env)
+    feed(env, comment_env("гайд"))
+    env.run_for(10)
+    payload = greet_payload(env)
+    env.meta.calls.clear()
+    return payload
+
+
+def dms(env):
+    return [d["message"]["attachment"]["payload"] for _, d in env.meta.posts() if d.get("recipient") == {"id": USER}]
+
+
+@pytest.mark.parametrize("env", [False], indirect=True)
+@pytest.mark.parametrize("n", [0, 1])
+def test_soft_ask_waits_for_a_press_then_gives_the_material(env, n):
+    payload = soft_env(env)
+    env.meta.follow = False
+    feed(env, postback_env(payload))
+    env.run_for(120)
+    assert len(dms(env)) == 1, "the ask, and nothing more until the person presses"
+    ask = dms(env)[0]
+    assert ask["text"] == make_spec()["not_subscribed"]
+    assert [(b["type"], b["title"]) for b in ask["buttons"]] == [("postback", t) for t in TITLES]
+    for mid in ("pb2", "pb3"):                               # still not following; the second press gives nothing new
+        feed(env, postback_env(ask["buttons"][n]["payload"], mid=mid))
+        env.run_for(60)
+    feed(env, postback_env(payload, mid="pb4"))
+    env.run_for(60)
+    assert len(dms(env)) == 2 and dms(env)[1]["buttons"][0]["type"] == "web_url"
+    assert _state(env) == "delivered"
+
+
+@pytest.mark.parametrize("env", [False], indirect=True)
+def test_soft_ask_skips_a_follower(env):
+    payload = soft_env(env)
+    env.meta.follow = True
+    feed(env, postback_env(payload))
+    env.run_for(30)
+    assert [d["buttons"][0]["type"] for d in dms(env)] == ["web_url"]
+
+
+@pytest.mark.parametrize("env", [False], indirect=True)
+def test_refused_soft_ask_comes_with_the_next_press(env):
+    payload = soft_env(env)
+    env.meta.follow = False
+    env.meta.next_send = [REFUSALS["refused"]]
+    feed(env, postback_env(payload))
+    env.run_for(30)
+    assert _state(env) == "stale"
+    feed(env, postback_env(payload, mid="pb2", ts=int(env.clock() * 1000)))
+    env.run_for(30)
+    feed(env, postback_env(dms(env)[-1]["buttons"][1]["payload"], mid="pb3", ts=int(env.clock() * 1000)))
+    env.run_for(30)
+    assert _state(env) == "delivered"
+
+
+@pytest.mark.parametrize("bad", [True, "Send it", ["x" * 21], [""], ["a", "b", "c", "d"]])
+def test_soft_ask_titles_are_checked(bad):
+    with pytest.raises(ValueError, match="soft_ask"):
+        Limits(soft_ask=bad)

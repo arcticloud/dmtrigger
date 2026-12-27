@@ -71,7 +71,9 @@ postback payload 1000; public reply 2200.
 - A quick reply press is a `message` with `text` (the title) and `quick_reply.payload`. We read it as a postback and
   never as a typed DM. A `quick_reply` without a payload is an ordinary DM.
 - Drop: own comments (`value.from.id == entry.id`, our public replies come back as comments), echoes
-  (`is_echo` or `sender.id == entry.id`), deleted/unsupported messages, events whose `entry.id` is not ours.
+  (`is_echo` or `sender.id == entry.id`), unsupported messages, events whose `entry.id` is not ours.
+- A message the person has unsent arrives again with `is_deleted` and the same `mid`. Meta requires its content to go,
+  so `erasure.forget_message` removes the text everywhere we keep it, and the panel shows "Unsent message".
 - Signature: header `X-Hub-Signature-256: sha256=<hex HMAC-SHA256(app_secret, raw body)>`, constant-time compare,
   before JSON parsing. GET verify: echo `hub.challenge` when `hub.mode=subscribe` and `hub.verify_token` matches.
 
@@ -141,8 +143,8 @@ globally: it turns й into и.
 
 New Meta apps get only this login. The dashboard says that the setup with Instagram Login is not available for new apps
 (seen on 2026-12-24). It is Facebook Login for Business with a configuration. The live accounts have used tokens of this
-kind on `graph.facebook.com` since 2026-12-17, put on the server by hand. The login through the panel has not been run
-against the live API yet.
+kind on `graph.facebook.com` since 2026-12-17, put on the server by hand. The login through the panel was run against the
+live API on 2026-12-25.
 
 | Step | Request |
 |---|---|
@@ -154,6 +156,18 @@ against the live API yet.
 
 - Permissions: `instagram_basic`, `instagram_manage_comments`, `instagram_manage_messages`. They belong to the
   configuration, so the link has no `scope`.
+- **Messages do not arrive without `ads_management` while the app is unpublished** and belongs to another business
+  portfolio than the account. Seen on 2026-12-25: comments arrived in seconds, private replies went out, `subscribed_apps`
+  listed `messages` and `messaging_postbacks`, the Conversations API showed the messages, and Meta never called the
+  webhook. With `ads_management` granted all eight test messages arrived. After it was revoked, and after a login
+  without it, none did. `ads_read` and `instagram_content_publish` make no difference, and an ad account does not have
+  to be shared. An app in the same portfolio as the account gets messages without it. Meta does not document this: its
+  [table of fields][webhook-fields] names only `instagram_manage_messages`. Whether a published app with Advanced Access
+  needs it is not known yet.
+- A permission stays granted when the same portfolio logs in again with a configuration that does not ask for it. It ends
+  with `DELETE /me/permissions/<permission>` or when the client removes the app.
+- While the app is unpublished, the connected account must be an Instagram Tester of the app. Before the invitation was
+  accepted, not even comments arrived.
 - The token belongs to a system user of the client's business portfolio. The client needs a portfolio, but no Facebook
   Page.
 - Meta does not document which `user_id` the `signed_request` callbacks carry here. The code compares it with the account
@@ -298,6 +312,7 @@ a bare `referral` with `source:"ADS"`. It keeps 24 hours after an ad as well.
 [fb-ig-me]: https://developers.facebook.com/documentation/business-messaging/instagram-messaging/features/ig-me-links
 [profile-api]: https://developers.facebook.com/documentation/business-messaging/messenger-platform/reference/messenger-profile-api
 [policy]: https://developers.facebook.com/documentation/business-messaging/messenger-platform/policy
+[webhook-fields]: https://developers.facebook.com/documentation/instagram-platform/webhooks/fields
 [unified-login]: https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/migration
 [webhook-examples]: https://developers.facebook.com/documentation/instagram-platform/webhooks/examples
 [business-login]: https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/business-login

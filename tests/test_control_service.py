@@ -1112,19 +1112,19 @@ def test_flow_cli_saves_and_publishes_via_admin_dispatch(tmp_path, monkeypatch, 
     db = Store(tmp_path / "cli.db")
     try:
         monkeypatch.setattr(admin, "call", lambda path, req: {
-            "ok": True, "data": admin.dispatch(db, req, now=time.time()),
+            "ok": True, "result": admin.dispatch(db, req, now=time.time()),
         })
         assert cli.main(["flow", "simulate", str(example)]) == 0
         assert json.loads(capsys.readouterr().out)["data"]["state"] == "waiting"
         assert cli.main(["--socket", "ignored", "flow", "save", str(example)]) == 0
-        assert json.loads(capsys.readouterr().out)["data"]["id"] == spec["id"]
+        assert json.loads(capsys.readouterr().out)["result"]["id"] == spec["id"]
         assert cli.main(["--socket", "ignored", "flow", "publish", spec["id"]]) == 0
-        assert json.loads(capsys.readouterr().out)["data"]["version"] == 1
+        assert json.loads(capsys.readouterr().out)["result"]["version"] == 1
         assert cli.main(["--socket", "ignored", "flow", "export", spec["id"]]) == 0
         assert json.loads(capsys.readouterr().out) == spec
         for args in (["contacts"], ["runs"], ["inbox", "--threads"]):
             assert cli.main(["--socket", "ignored", *args]) == 0
-            assert json.loads(capsys.readouterr().out)["data"] == []
+            assert json.loads(capsys.readouterr().out)["result"] == []
     finally:
         db.close()
 

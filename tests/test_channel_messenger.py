@@ -402,3 +402,14 @@ def test_the_token_stays_in_its_header(e, caplog):
 def test_settings_that_cannot_work_are_refused(tmp_path, settings):
     with pytest.raises(ValueError):
         channel_env(tmp_path, "messenger", **{"account_id": PAGE, **settings})
+
+
+def test_a_photo_is_an_event_and_a_sticker_is_not(e):
+    def parse(payload):
+        item = {"sender": {"id": "55"}, "recipient": {"id": PAGE}, "timestamp": int(e.clock() * 1000),
+                "message": {"mid": "m_photo", "attachments": [{"type": "image", "payload": payload}]}}
+        return e.channel.parse({"object": "page", "entry": [{"id": PAGE, "messaging": [item]}]}, PAGE)
+
+    (found,) = parse({"url": "https://example.com/1.jpg"})
+    assert found.media == ("image",) and found.text == ""
+    assert parse({"url": "https://example.com/like.png", "sticker_id": 369239263222822}) == []

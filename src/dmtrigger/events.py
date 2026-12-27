@@ -35,12 +35,13 @@ class Comment:
 class DirectText:
     mid: str
     igsid: str
-    text: str                       # empty only when a referral came with a message that has no text
+    text: str                       # empty when only a referral or media came
     at: float
     referral: Referral | None = None
     username: str | None = None     # only from channels that send names with every message
     first_name: str | None = None
     opened: str = ""                # "start" (the Start button) or "link": the text is ours, the person typed nothing
+    media: tuple[str, ...] = ()     # kinds of the files sent, out of MEDIA_KINDS; never their addresses
 
 
 @dataclass(frozen=True)
@@ -80,9 +81,19 @@ class BotStopped:
     at: float
 
 
-Event = Comment | DirectText | Postback | ReferralOpen | Permission | BotStopped
+@dataclass(frozen=True)
+class Unsent:
+    """The person took a message back. Meta wants its content gone from everything we keep."""
+    mid: str
+    igsid: str
+    at: float
+
+
+Event = Comment | DirectText | Postback | ReferralOpen | Permission | BotStopped | Unsent
 
 _COMMENT_FIELDS = ("comments", "live_comments")
+MEDIA_KINDS = ("image", "audio", "video", "file")
+MEDIA_MAX = 10
 _PRODUCT_ID = re.compile(r"^[0-9]{1,25}$")
 
 
@@ -159,6 +170,15 @@ def _has_story_mention(msg: dict) -> bool:
     return any(isinstance(a, dict) and a.get("type") == "story_mention" for a in _attachments(msg))
 
 
+def _media(msg: dict) -> tuple[str, ...]:
+    """Kinds of the files in a message. A sticker (Messenger sends them as images) and a story mention are none."""
+    if _has_story_mention(msg):
+        return ()
+    return tuple(a["type"] for a in _attachments(msg)
+                 if isinstance(a, dict) and a.get("type") in MEDIA_KINDS
+                 and not (isinstance(a.get("payload"), dict) and a["payload"].get("sticker_id")))[:MEDIA_MAX]
+
+
 def _story_id(msg: dict) -> str | None:
     reply_to = msg.get("reply_to")
     if not isinstance(reply_to, dict):
@@ -232,17 +252,21 @@ def parse(envelope: object, ig_user_id: str, *, payload_max: int = 200) -> list[
                 if referral is not None:
                     out.append(ReferralOpen(sender, referral, at))
             elif isinstance(msg, dict):
+                mid = _s(msg.get("mid"))
+                if msg.get("is_deleted") and not msg.get("is_echo") and mid:
+                    out.append(Unsent(mid, sender, at))
+                    continue
                 if msg.get("is_echo") or msg.get("is_deleted") or msg.get("is_unsupported"):
                     continue
-                mid = _s(msg.get("mid"))
                 payload = _quick_reply(msg)
                 if payload is not None:
                     out.append(Postback(mid, sender, payload[:payload_max], at, _s(msg.get("text")) or ""))
                     continue
                 text, referral = msg.get("text"), parse_referral(msg.get("referral"))
                 text = text if isinstance(text, str) and text.strip() else ""
-                if mid and (text or referral):
-                    out.append(DirectText(mid, sender, text, at, referral))
+                media = _media(msg)
+                if mid and (text or referral or media):
+                    out.append(DirectText(mid, sender, text, at, referral, media=media))
     return out
 
 

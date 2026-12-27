@@ -27,7 +27,7 @@ def dispatch(c, event: dict, *, now: float, allow_default: bool = True, depth: i
     first_dm = event["type"] == "dm" and not c.execute(
         "SELECT 1 FROM messages m JOIN threads t ON t.id=m.thread_id "
         "WHERE t.contact_id=? AND m.direction='in' AND m.external_id GLOB 'dm:*' "
-        "AND m.external_id<>? UNION ALL "
+        "AND m.external_id<>? AND (m.text<>'' OR m.media IS NULL) UNION ALL "    # a file alone is not a first DM
         # whoever came through a link, an ad, a starter or the menu has already been greeted by that flow
         f"SELECT 1 FROM flow_runs WHERE contact_id=? AND source IN ({','.join('?' * len(ENTRY_EVENTS))}) LIMIT 1",
         (contact_id, event_id, contact_id, *ENTRY_EVENTS),

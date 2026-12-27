@@ -109,6 +109,14 @@ contacts or conversations. The order of work is described in [skills/dm-funnels]
 
 The demo fills the panel with a made-up week of comments and conversations. It needs no account and sends nothing.
 
+With the ready image:
+
+```sh
+docker run --rm -p 127.0.0.1:8702:8702 ghcr.io/arcticloud/dmtrigger:1.0 demo --host 0.0.0.0 --static /app/webui/dist
+```
+
+Or build it yourself:
+
 ```sh
 git clone https://github.com/arcticloud/dmtrigger.git
 cd dmtrigger
@@ -152,7 +160,7 @@ it has no link. This is how other people learn about the free program. To turn i
 
 ## Before you rely on it
 
-This is version 0.1. Answers to comments with a code word, buttons and links have been running on real accounts. The
+This is version 1.0. Answers to comments with a code word, buttons and links have been running on real accounts. The
 visual builder, broadcasts, sequences, the chat menu and login through the panel are covered by automated tests, but
 they are new. Try a flow on a second account before you announce it to your audience.
 

@@ -61,7 +61,7 @@ def _state(c: Any, key: str, default: Any) -> Any:
 # ---------- "a bot answers" ----------
 
 def notice(c: Any) -> dict[str, Any]:
-    return _state(c, NOTICE_KEY, {"on": True, "text": None})
+    return _state(c, NOTICE_KEY, {"on": False, "text": None})
 
 
 def save_notice(db: Store, payload: object) -> dict[str, Any]:
@@ -130,11 +130,12 @@ def _person_limit_reached(c: Any, contact_id: str, now: float) -> bool:
 # ---------- the step in a run ----------
 
 def _question(c: Any, contact_id: str, event: dict) -> tuple[int | None, str]:
-    """The person's last message or comment, with its id. A pressed button is not something they wrote."""
+    """The person's last message or comment, with its id. A pressed button or a file is not something they wrote."""
     row = c.execute(
         "SELECT m.id, m.text FROM messages m JOIN threads t ON t.id=m.thread_id "
         "WHERE t.contact_id=? AND m.direction='in' "
-        "AND COALESCE(json_extract(m.payload, '$.type'), '')<>'press' ORDER BY m.id DESC LIMIT 1",
+        "AND COALESCE(json_extract(m.payload, '$.type'), '')<>'press' AND (m.text<>'' OR m.media IS NULL) "
+        "ORDER BY m.id DESC LIMIT 1",
         (contact_id,)).fetchone()
     return (row["id"], row["text"].strip()) if row else (None, (event.get("text") or "").strip())
 
@@ -228,7 +229,7 @@ def _call_person(c: Any, contact_id: str, *, now: float) -> None:
     c.execute("UPDATE messages SET payload='{}' WHERE id=(SELECT m.id FROM messages m "
               "JOIN threads t ON t.id=m.thread_id WHERE t.contact_id=? AND m.direction='in' "
               "AND COALESCE(json_extract(m.payload, '$.type'), '')<>'comment' "
-              "ORDER BY m.id DESC LIMIT 1)", (contact_id,))
+              "ORDER BY m.id DESC LIMIT 1) AND COALESCE(json_extract(payload, '$.type'), '')<>'unsent'", (contact_id,))
     alerts.emit(c, "ai_needs_person", now=now, contact_id=contact_id)
 
 
@@ -251,10 +252,15 @@ def stale(c: Any, job: Any) -> bool:
     return asked_at is not None and _person_wrote(c, job["contact_id"], asked_at)
 
 
+def _taken_back(c: Any, job: Any) -> bool:
+    return c.execute("SELECT 1 FROM messages WHERE id=json_extract(?, '$.message_id') "
+                     "AND json_extract(payload, '$.type')='unsent'", (job["params"],)).fetchone() is not None
+
+
 def _unwanted(c: Any, job: Any, run: Any, *, now: float) -> bool:
-    """STOP, a pause or an answer by hand since the question: nothing automatic may follow it."""
+    """STOP, a pause, an answer by hand or the question taken back: nothing automatic may follow it."""
     contact_id = run["contact_id"]
-    return (opted_out(c, contact_id) or run["state"] == "paused" or inbox.is_paused(c, contact_id, now=now)
+    return (_taken_back(c, job) or opted_out(c, contact_id) or run["state"] == "paused" or inbox.is_paused(c, contact_id, now=now)
             or _person_wrote(c, contact_id, job["created_at"]))
 
 

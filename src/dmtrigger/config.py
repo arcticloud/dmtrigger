@@ -40,7 +40,8 @@ class Limits:
     block_pause_s: int = 30 * 60            # after a burst of 2534001 refusals
     block_burst: int = 3
     block_window_s: int = 10 * 60
-    follow_gate: bool = False               # off: no follow check, one soft ask, material to everyone
+    follow_gate: bool = False               # off: the material goes to everyone who pressed
+    soft_ask: tuple[str, ...] = ()          # without the gate: button titles under one soft ask to follow; each gives the material
     dm_keyword_cooldown_s: int = 10 * 60    # same person, same word, written in DM again
     catchup_after_s: int = 15 * 60          # re-try a refused greeting once, not earlier than this
     catchup_per_hour: int = 30
@@ -48,11 +49,17 @@ class Limits:
     reconcile_every_s: int = 15 * 60        # poll comments for lost webhooks
     reconcile_lookback_s: int = 72 * 3600
     reconcile_grace_s: int = 120            # give the webhook a chance first
-    reconcile_media: int = 10                # newest posts; only those <= 7 days old are read
+    reconcile_media: int = 10                # newest posts
+    reconcile_post_days: int = 7             # posts older than this many days are not read, each one costs a request
     reconcile_comment_pages: int = 4         # per post; 4 pages of 50 = 200 newest comments by default
     reconcile_comment_page_size: int = 50
 
     def __post_init__(self) -> None:
+        titles = self.soft_ask
+        if (not isinstance(titles, (list, tuple)) or len(titles) > 3
+                or any(not isinstance(t, str) or not 1 <= len(t.strip()) <= 20 for t in titles)):
+            raise ValueError("soft_ask must be a list of up to 3 button titles, 1-20 characters each")
+        object.__setattr__(self, "soft_ask", tuple(titles))
         for name in ("dms_per_hour", "campaign_dms_per_hour"):
             if type(getattr(self, name)) is not int or getattr(self, name) < 0:
                 raise ValueError(f"{name} must be a whole number, 0 for no limit")
@@ -63,6 +70,8 @@ class Limits:
             raise ValueError("reconcile_comment_pages must be an integer in 1..20")
         if type(self.reconcile_comment_page_size) is not int or not 1 <= self.reconcile_comment_page_size <= 50:
             raise ValueError("reconcile_comment_page_size must be an integer in 1..50")
+        if type(self.reconcile_post_days) is not int or not 1 <= self.reconcile_post_days <= 3650:
+            raise ValueError("reconcile_post_days must be a whole number in 1..3650")
 
 
 @dataclass(frozen=True)

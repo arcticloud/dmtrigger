@@ -8,6 +8,7 @@ import threading
 import pytest
 
 from conftest import feed, graph_spec, postback_env, publish as publish_spec, run_row, say, sent
+from dmtrigger.contact_attributes import list_tags, save_tag
 from dmtrigger.flow_defs import (
     FlowError,
     delete_flow,
@@ -779,3 +780,16 @@ def test_publish_refuses_actions_that_lead_nowhere(db):
     save_flow(db, doc, create=False, now=150.0)
     details = expect_error(publish, db, "gaid", now=160.0, code="invalid_flow").details
     assert details[1:] == gone and details[0]["path"].startswith("/nodes/greet")
+
+
+def test_publish_creates_the_tags_the_flow_puts_on_people(db):
+    save_tag(db, "known", "Known people", create=True)
+    doc = make_doc()
+    doc["nodes"]["mark"] = {"type": "action", "actions": [{"type": "add_tag", "tag": "known"},
+                                                          {"type": "add_tag", "tag": "new-one"}], "next": "end"}
+    doc["nodes"]["start"]["next"] = "mark"
+    create(db, doc, now=1.0)
+    assert [tag["key"] for tag in list_tags(db)] == ["known"]       # a draft creates nothing
+    publish(db, doc["id"], now=2.0)
+    publish(db, doc["id"], now=3.0)
+    assert list_tags(db) == [{"key": "known", "name": "Known people"}, {"key": "new-one", "name": "new-one"}]

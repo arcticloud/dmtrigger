@@ -7759,6 +7759,7 @@ components:
                 - cards
                 - comment
                 - press
+                - unsent
               direction:
                 type: string
                 enum:
@@ -7776,6 +7777,16 @@ components:
                 type: number
               status:
                 type: string
+              media:
+                type: array
+                items:
+                  type: string
+                  enum:
+                  - image
+                  - audio
+                  - video
+                  - file
+                description: As in Message. Absent when there are none.
             required:
             - type
             - direction
@@ -7839,13 +7850,29 @@ components:
           - cards
           - comment
           - press
+          - unsent
           description: |-
             comment is the comment that started a flow (direction in) or a public reply to a comment (direction
             out). press is a pressed button or quick reply. Neither needs a reply, and a comment does not open the
-            24-hour window.
+            24-hour window. unsent was taken back by the person: its text and files are gone, and it needs no reply.
         text:
           type: string
-          description: Title of the pressed button for a press, the picture address for an image, card titles for cards.
+          description: |-
+            Title of the pressed button for a press, the picture address for an image, card titles for cards. Empty
+            for a message of the person that has only files.
+        media:
+          type: array
+          maxItems: 10
+          items:
+            type: string
+            enum:
+            - image
+            - audio
+            - video
+            - file
+          description: |-
+            Kinds of the files the person sent, in their order. Absent when there are none. The files themselves and
+            their addresses are not kept: they can be seen in the messenger.
         created_at:
           type: number
         media_id:

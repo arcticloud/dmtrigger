@@ -14,7 +14,7 @@ from time import monotonic, sleep
 from ..config import Account, Secrets
 from ..connection import WEBHOOK_PATH
 from ..entrypoints import parse_referral
-from ..events import BotStopped, DirectText, Event, Postback
+from ..events import MEDIA_KINDS, MEDIA_MAX, BotStopped, DirectText, Event, Postback
 from ..window import NO_WINDOW
 from .base import Channel, Result, Transport, fingerprint, transport_trusting
 from .max_ca import ROOT_PEM
@@ -209,12 +209,16 @@ class Max(Channel):
     def _message(self, message: dict, account_id: str) -> DirectText | None:
         sender, to, body = (_dict(message.get(key)) for key in ("sender", "recipient", "body"))
         who, mid, text = _person(sender), _str(body.get("mid")), _str(body.get("text")) or ""
-        if who is None or mid is None or not text.strip() or to.get("chat_type") != "dialog":
+        files = body.get("attachments")
+        media = tuple(a["type"] for a in map(_dict, files if isinstance(files, list) else ())
+                      if a.get("type") in MEDIA_KINDS)[:MEDIA_MAX]
+        if who is None or mid is None or not (text.strip() or media) or to.get("chat_type") != "dialog":
             return None
         if to.get("user_id") is not None and str(to["user_id"]) != account_id:
             return None
         return DirectText(f"{who}:{mid}", who, text, _seconds(message.get("timestamp")),
-                          username=_str(sender.get("username")), first_name=_str(sender.get("first_name")))
+                          username=_str(sender.get("username")), first_name=_str(sender.get("first_name")),
+                          media=media)
 
     def _started(self, update: dict) -> DirectText | None:
         """The Start button, or max.ru/<bot>?start=<ref> at any time. It has no id, but a repeated delivery is equal."""

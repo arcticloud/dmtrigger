@@ -45,7 +45,7 @@ _THREAD_COLUMNS = (
 )
 _MESSAGE_SQL = (
     "SELECT m.id, m.thread_id, m.direction, m.author_type, m.status, m.text, m.created_at, "
-    "m.payload, j.kind, j.params FROM messages m LEFT JOIN jobs j ON j.id = m.job_id"
+    "m.payload, j.kind, j.params, m.media FROM messages m LEFT JOIN jobs j ON j.id = m.job_id"
 )
 _NOTE_COLUMNS = "id, thread_id, body, created_at"
 _WINDOW_S = 86400
@@ -54,7 +54,8 @@ _WINDOW_S = 86400
 #   {} is a typed DM that nobody took, or one that an AI answer has handed back to a person;
 #   {"run_id": N}: a flow run started from it or a waiting question consumed it;
 #   {"flow_id": N}: a legacy code word did; {"stop": 1}: it was an opt-out;
-#   {"type": "comment", "media_id": ...} or {"type": "press"}: not a DM.
+#   {"type": "comment", "media_id": ...} or {"type": "press"}: not a DM;
+#   {"type": "unsent"}: the person took the message back, and its text is gone.
 # A person needs a reply while such an untaken DM is newer (by id) than the last manual reply that was
 # not lost, and the person can still be answered (not deleted, no STOP, the bot not switched off). Other automatic messages,
 # such as broadcasts and sequences, answer nobody. Expects threads t and contacts c.
@@ -72,7 +73,7 @@ _THREAD_LIST_SQL = (
     "(SELECT tag_key FROM contact_tags WHERE contact_id = c.igsid ORDER BY tag_key)) ELSE '[]' END, "
     "m.direction, m.author_type, m.text, m.created_at, m.status, "
     + _NEEDS_REPLY_SQL + ", m.payload, j.kind, j.params, "
-    f"(SELECT value FROM account_state WHERE key = '{WINDOW_KEY}')"
+    f"(SELECT value FROM account_state WHERE key = '{WINDOW_KEY}'), m.media"
     " FROM threads t JOIN contacts c ON c.igsid = t.contact_id "
     "LEFT JOIN messages m ON m.id = (SELECT MAX(id) FROM messages WHERE thread_id = t.id) "
     "LEFT JOIN jobs j ON j.id = m.job_id"
@@ -172,6 +173,7 @@ def _thread_item_shape(row: Any) -> dict[str, Any]:
             "text": row[14],
             "created_at": row[15],
             "status": row[16],
+            **_media_field(row[22]),
         },
         "window_closes_at": last_action + float(row[21] or _WINDOW_S) if last_action else None,
         "needs_reply": bool(row[17]),
@@ -212,6 +214,10 @@ def _content(payload: str, kind: str | None, raw_params: str | None) -> dict[str
     return content
 
 
+def _media_field(raw: str | None) -> dict[str, list[str]]:
+    return {"media": json.loads(raw)} if raw else {}
+
+
 def _message_shape(row: Any) -> dict[str, Any]:
     return {
         "id": row[0],
@@ -222,6 +228,7 @@ def _message_shape(row: Any) -> dict[str, Any]:
         "text": row[5],
         "created_at": row[6],
         **_content(row[7], row[8], row[9]),
+        **_media_field(row[10]),
     }
 
 
@@ -538,7 +545,7 @@ def clean_inbound(text: str) -> str:
 
 
 def record_inbound(c: Any, igsid: str, *, external_id: str, text: str, now: float,
-                   kind: str | None = None, media_id: str | None = None) -> bool:
+                   kind: str | None = None, media_id: str | None = None, media: tuple[str, ...] = ()) -> bool:
     """Record an inbound contact message once per external id.
 
     ``kind`` is "comment" or "press" for what is not a typed DM: it asks for no reply and is not
@@ -557,10 +564,10 @@ def record_inbound(c: Any, igsid: str, *, external_id: str, text: str, now: floa
     thread_id = ensure_thread(c, igsid, now=now)
     c.execute(
         "INSERT INTO messages (thread_id, direction, author_type, payload, external_id, "
-        "job_id, text, status, created_at) "
-        "VALUES (?, 'in', 'contact', ?, ?, NULL, ?, 'received', ?)",
+        "job_id, text, status, created_at, media) "
+        "VALUES (?, 'in', 'contact', ?, ?, NULL, ?, 'received', ?, ?)",
         (thread_id, json.dumps({key: value for key, value in (("type", kind), ("media_id", media_id)) if value}),
-         external_id, text, now),
+         external_id, text, now, json.dumps(media) if media else None),
     )
     _touch_thread(c, thread_id, now=now)
     if kind is None:

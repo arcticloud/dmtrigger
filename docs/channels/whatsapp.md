@@ -131,8 +131,9 @@ WhatsApp has fewer kinds of messages than Instagram. The bot always sends one me
 A text with buttons has at most 1,024 characters including the links. If it is longer, a message with reply buttons
 fails, and a message with links only is sent as plain text. Button titles over 20 characters are cut.
 
-A photo, video or document with a caption counts as a text message. Voice messages, stickers, reactions and group chats
-get no answer. A press on a quick reply of a template that you sent from somewhere else counts as writing its label, so
+A photo, video or document with a caption counts as a text message. Without a caption, and for a voice message, nothing
+is answered automatically: the conversation shows what came and waits for you. Stickers, reactions and group chats get no
+answer. A press on a quick reply of a template that you sent from somewhere else counts as writing its label, so
 code words and "stop" work there.
 
 A person who comes from a click-to-WhatsApp ad starts the trigger `ad_click` with the id of the ad. Links such as

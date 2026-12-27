@@ -63,6 +63,7 @@ def ai(env):
 
     env.fake, env.boot, env.drain = fake, boot, drain
     boot()
+    ai_answers.save_notice(env.store, {"on": True})         # off by default: see test_api_without_a_model
     knowledge.create_text(env.store, {"title": "Hours", "body": "We open at ten. https://shop.example/map"}, now=1)
     yield env
     fake.close()
@@ -243,6 +244,17 @@ def test_stop_during_the_call(ai):
     release(ai)
     assert texts(ai) == [] and run_row(ai)["state"] == "cancelled" and job(ai)["status"] == "cancelled"
     assert codes(ai) == []
+
+
+def test_the_question_is_taken_back_during_the_call(ai):
+    publish(ai, flow())
+    hang(ai, "open a private question", "m1")
+    envelope = dm_env("", mid="m1", ts=int(ai.clock() * 1000))
+    envelope["entry"][0]["messaging"][0]["message"]["is_deleted"] = True
+    feed(ai, envelope)
+    release(ai)
+    assert texts(ai) == [] and run_row(ai)["state"] == "cancelled"
+    assert "private question" not in job(ai)["params"] and not inbox.list_threads(ai.store, needs_reply=True)
 
 
 @pytest.mark.parametrize("resumed", [False, True])
@@ -456,7 +468,7 @@ def test_api_without_a_model(env, running):
     with running(env, None) as call:
         data = call("GET", "/api/v1/ai")[1]["data"]
         assert data == {"configured": False, "provider": None, "model": None, "has_key": False, "daily_limit": None,
-                        "used_today": 0, "notice": {"on": True, "text": None}}
+                        "used_today": 0, "notice": {"on": False, "text": None}}
         status, body = call("POST", "/api/v1/ai/test", {"question": "open?"})
         assert (status, body["error"]["code"]) == (409, "ai_not_configured")
 
@@ -780,3 +792,11 @@ def test_a_run_that_cannot_be_read_does_not_hold_the_queue(ai):
     say(ai, "price", "m2", user=OTHER)
     assert job(ai)["status"] == "failed" and runs(ai)[0] == ("failed", "internal_error")
     assert texts(ai) == ["Prices"] and ai.fake.calls == []
+
+
+def test_a_file_sent_after_the_words_does_not_take_the_question_away(env):
+    with env.store.tx() as c:
+        contacts.ensure_contact(c, USER, now=1)
+        inbox.record_inbound(c, USER, external_id="dm:a", text="when do you open?", now=1)
+        inbox.record_inbound(c, USER, external_id="dm:b", text="", media=("image",), now=2)
+        assert ai_answers._question(c, USER, {})[1] == "when do you open?"

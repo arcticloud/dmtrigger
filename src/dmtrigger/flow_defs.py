@@ -325,7 +325,8 @@ def publish(db: Store, flow_id: str, *, now: float) -> dict[str, Any]:
 
     This is the gate between a draft and the engine: an unfinished draft, or one that leads to a sequence or a flow
     which does not exist, to a mailing which is not allowed, or has links that cannot work,
-    is refused with everything that is wrong."""
+    is refused with everything that is wrong. A tag nobody has created yet is created: without it a run would stop
+    at the step that puts it on a person."""
     flow_id = _check_id(flow_id)
     timestamp = _check_time(now)
     with db.tx() as c:
@@ -357,6 +358,10 @@ def publish(db: Store, flow_id: str, *, now: float) -> dict[str, Any]:
             "VALUES (?, ?, ?, ?)",
             (flow_id, version, spec, timestamp),
         )
+        parsed = json.loads(spec)
+        c.executemany("INSERT INTO tags (key, name) VALUES (?1, ?1) ON CONFLICT(key) DO NOTHING", sorted(
+            {(action["tag"],) for node in parsed["nodes"].values() for action in node.get("actions", [])
+             if action["type"] in ("add_tag", "remove_tag")}))
         next_media.on_publish(c, flow_id, draft, live=flow[1] is not None, now=timestamp)
         cur = c.execute(
             "UPDATE flow_defs SET active_version = ?, updated_at = ? "

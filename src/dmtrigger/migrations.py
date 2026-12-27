@@ -236,6 +236,7 @@ ADDED_COLUMNS = (
     ("api_tokens", "issuer", "TEXT"),                    # the account a sign-in came from (api_accounts.py)
     ("api_tokens", "issuer_url", "TEXT"),                # the address of its panel
     ("api_tokens", "issuer_key", "INTEGER"),             # the id of the key there; closing that one ends the sign-in
+    ("messages", "media", "TEXT"),                       # JSON list: kinds of the files a person sent
     ("bookings", "cancelled_at", "REAL"),                # NULL: not cancelled, or by a version that did not store it
 )
 

@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowLeft, ArrowUpRight, CircleCheck, EllipsisVertical, ImageOff, Lock, MessageCircle, PanelRight, Pause, Play, Pointer, RotateCcw, SendHorizontal, StickyNote } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowUpRight, CircleCheck, EllipsisVertical, File, Image, ImageOff, Lock, Mic, MessageCircle, PanelRight, Pause, Play, Pointer, RotateCcw, SendHorizontal, StickyNote, Video } from 'lucide-react'
 import { ApiError, request } from '../../client'
 import { useCommon, useMessages } from '../../i18n'
 import { useChannel } from '../../lib/channel'
 import { useResource } from '../../lib/data'
 import { useRole } from '../../lib/role'
 import { href } from '../../lib/router'
-import type { Contact, FailureReason, Message, MessageButton, MessageCard, MessageStatus, Note, Thread } from '../../types'
+import type { Contact, FailureReason, MediaKind, Message, MessageButton, MessageCard, MessageStatus, Note, Thread } from '../../types'
 import { Avatar, Button, Empty, IconButton, Menu, Notice, Segmented, Skeleton, useFeedback, type MenuItem } from '../../ui'
-import { draft, isPaused, loadAll, newKey, useMedia, useNow, useOutbox, usePersonName, useProblem, useReasons, useTranscript, useWhen, type Outgoing } from './api'
+import { draft, isPaused, loadAll, mediaWords, newKey, useMedia, useNow, useOutbox, usePersonName, useProblem, useReasons, useTranscript, useWhen, type Outgoing } from './api'
 import { T } from './texts'
 import { useSavedReplies } from './SavedReplies'
 import { pictureSrc } from '../../lib/picture'
@@ -197,9 +197,30 @@ const kindOf = (entry: Entry) => entry.kind === 'message' && (entry.message.type
 function Content({ message }: { message: Message }) {
   const t = useMessages(T)
   if (message.type === 'press') return <><Pointer size={15} aria-hidden /><span>{message.text ? t.pressed(message.text) : t.pressedSome}</span></>
+  if (message.type === 'unsent') return <span className="faint">{t.unsent}</span>
   if (message.type === 'image') return <Picture url={message.image_url ?? message.text} />
   if (message.type === 'cards' && message.cards) return <div className="msg__cards" tabIndex={0} role="group" aria-label={t.cards}>{message.cards.map((card, at) => <Card key={at} card={card} />)}</div>
+  if (message.media?.length) return <Files media={message.media} text={message.text} />
   return <><Linked text={message.text} />{!!message.buttons?.length && <Buttons items={message.buttons} />}</>
+}
+
+const MEDIA_ICONS = { image: Image, audio: Mic, video: Video, file: File }
+
+/** Files are not kept here, so the bubble only says what came. */
+function Files({ media, text }: { media: MediaKind[]; text: string }) {
+  const t = useMessages(T)
+  return (
+    <>
+      <span className="msg__files">
+        {mediaWords(t, media).map(({ kind, words }) => {
+          const Icon = MEDIA_ICONS[kind]
+          return <span key={kind} className="msg__file"><Icon size={16} aria-hidden />{words}</span>
+        })}
+        <small>{t.viewThere}</small>
+      </span>
+      {text && <span><Linked text={text} /></span>}
+    </>
+  )
 }
 
 function Card({ card }: { card: MessageCard }) {

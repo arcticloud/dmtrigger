@@ -45,7 +45,7 @@ def _page(clock: Clock, cids: list[str], after: str | None = None) -> dict:
     return payload
 
 
-def _build_route(clock: Clock, comments_by_media: dict[str, dict]):
+def _build_route(clock: Clock, comments_by_media: dict[str, dict], post_age: float = 3600):
     calls = []
 
     def route(method, url, headers, body):
@@ -53,7 +53,7 @@ def _build_route(clock: Clock, comments_by_media: dict[str, dict]):
         parts = urllib.parse.urlsplit(url)
         query = urllib.parse.parse_qs(parts.query)
         if parts.path == f"/v24.0/{IG}/media":
-            media = [{"id": mid, "timestamp": _iso(clock.t - 3600)} for mid in comments_by_media]
+            media = [{"id": mid, "timestamp": _iso(clock.t - post_age)} for mid in comments_by_media]
             return 200, {}, json.dumps({"data": media}).encode("utf-8")
         for mid, pages in comments_by_media.items():
             if parts.path == f"/v24.0/{mid}/comments":
@@ -118,6 +118,10 @@ def test_limits_reconcile_defaults_and_inclusive_bounds():
         ("reconcile_comment_page_size", False),
         ("reconcile_comment_page_size", 50.0),
         ("reconcile_comment_page_size", "50"),
+        ("reconcile_post_days", 0),
+        ("reconcile_post_days", 3651),
+        ("reconcile_post_days", True),
+        ("reconcile_post_days", 7.0),
     ]
     for field, value in invalid:
         with pytest.raises(ValueError) as err:
@@ -442,3 +446,17 @@ def test_reconcile_pagination_keeps_freshness_lookback_and_grace(tmp_path):
         store.close()
 
     assert [c["after"] for c in calls] == [None, "cur1"]
+
+
+# ------------------------------------------------------------------ age of the post
+
+
+@pytest.mark.parametrize("days, read", [(7, False), (29, False), (3650, True)])
+def test_a_fresh_comment_under_an_old_post_is_found_when_the_setting_allows(tmp_path, days, read):
+    clock = Clock()
+    route, calls = _build_route(clock, {"m1": {None: _page(clock, ["c1"])}}, post_age=30 * 86400)
+    engine, store = _make_engine(tmp_path, route, clock, Limits(reconcile_post_days=days))
+    _add_word(store, clock)
+    assert engine.reconcile() == (1 if read else 0)
+    assert bool(calls) is read
+    assert bool(store.q1("SELECT 1 FROM flows WHERE comment_id='c1'")) is read

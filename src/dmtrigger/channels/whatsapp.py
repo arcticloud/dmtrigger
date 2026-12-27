@@ -41,7 +41,8 @@ _PHONE = re.compile(r"\+?([0-9]{5,20})")
 _BRAZIL = re.compile(r"(55[1-9][0-9])(9?)([0-9]{8})")
 _BSUID = re.compile(r"[A-Z]{2}\.(?:ENT\.)?[A-Za-z0-9]{1,128}")
 _CYRILLIC = re.compile("[\u0400-\u04ff]")
-_MEDIA = ("image", "video", "document", "audio", "sticker")
+_MEDIA = ("image", "video", "document", "audio", "voice", "sticker")
+_KINDS = {"image": "image", "audio": "audio", "voice": "audio", "video": "video", "document": "file"}
 
 
 class WhatsApp(Channel):
@@ -99,7 +100,8 @@ class WhatsApp(Channel):
         text, button, referral = content
         mid, at = _opaque(message["id"]), _seconds(message.get("timestamp"))
         if button is None:
-            return events.DirectText(mid, contact, text, at, referral, **who)
+            media = (_KINDS[message["type"]],) if message["type"] in _KINDS else ()
+            return events.DirectText(mid, contact, text, at, referral, media=media, **who)
         if button.startswith(LONG_ID):
             button = refs.expand(self.store, button[len(LONG_ID):]) or button
         return events.Postback(mid, contact, button, at, text, referral, **who)
@@ -320,7 +322,7 @@ def _content(message: dict) -> tuple[str, str | None, Referral | None] | None:
         text, referral = _text(part.get("body" if kind == "text" else "caption")), _ad(message.get("referral"))
     else:
         return None
-    return (text, None, referral) if text or referral else None
+    return (text, None, referral) if text or referral or kind in _KINDS else None
 
 
 def _ad(raw: object) -> Referral | None:

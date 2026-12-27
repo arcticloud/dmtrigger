@@ -182,6 +182,11 @@ it. If a comment from a stranger does not arrive but one from an account you add
 click **Publish** in the menu on the left. Meta then asks for a privacy policy address, an icon and a category, and it
 may ask you to verify your business. You can use [PRIVACY.md](../PRIVACY.md) as the basis for the policy.
 
+If comments arrive but messages and button presses do not, look at the business portfolios. When the app and the Instagram
+account belong to different ones, Meta holds messages back from an unpublished app until it has the permission
+`ads_management`, although its documentation does not say so. Add this permission to the configuration from step 3 and
+connect the account again. You do not have to share an ad account.
+
 You do not need App Review for your own account. [App review](app-review.md) explains when you do.
 
 ## When something does not work

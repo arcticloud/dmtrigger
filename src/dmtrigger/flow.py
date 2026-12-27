@@ -5,6 +5,8 @@ comment/DM keyword -> greet (one message, button, no link, no delay)
   -> button press (postback) -> pause 5/10/15 s -> follow check (re-checks)
        -> follower: material with link buttons
        -> not yet / unknown: "not seeing a follow" with a reusable "check again" button
+     without the gate (limits.follow_gate off) the material goes to everyone who pressed; with limits.soft_ask a person
+     who does not follow yet first gets `not_subscribed` once, and the material after a press on any of its buttons
 
 Flow states: new, greeted, greet_unconfirmed, refused, failed, expired, pressed, checking, not_subscribed,
 delivered, unconfirmed, stale (a press-chain ran out of the 24 h window or its message was refused; a new press
@@ -39,7 +41,7 @@ from .contacts import (ContactError, _cancel_contact_work, _valid_id, ensure_con
                        remember_stop, restart_bot, set_consent, stop_bot)
 from .delivery import CAMPAIGN_KEYS, CAMPAIGN_PRIORITY
 from .entrypoints import ITEM_PREFIX, REF_MAX, REF_MAX_KEY
-from .erasure import forget_older, forget_strangers
+from .erasure import forget_message, forget_older, forget_strangers
 from .flow_messages import SIGNATURE_KEY
 from .flow_spec import TEXT_BUTTONS_CHARS
 from .inbox import _check_reply_text, clean_inbound, is_paused, mark_taken, record_inbound
@@ -249,9 +251,10 @@ class Engine:
                 if self._moved(account) or not c.execute(*same).fetchone():
                     break
                 forget_strangers(c, row["id"], [(e.igsid, e.at) for e in events])
-                if not events and not stories and not errors:
+                if not events and not stories and not errors or any(getattr(e, "media", ()) for e in events):
                     # delivery reports, stickers, the events of another account of the same Meta app and the like:
-                    # nothing to answer, so nothing to keep about a person
+                    # nothing to answer, so nothing to keep about a person. A body with a file in it carries the
+                    # address of the file, which is never kept.
                     c.execute("UPDATE inbox SET body=? WHERE id=?", (b"{}", row["id"]))
                 c.execute("UPDATE inbox SET processed_at=?, error=? WHERE id=?",
                           (self.clock(), ",".join(errors) or None, row["id"]))
@@ -301,6 +304,12 @@ class Engine:
             self.on_referral(e, account=account)
         elif isinstance(e, ev.Permission):
             self.on_permission(e, account=account)
+        elif isinstance(e, ev.Unsent):
+            with self.db.tx() as c:
+                if not self._moved(account):
+                    self._first_seen(c, "mid:" + e.mid)        # the message itself may still be on its way
+                    forget_message(c, e.igsid, e.mid)
+            self.db.q("PRAGMA wal_checkpoint(TRUNCATE)")       # the log still has the old rows with the text
         elif isinstance(e, ev.BotStopped):
             now = self.clock()
             with self.db.tx() as c:
@@ -685,9 +694,9 @@ class Engine:
             if tap is None:
                 e = self.graph.accept(c, e)
             event_id = story["id"] if story is not None else "dm:" + e.mid
-            if e.text.strip():
+            if e.text.strip() or e.media:
                 try:
-                    record_inbound(c, e.igsid, external_id=event_id, text=e.text, now=now)
+                    record_inbound(c, e.igsid, external_id=event_id, text=e.text, media=e.media, now=now)
                 except ContactError:
                     # A transcript validation failure must not change legacy keyword matching.
                     log.warning("DM transcript failed validation")
@@ -697,7 +706,8 @@ class Engine:
 
                 if dispatch_referral(c, {"id": event_id, "contact_id": e.igsid, "at": action_at, "text": e.text},
                                      e.referral, now=now):
-                    _taken_by_run(c, e.igsid, event_id)
+                    if e.text.strip() or not e.media:    # a file still waits for a person to look at it
+                        _taken_by_run(c, e.igsid, event_id)
                     return
             if not e.text.strip() and story is None:
                 return
@@ -805,6 +815,9 @@ class Engine:
                     return                   # one-time greeting button
                 self._set(c, flow["id"], "pressed", pressed_at=now)
                 if not self.lim.follow_gate:
+                    if self.lim.soft_ask:
+                        self._job(c, flow["id"], "check", now, params={"soft": True}, seq=f"s{int(now * 1000)}")
+                        return
                     # no follow check: the material goes right away to everyone who pressed
                     self._job(c, flow["id"], "material", now, seq=f"p{int(now * 1000)}")
                     return
@@ -817,6 +830,10 @@ class Engine:
                 # "check again": reusable, but each prompt generation starts at most one chain
                 c.execute("UPDATE flows SET prompt_gen=prompt_gen+1 WHERE id=?", (flow["id"],))
                 self._set(c, flow["id"], "checking")
+                if not self.lim.follow_gate:
+                    # the soft ask was the only one: whoever pressed any of its buttons gets the material
+                    self._job(c, flow["id"], "material", now, seq=f"r{flow['prompt_gen']}")
+                    return
                 self._job(c, flow["id"], "check", now + 3, params={"left": RECHECK_AFTER_RECHECK},
                           seq=f"r{flow['prompt_gen']}")
 
@@ -938,7 +955,7 @@ class Engine:
         for m in (r.data.get("data") or [])[:self.lim.reconcile_media]:
             if not isinstance(m, dict) or not isinstance(m.get("id"), str):
                 continue
-            if now - _ts(m.get("timestamp"), now) > PRIVATE_REPLY_WINDOW:
+            if now - _ts(m.get("timestamp"), now) > self.lim.reconcile_post_days * DAY:
                 continue
             after = None
             seen: set[str] = set()
@@ -1060,8 +1077,9 @@ class Engine:
             return self._commit(job, r, after=after)
         if kind == "not_subscribed":
             payload = f"dmtrigger:{flow['id']}:r{flow['prompt_gen']}:{flow['nonce']}"
+            titles = not self.lim.follow_gate and self.lim.soft_ask or (word.spec.recheck_button,)
             r = self.graph.dm_buttons(flow["igsid"], word.spec.not_subscribed,
-                                      [{"type": "postback", "title": word.spec.recheck_button, "payload": payload}])
+                                      [{"type": "postback", "title": t, "payload": payload} for t in titles])
             # Refused or lost, the person still holds only the previous button: stale accepts both of them.
             return self._commit(job, r, after=lambda c: self._set(c, flow["id"], "not_subscribed" if r.ok else "stale"))
         return self._commit(job, None, "failed", "unknown kind")
@@ -1209,6 +1227,15 @@ class Engine:
         params = json.loads(job["params"] or "{}")
         left = list(params.get("left") or [])
         now = self.clock()
+        if params.get("soft"):
+            # The status only decides whether to ask once before the material; an unknown one means asking.
+            def release(c):
+                if username:
+                    _upsert_contact(c, flow["igsid"], username=username)
+                c.execute("UPDATE flows SET checks=checks+1, updated_at=? WHERE id=?", (now, flow["id"]))
+                self._job(c, flow["id"], "material" if following is True else "not_subscribed", now,
+                          seq=job["dedupe_key"])
+            return self._commit(job, r, "done", json.dumps({"following": following}), release, log_send=False)
         if r.outcome in ("rate_limit", "blocked", "token") or (r.outcome == "retry" and job["attempts"] < MAX_RETRIES):
             # re-queued, or ended by a rejected token: then a press after the repair starts the check again
             return self._commit(job, r, after=lambda c: self._set(c, flow["id"], "stale"))

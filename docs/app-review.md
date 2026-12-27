@@ -56,7 +56,8 @@ instance with their own database and panel. [router.md](router.md) explains how 
 5. Leave the app in Development mode until the review is finished. A published app can request only approved
    permissions, even from people with a role
    ([submission guide](https://developers.facebook.com/documentation/resp-plat-initiatives/individual-processes/app-review/submission-guide)).
-6. Prepare an instance for the reviewers, as described below.
+6. Prepare an instance for the reviewers, as described below. If button presses do not reach it, see the end of step 10
+   in the setup guide. The permission named there is only for your own tests: do not include it in the request.
 
 Then open **Use cases > Customize > API setup with Unified login > Complete app review**, and continue from there to the
 request. If the dashboard offers **Become a Tech Provider**, finish this step first. Meta usually decides within a week.
@@ -110,7 +111,7 @@ owner which comments it has hidden, and makes a comment visible again when the o
 2. The flow in the panel: the keyword, the private reply and the public answer.
 3. A comment with the keyword, written from a second Instagram account.
 4. The public answer under the comment, in Instagram.
-5. The private reply in the messages of the second account, with the sentence that an automated assistant writes.
+5. The private reply with the button in the messages of the second account.
 6. A stop word in the section "Spam under posts" of the settings, a comment with this word from the second account, and
    the same post in Instagram, where the comment is hidden. The panel lists it under "Found comments".
 
@@ -141,7 +142,7 @@ Leave out what you do not offer, and adapt the last sentence to the flows you ru
 **The screencast must show**
 
 1. The consent screen of the login, with the name of your app and the three permissions.
-2. The first message in the chat, with the sentence that an automated assistant writes.
+2. The first message in the chat.
 3. The second account taps the button and receives the answer.
 4. The second account sends a message with the keyword and receives the answer.
 5. The questions and the menu from the section "Chat menu" of the settings, in the chat in Instagram.
@@ -162,15 +163,12 @@ Show in the same way every other function that you name in your description.
 
 ## Automated messages
 
-Meta asks for two things in every automated conversation, and a reviewer can look for them
-([overview](https://developers.facebook.com/documentation/instagram-platform/overview)):
+Meta asks for a way to a human in every automated conversation, and a reviewer can look for it
+([overview](https://developers.facebook.com/documentation/instagram-platform/overview)). In DM Trigger, a person on your
+side answers in the inbox and pauses the automation for this conversation.
 
-- **Say that it is automated** at the start of the conversation. Every ready-made flow of DM Trigger does this in the
-  first message a person gets, in one of several wordings, for example: "I'm the automated assistant of this account."
-  If you change these texts or write a flow of your own, keep such a sentence in its first message.
-  Flows that were created before this sentence was added to the ready-made ones do not have it, so add it to them.
-- **Offer a way to a human.** In DM Trigger, a person on your side answers in the inbox and pauses the automation for
-  this conversation.
+The ready-made flows do not say that a bot writes. Meta requires such a sentence where the law does, and it names
+California and Germany. If your customers live there, add it to the first message of your flow.
 
 ## Instance for the reviewers
 
@@ -188,6 +186,8 @@ Reviewers must be able to sign in and test. Do not give them your own account or
    900, which is 15 minutes. A check leaves out comments younger than two minutes, and the next one finds them. This
    matters while the app is in Development mode, because Meta may then not report a comment from a person without a role
    in the app. Measure the time yourself and write the interval you have set into step 3 of the instructions.
+   The check reads only posts that are at most 7 days old. When the latest post of the test account is older, raise
+   `reconcile_post_days` in the same section, for example to 3650. Otherwise a comment under it is never found.
 
 ### Instructions template
 
@@ -205,7 +205,7 @@ Instagram test account (professional): <USERNAME> / <PASSWORD>
       "Connected" (instagram_basic).
 3. In the Instagram app, use a second account and write the comment GUIDE under the latest post of the test account.
    -> A public answer appears under the comment, and a private reply with a button arrives in the messages of the
-      second account (instagram_manage_comments). The private reply says that an automated assistant writes.
+      second account (instagram_manage_comments).
       The answer usually comes within a minute, and at the latest after the next check for missed comments. This
       check runs every <5> minutes and picks up comments that are at least two minutes old.
    To see how spam is hidden, open "Settings", find "Spam under posts", write the word casino into the field

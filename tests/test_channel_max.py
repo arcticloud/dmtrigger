@@ -856,3 +856,10 @@ def test_a_stranger_who_stops_the_bot_leaves_nothing(e):
     go(e, stopped(e))
     assert erase_contact(e.store, str(ANN), now=e.clock())
     assert not [v for _, v in all_values(e.store) if str(ANN) in v]
+
+
+def test_files_are_named_by_their_kinds(e):
+    attached = [{"type": "image"}, {"type": "sticker"}, {"type": "audio"}, {"type": "video"}, {"type": "file"}]
+    (found,) = e.channel.parse(message(e, "", attachments=attached), str(BOT))
+    assert found.text == "" and found.media == ("image", "audio", "video", "file")
+    assert e.channel.parse(message(e, "", attachments=[{"type": "sticker"}]), str(BOT)) == []

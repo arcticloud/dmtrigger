@@ -4,7 +4,7 @@ import { ApiError, call, request } from '../../client'
 import { useLang, useMessages } from '../../i18n'
 import { ownName } from '../../lib/base'
 import { useErrorText, useResource } from '../../lib/data'
-import type { Contact, Event, FailureReason, Field, Message, Tag, Thread } from '../../types'
+import type { Contact, Event, FailureReason, Field, Message, Tag, Thread, MediaKind } from '../../types'
 import { T } from './texts'
 
 type Query = Record<string, string | number | undefined>
@@ -278,4 +278,14 @@ export function useReasons(contactId: string, items: Message[] | undefined): Map
   const last = useRef(NO_REASONS)
   if (found.data) last.current = found.data
   return last.current
+}
+
+const MEDIA_WORDS = { image: 'mImage', audio: 'mAudio', video: 'mVideo', file: 'mFile' } as const
+
+/** What came instead of words: one entry per kind, «Photo, 3» for several of them. */
+export function mediaWords(t: Record<(typeof MEDIA_WORDS)[MediaKind], string>, media: MediaKind[]) {
+  return [...new Set(media)].map((kind) => {
+    const count = media.filter((one) => one === kind).length
+    return { kind, words: count > 1 ? `${t[MEDIA_WORDS[kind]]}, ${count}` : t[MEDIA_WORDS[kind]] }
+  })
 }

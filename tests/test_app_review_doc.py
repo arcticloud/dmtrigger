@@ -40,3 +40,4 @@ def test_every_quoted_name_exists_in_the_panel(name):
 def test_the_named_setting_exists():
     from dmtrigger.config import Limits
     assert "`reconcile_every_s`" in DOC and Limits().reconcile_every_s == 900 and Limits().reconcile_grace_s == 120
+    assert "`reconcile_post_days`" in DOC and Limits().reconcile_post_days == 7

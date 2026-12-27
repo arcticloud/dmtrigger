@@ -1252,3 +1252,10 @@ def test_links_that_cannot_be_counted_keep_their_length_when_publishing(make):
             button["url"] = "https://stra\u00dfe.example/" + "x" * 1000
     with pytest.raises(FlowError):
         publish(e, spec)
+
+
+def test_files_are_named_by_their_kinds(e):
+    attached = [{"type": kind, kind: {}} for kind in ("photo", "sticker", "audio_message", "video", "doc", "wall")]
+    (found,) = e.channel.parse(message(e, "", attachments=attached), str(GROUP))
+    assert found.text == "" and found.media == ("image", "audio", "video", "file")
+    assert e.channel.parse(message(e, "", attachments=[{"type": "sticker"}, {"type": ["photo"]}, 1]), str(GROUP)) == []

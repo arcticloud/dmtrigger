@@ -460,7 +460,7 @@ export interface Thread {
   created_at?: number
   updated_at?: number
   contact: Pick<Contact, 'id' | 'username' | 'first_name' | 'tags'>
-  last_message: Pick<Message, 'type' | 'direction' | 'author_type' | 'text' | 'created_at' | 'status'> | null
+  last_message: Pick<Message, 'type' | 'direction' | 'author_type' | 'text' | 'created_at' | 'status' | 'media'> | null
   /** Last action of the person + 24 h; nothing can be sent after it. */
   window_closes_at: number | null
   needs_reply: boolean
@@ -475,8 +475,10 @@ export type MessageStatus =
   | 'cancelled'
   | 'unconfirmed'
 
-/** `comment` is a comment under a post, or a public answer to it when the direction is `out`; `press` is a tapped button. */
-export type MessageType = 'text' | 'image' | 'cards' | 'comment' | 'press'
+/** `comment` is a comment under a post, or a public answer to it when the direction is `out`; `press` is a tapped button; `unsent` was taken back by the person and has no text. */
+export type MessageType = 'text' | 'image' | 'cards' | 'comment' | 'press' | 'unsent'
+
+export type MediaKind = 'image' | 'audio' | 'video' | 'file'
 
 export interface MessageButton {
   title: string
@@ -498,8 +500,10 @@ export interface Message {
   author_type: 'contact' | 'automation' | 'agent'
   status: MessageStatus
   type: MessageType
-  /** Title of the button for a press, the address for an image, card titles for cards. */
+  /** Title of the button for a press, the address for an image, card titles for cards. Empty when only files came. */
   text: string
+  /** Kinds of the files the person sent. The files are not kept. */
+  media?: MediaKind[]
   created_at: number
   /** The post under which an inbound comment was written. */
   media_id?: string

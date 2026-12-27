@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import pytest
-from conftest import USER, dm_env, feed, graph_spec, make_spec
+from conftest import USER, dm_env, feed, graph_spec, make_spec, say, sent
 from conftest import publish as publish_spec
 
 from dmtrigger.admin import word_add
@@ -10,6 +10,7 @@ from dmtrigger.broadcasts import save_broadcast, schedule_broadcast
 from dmtrigger.contact_attributes import save_tag, set_tag
 from dmtrigger.contacts import create_contact, delete_contact, ensure_contact, set_consent
 from dmtrigger.flow_defs import publish, save_flow
+from dmtrigger import inbox
 from dmtrigger.inbox import _THREAD_LIST_SQL, list_threads, manual_reply, record_inbound
 from dmtrigger.sequences import save_sequence, subscribe
 
@@ -203,3 +204,114 @@ def test_stop_word_does_not_wait_after_a_new_opt_in(env):
 def test_waiting_check_uses_its_indexes(env):
     plan = " | ".join(r["detail"] for r in env.store.q("EXPLAIN QUERY PLAN " + _THREAD_LIST_SQL))
     assert "messages_untaken" in plan and "messages_agent" in plan, plan
+
+
+# ------------------------------------------------------------------ photos, voice messages, videos and files
+
+FILE_URL = "https://lookaside.example/ig_messaging_cdn/?asset_id=1"
+
+
+def files(env, *kinds, mid="file1", text=None, **message):
+    """A DM with attachments at the current clock, processed to the end."""
+    envelope = dm_env(text or "", mid=mid, ts=int(env.clock() * 1000))
+    sent_message = envelope["entry"][0]["messaging"][0]["message"]
+    if text is None:
+        del sent_message["text"]
+    sent_message["attachments"] = [{"type": kind, "payload": {"url": FILE_URL}} for kind in kinds]
+    sent_message.update(message)
+    feed(env, envelope)
+    env.drain()
+
+
+def messages(env):
+    return inbox.list_messages(env.store, list_threads(env.store)[0]["id"])
+
+
+@pytest.mark.parametrize("kind", ["image", "audio", "video", "file"])
+def test_a_file_alone_makes_a_contact_that_waits(env, kind):
+    files(env, kind)
+
+    item = only(env)
+    assert item["needs_reply"] is True
+    assert item["window_closes_at"] == env.clock() + 86400
+    assert item["last_message"]["media"] == [kind] and item["last_message"]["text"] == ""
+    (message,) = messages(env)
+    assert message["media"] == [kind] and message["type"] == "text" and message["text"] == ""
+    assert env.store.q1("SELECT COUNT(*) n FROM events WHERE type='message_received'")["n"] == 1
+    assert env.meta.posts() == []
+    assert [bytes(row["body"]) for row in env.store.q("SELECT body FROM inbox")] == [b"{}"]
+
+
+def test_kinds_keep_their_order_and_other_attachments_are_ignored(env):
+    files(env, "video", "share", "image", "image", "template", "like_heart", "ig_reel")
+    assert messages(env)[0]["media"] == ["video", "image", "image"]
+    files(env, *["image"] * 12, mid="many")
+    assert messages(env)[-1]["media"] == ["image"] * 10
+
+
+@pytest.mark.parametrize("kind", ["share", "reel", "ig_reel", "fallback", "template", "like_heart", "new_thing"])
+def test_an_attachment_that_is_no_file_stays_ignored(env, kind):
+    files(env, kind)
+    assert env.store.q("SELECT 1 FROM contacts") == []
+
+
+@pytest.mark.parametrize("flag", ["is_echo", "is_deleted", "is_unsupported"])
+def test_dropped_messages_stay_dropped_with_a_file(env, flag):
+    files(env, "image", **{flag: True})
+    assert env.store.q("SELECT 1 FROM contacts") == []
+
+
+def test_a_text_without_files_has_no_media_field(env):
+    dm(env, "hi", "a")
+    assert "media" not in messages(env)[0] and "media" not in only(env)["last_message"]
+
+
+def test_a_text_with_a_file_works_as_a_text_and_shows_the_file(env):
+    publish_spec(env, graph_spec({"first": {"type": "message", "next": "end",
+                                       "blocks": [{"type": "text", "text": "Here"}]}}))
+    files(env, "image", text="go")
+    first = messages(env)[0]
+    assert first["text"] == "go" and first["media"] == ["image"]
+    assert [m["text"] for m in sent(env)] == ["Here"]
+
+
+@pytest.mark.parametrize("trigger", ["default_reply", "welcome"])
+def test_a_file_starts_no_flow_and_the_first_words_after_it_are_still_the_first(env, trigger):
+    spec = graph_spec({"first": {"type": "message", "next": "end", "blocks": [{"type": "text", "text": "Hello"}]}})
+    spec["triggers"] = [{"id": "t", "type": trigger, "match": {}}]
+    publish_spec(env, spec)
+
+    files(env, "audio")
+    assert sent(env) == [] and env.store.q("SELECT 1 FROM flow_runs") == []
+    env.clock.advance(1)
+    say(env, "hi", "a")
+    assert [m["text"] for m in sent(env)] == ["Hello"]
+
+
+def test_a_file_is_not_the_answer_to_a_question(env):
+    publish_spec(env, graph_spec({"first": {"type": "question", "text": "Phone?", "save_to": "field.phone",
+                                       "format": "text", "next": "end"}}))
+    say(env, "go", "a")
+    env.clock.advance(1)
+
+    files(env, "image")
+
+    assert env.store.q1("SELECT state FROM flow_runs")["state"] == "waiting"
+    assert env.store.q("SELECT 1 FROM contact_fields") == []
+    assert only(env)["needs_reply"] is True
+
+
+def test_a_file_from_a_person_who_opted_out_leaves_nothing_new(env):
+    say(env, "stop", "a")
+    before = env.store.q1("SELECT last_user_action_at t FROM contacts")["t"]
+    env.clock.advance(100)
+
+    files(env, "image")
+
+    assert env.store.q1("SELECT last_user_action_at t FROM contacts")["t"] == before
+    assert [m["text"] for m in messages(env)] == ["stop"] and only(env)["needs_reply"] is False
+
+
+def test_a_story_mention_is_not_a_photo(env):
+    files(env, "story_mention", "image")
+    assert env.store.q("SELECT 1 FROM messages") == []

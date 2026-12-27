@@ -11,7 +11,7 @@ import { Avatar, Button, Empty, IconButton, Input, Notice, Segmented, Skeleton, 
 import { FieldDialog } from '../contacts/Registry'
 import { Conversation } from './Conversation'
 import { Person } from './Person'
-import { useMedia, usePersonName, useProblem, useRegistry, useWhen, type Registry } from './api'
+import { useMedia, usePersonName, useProblem, useRegistry, useWhen, type Registry, mediaWords } from './api'
 import { T } from './texts'
 import './inbox.css'
 
@@ -125,7 +125,8 @@ function ThreadList({ filter, setFilter, q, setQ, searching, items, error, activ
               const last = thread.last_message
               const by = last?.direction === 'out' ? (last.author_type === 'agent' ? t.you : t.auto) : null
               const trouble = last?.status === 'failed' || last?.status === 'expired'
-              const says = !last ? t.noMessages : last.type === 'image' ? t.picture : last.type === 'press' ? (last.text ? t.pressed(last.text) : t.pressedSome)
+              const says = !last ? t.noMessages : last.type === 'unsent' ? t.unsent : last.media?.length ? [mediaWords(t, last.media).map((one) => one.words).join(' · '), last.text].filter(Boolean).join(': ')
+                : last.type === 'image' ? t.picture : last.type === 'press' ? (last.text ? t.pressed(last.text) : t.pressedSome)
                 : last.type === 'comment' ? <><span className="faint">{last.direction === 'in' ? t.commentShort : t.publicReplyShort}: </span>{last.text}</> : last.text
               return (
                 <li key={thread.id}>

@@ -64,7 +64,7 @@ def test_inbox_uses_real_v2_schema_tables_and_columns(store):
     ]
     assert [r[1] for r in store.q("PRAGMA table_info(messages)")] == [
         "id", "thread_id", "direction", "author_type", "text", "payload",
-        "external_id", "job_id", "status", "created_at",
+        "external_id", "job_id", "status", "created_at", "media",
     ]
     assert [r[1] for r in store.q("PRAGMA table_info(thread_notes)")] == [
         "id", "thread_id", "body", "created_at",

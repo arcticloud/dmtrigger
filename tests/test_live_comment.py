@@ -95,3 +95,14 @@ def test_late_comments_are_dropped_and_blocked_replies_expire(env):
 def test_simulator():
     out = simulate(flow(), {"event": {"type": "live_comment"}, "presses": ["b"]})
     assert [(m["node_id"], m["delivery"]) for m in out["messages"]] == [("first", "private_reply"), ("done", "dm")]
+
+
+@pytest.mark.parametrize("once, answers", [(True, 1), (False, 2)])
+def test_a_second_comment_under_the_same_post(env, once, answers):
+    publish(env, graph_spec(copy.deepcopy(NODES), trigger="comment_keyword", first_comment_per_user_per_post=once))
+    for cid in ("c1", "c2", "c1", "c2"):                         # Meta delivers again, or the check finds them again
+        feed(env, comment_env("go", cid=cid))
+        env.run_for(30)
+    private = [body["recipient"]["comment_id"] for _, body in env.meta.posts() if "recipient" in body]
+    assert private == ["c1", "c2"][:answers]
+    assert env.store.q1("SELECT COUNT(*) n FROM flow_runs WHERE state='failed'")["n"] == 0

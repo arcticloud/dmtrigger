@@ -79,9 +79,13 @@ def queue_message(c, run_id, flow_id, contact_id, node_id, steps, data,
         if kind == "send_private":
             if deadline <= now:
                 raise ContactError("conflict", "private reply window closed")
+            # The table keeps one row per person and post. The next comment takes it over: whether it is answered was
+            # decided by the trigger, and the run of the earlier comment remembers that one.
             claimed = c.execute(
-                "INSERT INTO comment_claims (comment_id, igsid, media_id, created_at) "
-                "VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING", (comment_id, contact_id, media_id, now),
+                "INSERT INTO comment_claims (comment_id, igsid, media_id, created_at) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT (igsid, media_id) DO UPDATE SET comment_id=excluded.comment_id, "
+                "created_at=excluded.created_at WHERE flow_id IS NULL AND comment_id<>excluded.comment_id "
+                "ON CONFLICT DO NOTHING", (comment_id, contact_id, media_id, now),
             )
             if claimed.rowcount != 1:
                 raise ContactError("conflict", "source comment already claimed")

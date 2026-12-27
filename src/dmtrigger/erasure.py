@@ -364,6 +364,45 @@ def forget_strangers(c: Any, row_id: int, people: list[tuple[str, float]]) -> No
                   "AND NOT EXISTS (SELECT 1 FROM contacts WHERE igsid = ?)", (igsid, igsid))
 
 
+def forget_message(c: Any, igsid: str, mid: str) -> None:
+    """The person took this message back in the messenger: its text leaves the conversation, the runs it started,
+    the questions to the AI and the stored webhooks. That there was a message stays visible."""
+    ids = [prefix + mid for prefix in ("dm:", "story_reply:", "story_mention:", "postback:")]
+    marks = ",".join("?" * len(ids))
+    c.execute("UPDATE jobs SET params = json_set(params, '$.question', '') WHERE contact_id = ? "
+              "AND json_extract(params, '$.question') IS NOT NULL AND json_extract(params, '$.message_id') IN "
+              f"(SELECT id FROM messages WHERE external_id IN ({marks}))", (igsid, *ids))
+    c.execute("UPDATE messages SET text = '', media = NULL, payload = json_set(payload, '$.type', 'unsent') "
+              f"WHERE external_id IN ({marks}) AND direction = 'in' "
+              "AND thread_id IN (SELECT id FROM threads WHERE contact_id = ?)", (*ids, igsid))
+    c.execute("UPDATE flow_runs SET data = json_set(data, '$.event.text', '') WHERE contact_id = ? "
+              f"AND source_event_id IN ({marks}) AND json_extract(data, '$.event.text') IS NOT NULL", (igsid, *ids))
+    for row_id, body in c.execute("SELECT id, body FROM inbox WHERE instr(body, CAST(? AS BLOB))", (mid,)).fetchall():
+        cleaned = _without_message(bytes(body), igsid, mid)
+        if cleaned is not None:
+            c.execute("UPDATE inbox SET body = ? WHERE id = ?", (cleaned, row_id))
+
+
+def _without_message(body: bytes, igsid: str, mid: str) -> bytes | None:
+    """The webhook body without this person's message; None when it is not in there."""
+    try:
+        envelope = json.loads(body)
+    except (ValueError, RecursionError):
+        return None
+    found = False
+    entries = envelope.get("entry") if isinstance(envelope, dict) else None
+    for entry in entries if isinstance(entries, list) else []:
+        items = entry.get("messaging") if isinstance(entry, dict) else None
+        if not isinstance(items, list):
+            continue
+        kept = [item for item in items if not (
+            isinstance(item, dict) and isinstance(item.get("message"), dict) and item["message"].get("mid") == mid
+            and _mentions(item.get("sender"), igsid))]
+        found = found or len(kept) < len(items)
+        entry["messaging"] = kept
+    return json.dumps(envelope, ensure_ascii=False).encode("utf-8", "surrogatepass") if found else None
+
+
 def _scrub_inbox(c: Any, igsid: str) -> int:
     """Rewrite bodies in place: the digest still recognises a repeated delivery."""
     # TikTok's ids end with "=", which JSON may write in another way

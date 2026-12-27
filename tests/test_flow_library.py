@@ -1,5 +1,6 @@
 """Every ready funnel is valid, follows the house rules and survives a real run through the engine."""
 import json
+import re
 import time
 
 import pytest
@@ -59,24 +60,15 @@ def first_texts(spec):
 
 @pytest.mark.parametrize("greetings", [1, library.GREETINGS])
 @pytest.mark.parametrize("template,lang", ALL)
-def test_the_first_message_says_that_an_automated_assistant_writes(template, lang, greetings):
-    lines = json.loads(library._file("_greetings"))["assistant"][lang]
-    assert len(set(lines)) == len(lines) >= 5
-    assert all("автомат" in line.lower() if lang == "ru" else "automat" in line.lower() for line in lines)
+def test_first_messages_differ_and_do_not_say_that_a_bot_writes(template, lang, greetings):
     spec = library.build(template, lang=lang, greetings=greetings)["spec"]
     texts = first_texts(spec)
-    assert texts and all(sum(line in text for line in lines) == 1 for text in texts), texts
-    assert len(set(texts)) == len(texts) and max(map(len, texts)) <= 160
+    assert texts and len(set(texts)) == len(texts) and max(map(len, texts)) <= 160
+    assert not [text for text in texts if re.search(r"assistant|automat|\bbot\b|\u0430\u0432\u0442\u043e\u043c\u0430\u0442|"
+                                                    r"\b\u0431\u043e\u0442\b|\u043f\u043e\u043c\u043e\u0449\u043d\u0438\u043a|[ ]{2}|\[\[",
+                                                    text, re.I)]
     if greetings == library.GREETINGS:
         assert rules(spec) <= {"placeholder"}
-        if len(texts) > greetings:
-            assert len({line for line in lines for text in texts if line in text}) == len(lines)
-
-
-def test_a_long_offer_keeps_the_sentence_about_the_assistant():
-    lines = json.loads(library._file("_greetings"))["assistant"]["en"]
-    for text in first_texts(library.build("guide", params={"offer": "x" * 200})["spec"]):
-        assert "x" * 200 in text and any(line in text for line in lines)
 
 
 @pytest.mark.parametrize("lang", library.LANGS)

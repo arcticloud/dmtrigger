@@ -186,6 +186,7 @@ def test_process_step_queues_send_dm_and_linked_message_idempotently(db):
         job["id"],
         "queued",
         1000.0,
+        None,
     )
     assert tuple(subscription_row(db, sub["id"])) == tuple(before_sub)
 

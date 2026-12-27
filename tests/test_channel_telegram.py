@@ -460,3 +460,18 @@ def test_a_person_who_blocked_the_bot(e, description, gone):
     e.clock.advance(5)
     go(e, message(e, number=11))
     assert len(calls(e)) == 2 and e.store.q1("SELECT bot_stopped_at FROM contacts")[0] is None
+
+
+@pytest.mark.parametrize("field,kind", [("photo", "image"), ("voice", "audio"), ("audio", "audio"), ("video", "video"),
+                                        ("video_note", "video"), ("document", "file")])
+def test_a_file_is_an_event_with_its_kind(e, field, kind):
+    value = [{"file_id": "a"}] if field == "photo" else {"file_id": "a"}
+    (event,) = e.channel.parse(message(e, text=None, **{field: value}), BOT)
+    assert event.text == "" and event.media == (kind,)
+    (event,) = e.channel.parse(message(e, text=None, caption="look", **{field: value}), BOT)
+    assert event.text == "look" and event.media == (kind,)
+
+
+def test_a_sticker_and_a_gif_are_no_files(e):
+    assert e.channel.parse(message(e, text=None, sticker={"file_id": "a"}), BOT) == []
+    assert e.channel.parse(message(e, text=None, animation={"file_id": "a"}, document={"file_id": "a"}), BOT) == []

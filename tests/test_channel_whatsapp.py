@@ -315,10 +315,15 @@ def test_kinds_of_messages(e):
     for kind in ("image", "video", "document"):
         (event,) = parse({"type": kind, kind: {"id": "1", "caption": "guide"}})
         assert isinstance(event, events.DirectText) and event.text == "guide" and event.at == e.clock()
+        assert event.media == (("file",) if kind == "document" else (kind,))
     # a template button counts as writing its label
     (event,) = parse({"type": "button", "button": {"payload": "x", "text": "Stop"}})
     assert isinstance(event, events.DirectText) and event.text == "Stop"
-    for ignored in ({"type": "image", "image": {"id": "1"}}, {"type": "audio", "audio": {"id": "1"}},
+    for kind, expected in (("image", "image"), ("audio", "audio"), ("voice", "audio"), ("video", "video"),
+                           ("document", "file")):
+        (event,) = parse({"type": kind, kind: {"id": "1"}})
+        assert event.text == "" and event.media == (expected,), kind
+    for ignored in ({"type": "sticker", "sticker": {"id": "1"}}, {"type": "image"},
                     {"type": "reaction", "reaction": {"emoji": "!"}}, {"type": "unsupported", "errors": [{"code": 131051}]},
                     {"type": "system", "system": {"type": "user_changed_number", "body": "x"}}, {"type": "text"},
                     {"type": "text", "text": {"body": "  "}}, {"type": ["text"]}, {**text("go"), "group_id": "G1"},

@@ -461,7 +461,7 @@ def main(argv: list[str] | None = None) -> int:
         req = {"cmd": "flows.recent", "limit": a.limit}
     out = admin.call(Path(a.socket), req)
     if a.cmd == "flow" and a.flow_action == "export" and out.get("ok"):
-        print(json.dumps(out["data"], ensure_ascii=True, indent=2))
+        print(json.dumps(out["result"], ensure_ascii=True, indent=2))
         return 0
     print(json.dumps(out, ensure_ascii=False, indent=2))
     return 0 if out.get("ok") else 1

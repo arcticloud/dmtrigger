@@ -23,7 +23,7 @@ from ..config import Account, Secrets
 from ..connection import WEBHOOK_PATH
 from ..contacts import is_stop
 from ..entrypoints import parse_referral
-from ..events import Comment, DirectText, Event, Permission, Postback
+from ..events import MEDIA_MAX, Comment, DirectText, Event, Permission, Postback
 from ..window import NO_WINDOW
 from . import refs
 from .base import Channel, Result, Transport
@@ -43,6 +43,7 @@ NAMES_AGAIN = 60
 NAMES_MOST = 10.0                       # of every NAMES_AGAIN seconds: a rush of new people must not hold the messages
 REF_REPEATS = 86400.0                   # a ref seen again within this time belongs to the same opening
 
+_MEDIA = {"photo": "image", "audio_message": "audio", "audio": "audio", "video": "video", "doc": "file"}
 KEY = "dmt"                             # our payload is {"dmt": "..."}: VK wants a JSON object
 SHORT = "~"                             # the value is a token of refs.py and not the payload itself
 
@@ -298,10 +299,14 @@ class VK(Channel):
             return Postback(mid, str(who), payload, at, text, referral, username=username, first_name=first_name)
         if button.get("command") == "start":        # the Start button of an empty chat; its label is translated
             text, opened = "/start", "start"
-        if not text.strip() and referral is None:
+        files = message.get("attachments")
+        kinds = (_dict(a).get("type") for a in (files if isinstance(files, list) else ()))
+        media = tuple(_MEDIA[k] for k in kinds if isinstance(k, str) and k in _MEDIA)[:MEDIA_MAX]
+        if not text.strip() and referral is None and not media:
             return None
         username, first_name = self._name(who)
-        return DirectText(mid, str(who), text, at, referral, username=username, first_name=first_name, opened=opened)
+        return DirectText(mid, str(who), text, at, referral, username=username, first_name=first_name, opened=opened,
+                          media=media)
 
     def _comment(self, comment: dict) -> Comment | None:
         who, number, post = (_number(comment.get(key)) for key in ("from_id", "id", "post_id"))

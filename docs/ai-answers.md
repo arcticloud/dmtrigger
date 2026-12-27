@@ -92,9 +92,9 @@ and dates in the texts up to date.
 
 ## Saying that a bot answers
 
-The first AI answer to each person starts with the line "A bot is answering you." or, for an answer in Russian, «Вам
-отвечает бот.» You can change the text or switch it off under **Settings > AI answers**. If you switch it off, check the
-rules below and the law of your country first.
+Under **Settings > AI answers** you can switch on a line at the start of the first AI answer to each person: "A bot is
+answering you." or, for an answer in Russian, «Вам отвечает бот.» You can also write your own text. The line is off until
+you switch it on. The rules below say where it is required.
 
 ## Rules of the messengers
 
@@ -114,7 +114,7 @@ the AI Act, [in force since 2 August 2026](https://www.goodwinlaw.com/en/insight
 
 What this means for you:
 
-- Leave the line that a bot answers switched on.
+- Switch on the line that a bot answers if the law where your customers live requires it.
 - Give people a way to reach you: leave **Not sure** and **Failed** open, or lead them to a step that promises a reply, and
   answer in the inbox.
 - Do not make AI answers the only thing your WhatsApp number does.
