@@ -27,6 +27,8 @@ def test_normalize_and_match():
     assert find("хочу гайд 🙏", aliases) == (1, "гайд")
     assert find("Гайд", aliases)
     assert find("ufql", aliases)                       # wrong keyboard layout
+    ukrainian = {a: 1 for a in expand_aliases(["помилка"])}
+    assert find("gjvbkrf", ukrainian) == (1, "gjvbkrf")  # Ukrainian typed on an English keyboard
     assert find("скинь ПРОМПТ.", aliases)
     assert find("гайды", aliases) is None              # whole words only, typos come from the spec
     assert find("переgайд", aliases) is None
