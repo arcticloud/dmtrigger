@@ -2,7 +2,7 @@
 
 # DM Trigger
 
-[Русская версия](README.ru.md) · [Ready scenarios](#sixteen-ready-scenarios) · [Try the demo](#try-it-without-instagram) ·
+[Versión española](docs/README.es.md) · [Русская версия](README.ru.md) · [Ready scenarios](#sixteen-ready-scenarios) · [Try the demo](#try-it-without-instagram) ·
 [Set it up](#set-it-up-for-your-account)
 
 Somebody comments "guide" under your reel, and a second later the guide is in their direct messages. DM Trigger does this
