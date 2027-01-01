@@ -30,7 +30,7 @@ const M = messages({
     usedTitle: 'A published flow uses this sequence, so it cannot be deleted yet.', usedText: 'Open the flow, remove the action with this sequence and publish the flow again:',
   },
   ru: {
-    all: 'Все цепочки', name: 'Название цепочки', namePlaceholder: 'Название, например «После гайда»', needName: 'Назовите цепочку.',
+    all: 'Все цепочки', name: 'Название цепочки', namePlaceholder: 'Например, «После гайда»', needName: 'Назовите цепочку.',
     create: 'Создать цепочку', created: 'Цепочка готова. Теперь выберите, как в неё попадают люди.', unsaved: 'Ещё не сохранено', works: 'Работает', off: 'Выключена',
     restored: 'Это ваши несохранённые изменения с прошлого раза.', drop: 'Убрать их',
     joins: 'Человек попадает в цепочку', afterJoin: 'после этого', afterPrevious: 'после прошлого сообщения', wait: 'Пауза', unit: 'Единица', minutes: (n: number) => plural(n, 'минуту', 'минуты', 'минут'), hours: (n: number) => plural(n, 'час', 'часа', 'часов'), days: (n: number) => plural(n, 'день', 'дня', 'дней'), tooLong: 'Самая длинная пауза – 7 дней.', now: '0 значит сразу.',

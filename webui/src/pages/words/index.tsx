@@ -5,9 +5,9 @@ import { messages, plural, useCommon, useFormat, useMessages } from '../../i18n'
 import { useErrorText, useResource } from '../../lib/data'
 import { useRole } from '../../lib/role'
 import { go, href, useRoute } from '../../lib/router'
-import type { WordSummary } from '../../types'
+import type { WordSpec, WordSummary } from '../../types'
 import { Badge, Button, Dialog, Empty, Field, Input, Notice, PageHead, Segmented, Skeleton, Switch } from '../../ui'
-import { hasKeptDraft } from '../../ui/hooks'
+import { dropKeptDraft, hasKeptDraft, keptDrafts } from '../../ui/hooks'
 import { Editor } from './editor'
 import { filterWords, fold, KEY_PATTERN, matchesFilter, ownerOf, proposeKey, shortLink, type Filter } from './model'
 import { loadWords, M as PARTS, SwitchUnknown, useSwitch, useSwitchState } from './parts'
@@ -24,6 +24,7 @@ const M = messages({
     colWord: 'Code word', colLink: 'First link', colWrote: 'Wrote it', colGot: 'Received it', colOn: 'On', wrote: (_: number) => 'wrote it', got: (_: number) => 'received it', unpublished: 'Not published yet', showAll: 'Show all words', noLink: 'No link yet', unsaved: 'Unsaved changes',
     open: (word: string) => `Open the code word “${word}”`, nothing: 'Nothing found', nothingText: 'Change the search or choose another filter.',
     emptyTitle: 'No code words yet', emptyText: 'A code word is a word a person writes under your reel to get your material in Direct. A flow can start with a word too.',
+    begun: (word: string) => `You did not finish the word “${word}”. The text is still here while this tab is open.`, goOn: 'Continue',
     newTitle: 'New code word', word: 'Code word', wordHint: 'What a person writes in the comment. You can add other spellings next.', wordPlaceholder: 'guide',
     wordShort: 'A word needs at least two letters or digits.', wordTaken: (key: string) => `This word already belongs to the code word “${key}”.`,
     key: 'Name in the address', keyHint: 'Latin letters, digits and dashes. People do not see it.', keyWrong: 'From 2 to 32 latin lowercase letters, digits or dashes.', keyTaken: 'Another word has this name.', next: 'Continue',
@@ -34,6 +35,7 @@ const M = messages({
     colWord: 'Кодовое слово', colLink: 'Первая ссылка', colWrote: 'Написали', colGot: 'Получили', colOn: 'Вкл.', wrote: (n: number) => plural(n, 'написал', 'написали', 'написали'), got: (n: number) => plural(n, 'получил', 'получили', 'получили'), unpublished: 'Ещё не опубликовано', showAll: 'Показать все слова', noLink: 'Ссылки пока нет', unsaved: 'Не сохранено',
     open: (word: string) => `Открыть слово «${word}»`, nothing: 'Ничего не найдено', nothingText: 'Измените запрос или выберите другой фильтр.',
     emptyTitle: 'Кодовых слов пока нет', emptyText: 'Кодовое слово человек пишет под вашим рилсом, чтобы получить материал в директ. Начинаться со слова может и сценарий.',
+    begun: (word: string) => `Вы не дописали слово «${word}». Текст сохранится, пока открыта эта вкладка.`, goOn: 'Продолжить',
     newTitle: 'Новое кодовое слово', word: 'Кодовое слово', wordHint: 'То, что человек напишет в комментарии. Другие написания вы добавите на следующем шаге.', wordPlaceholder: 'гайд',
     wordShort: 'В слове должно быть хотя бы две буквы или цифры.', wordTaken: (key: string) => `Это слово уже занято кодовым словом «${key}».`,
     key: 'Имя в адресе', keyHint: 'Латинские буквы, цифры и дефис. Люди его не видят.', keyWrong: 'От 2 до 32 строчных латинских букв, цифр или дефисов.', keyTaken: 'Такое имя уже есть у другого слова.', next: 'Продолжить',
@@ -64,6 +66,11 @@ function List() {
     const { active, unknown } = stateOf(item)
     return item.live && !unknown ? { ...item, active } : item
   })
+  const [, setForgotten] = useState(0)
+  // A new word that was never saved is in no list of the server, only in this tab.
+  const begun = !canEdit || !list.data ? [] : keptDrafts<{ spec: WordSpec; revision: string | null; live: string | null }>('word:')
+    .filter(([key, { revision, live }]) => revision === null && live === null && !all.some((item) => item.key === key))
+  const forget = (key: string) => { dropKeptDraft(`word:${key}`); setForgotten((now) => now + 1) }
   const shown = filterWords(all, query, filter)
   const waiting = all.filter((item) => matchesFilter(item, 'waiting')).length
   const filters: Filter[] = waiting ? ['waiting', 'all', 'on', 'off'] : ['all', 'on', 'off', 'waiting']
@@ -72,6 +79,10 @@ function List() {
     <div className="page words">
       <PageHead title={t.title} hint={t.hint}>{canEdit && !!all.length && add}</PageHead>
       {list.error !== undefined && <Notice tone="danger" action={<Button size="s" onClick={list.reload}>{common.retry}</Button>}>{errorText(list.error)}</Notice>}
+      {begun.map(([key, { spec }]) => {
+        const word = Array.isArray(spec.aliases) && spec.aliases.length ? String(spec.aliases[0]) : key
+        return <div key={key} className="words-begun"><Notice action={<span className="words-begun__do"><Button size="s" onClick={() => go('words', key, 'new', word)}>{t.goOn}</Button><Button size="s" variant="ghost" onClick={() => forget(key)}>{common.delete}</Button></span>}>{t.begun(word)}</Notice></div>
+      })}
       {!list.data ? list.error === undefined && <div className="panel word-list" aria-busy>{[0, 1, 2, 3, 4].map((row) => <div className="word-row" key={row}><Skeleton height={38} /></div>)}</div>
         : !all.length ? <div className="panel"><Empty icon={MessageSquareQuote} title={t.emptyTitle} text={t.emptyText}>{canEdit && add}</Empty></div>
           : <>

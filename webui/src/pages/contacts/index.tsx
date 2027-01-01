@@ -65,7 +65,8 @@ export default function ContactsPage() {
   const [sort, setSortState] = useState<Sort>(() => SORTS.find((item) => item === localStorage.getItem('contacts-sort')) ?? SORTS[0])
   const setSort = (next: Sort) => { localStorage.setItem('contacts-sort', next); setSortState(next); setAt(0) }
   const segment = segments.data?.find((item) => item.key === tab)
-  const setFilters = (next: Filters) => { setFilterState(next); setAt(0) }
+  // A new filter also drops the selection: a tag must never go to people who are no longer in the list.
+  const setFilters = (next: Filters) => { setFilterState(next); setAt(0); setSelected(new Set()) }
   const settledQ = useDebounced(filters.q)
   const query = queryOf({ ...filters, q: settledQ })
   const page = useResource(`contacts:${JSON.stringify([query, sort, at])}`, (signal) => {
@@ -99,7 +100,7 @@ export default function ContactsPage() {
   const [naming, setNaming] = useState<{ segment?: Segment } | null>(null)
   const [exporting, setExporting] = useState(false)
 
-  const openTab = (next: Segment | null) => { setTab(next?.key ?? null); setFilters(next?.filters ?? {}); setSelected(new Set()) }
+  const openTab = (next: Segment | null) => { setTab(next?.key ?? null); setFilters(next?.filters ?? {}) }
   const updateSegment = async () => {
     if (!segment) return
     try {
@@ -130,7 +131,7 @@ export default function ContactsPage() {
       return ok ? null : id
     }, BULK_WIDTH)).filter((id) => id !== null)
     setBulk(null)
-    setSelected(new Set(failed))
+    setSelected((now) => new Set([...now].filter((id) => !ids.includes(id) || failed.includes(id))))
     if (failed.length) toast(t.bulkFailed(failed.length), 'danger')
     if (failed.length < ids.length) toast((present ? t.bulkAdded : t.bulkRemoved)(ids.length - failed.length, tag.name))
     if (refused) toast(t.bulkRefused(refused), 'danger')

@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: dmtrigger Instagram control API
-  version: 1.1.0
+  version: 1.1.1
   description: Single-account API. Field validation and lifecycle semantics are specified in the FlowSpec and MVP
     contract. All timestamps are Unix seconds. `x-required-scope` names the level a key needs for an operation (of
     `read`, `operator`, `write` and `admin` each includes the ones before it), and the key of an AI agent (scope

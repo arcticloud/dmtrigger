@@ -30,7 +30,7 @@ const M = messages({
     calendarNo: 'To show bookings in a calendar, the bot needs its public address. Add the line public_url to account.toml and restart the bot.',
     back: 'Settings', newTitle: 'New service', look: 'Your access key cannot change services', lookText: 'Ask the owner of the panel to do it.', missing: 'This service does not exist', missingText: 'It may have been deleted, or the link is wrong.',
     what: 'The service', whatText: 'People see its name in the list of their bookings.', title: 'Name', titleExample: 'Haircut', needTitle: 'Give the service a name.',
-    duration: 'How long it lasts', pause: 'Break afterwards', pauseHint: 'This time stays free after every visit.', seats: 'People at the same time', seatsHint: 'Leave 1 if you see people one by one.',
+    duration: 'How long it lasts', durationHint: 'From 10 minutes to 8 hours.', pause: 'Break afterwards', pauseHint: 'This time stays free after every visit.', seats: 'People at the same time', seatsHint: 'Leave 1 if you see people one by one.',
     when: 'When people can come', whenText: 'The bot offers only the free times inside these hours.', hours: 'Hours', same: 'Same as working hours', own: 'Own hours', sameNone: 'Your working hours are not set yet, so nothing would be free. Set them in the settings or give this service its own hours.', sameHint: 'If you change the working hours, the free times change too.', needDay: 'Open at least one day.',
     exceptions: 'Other days', exceptionsText: 'Holidays, a day off or a day with other hours.', addException: 'Add a date', date: 'Date', closed: 'Closed', open: 'Other hours', onDate: 'What happens on this date', removeException: 'Remove this date', needDate: 'Choose a date.', twice: 'This date is already in the list.',
     how: 'How people book', howText: 'Limits that keep the schedule comfortable for you.', notice: 'Not later than', noticeHint: 'Nobody can book a time that starts sooner than this.', ahead: 'Days ahead', aheadHint: 'How far ahead people can book, up to 60 days.',
@@ -53,7 +53,7 @@ const M = messages({
     calendarNo: 'Чтобы записи были видны в календаре, боту нужен публичный адрес. Добавьте в account.toml строку public_url и перезапустите бота.',
     back: 'Настройки', newTitle: 'Новая услуга', look: 'Ваш ключ доступа не позволяет менять услуги', lookText: 'Попросите об этом владельца панели.', missing: 'Такой услуги нет', missingText: 'Возможно, её удалили или в ссылке ошибка.',
     what: 'Услуга', whatText: 'Название люди видят в списке своих записей.', title: 'Название', titleExample: 'Стрижка', needTitle: 'Назовите услугу.',
-    duration: 'Сколько длится', pause: 'Перерыв после неё', pauseHint: 'Это время остаётся свободным после каждого визита.', seats: 'Сколько человек одновременно', seatsHint: 'Оставьте 1, если принимаете людей по одному.',
+    duration: 'Сколько длится', durationHint: 'От 10 минут до 8 часов.', pause: 'Перерыв после неё', pauseHint: 'Это время остаётся свободным после каждого визита.', seats: 'Сколько человек одновременно', seatsHint: 'Оставьте 1, если принимаете людей по одному.',
     when: 'Когда можно прийти', whenText: 'Бот предлагает только свободное время внутри этих часов.', hours: 'Часы', same: 'Как рабочие часы', own: 'Свои часы', sameNone: 'Рабочие часы ещё не заданы, поэтому свободного времени не будет. Задайте их в настройках или укажите для услуги свои часы.', sameHint: 'Если вы поменяете рабочие часы, свободное время тоже поменяется.', needDay: 'Откройте хотя бы один день.',
     exceptions: 'Особые дни', exceptionsText: 'Праздники, выходной или день с другими часами.', addException: 'Добавить дату', date: 'Дата', closed: 'Закрыто', open: 'Другие часы', onDate: 'Что будет в этот день', removeException: 'Убрать эту дату', needDate: 'Выберите дату.', twice: 'Эта дата уже есть в списке.',
     how: 'Как записываются', howText: 'Ограничения, с которыми вам удобно работать.', notice: 'Не позже чем за', noticeHint: 'Записаться на время, до которого осталось меньше, нельзя.', ahead: 'На сколько дней вперёд', aheadHint: 'Можно открыть запись не больше чем на 60 дней.',
@@ -253,7 +253,7 @@ function ServiceForm({ service, hours }: { service: BookingService | null; hours
         <Part title={t.what} text={t.whatText}>
           <Field label={t.title} error={tried && !draft.title.trim() ? t.needTitle : null}>{(props) => <Input {...props} value={draft.title} maxLength={60} placeholder={t.titleExample} autoFocus={!service} onChange={(event) => set({ title: event.target.value })} />}</Field>
           <div className="service__pair">
-            <Amount label={t.duration} value={draft.duration} min={10} max={480} units={[MINUTE, HOUR]} onChange={(duration) => set({ duration })} />
+            <Amount label={t.duration} value={draft.duration} min={10} max={480} units={[MINUTE, HOUR]} first={MINUTE} hint={t.durationHint} onChange={(duration) => set({ duration })} />
             <Amount label={t.pause} value={draft.break} min={0} max={240} units={[MINUTE, HOUR]} hint={t.pauseHint} onChange={(pause) => set({ break: pause })} />
           </div>
           <div className="service__pair"><Count label={t.seats} value={draft.seats} min={1} max={100} hint={t.seatsHint} onChange={(seats) => set({ seats })} /></div>
@@ -329,11 +329,11 @@ function Count({ label, hint, ...box }: { label: string; hint?: string; value: n
   return <Field label={label} hint={hint}>{(props) => <NumberBox {...props} {...box} />}</Field>
 }
 
-/** Minutes, shown in the largest unit that gives a whole number. */
-function Amount({ label, hint, value, min, max, units, onChange }: { label: string; hint?: string; value: number; min: number; max: number; units: number[]; onChange: (next: number) => void }) {
+/** Minutes, shown in the largest unit that gives a whole number, or in `first`. */
+function Amount({ label, hint, value, min, max, units, first, onChange }: { label: string; hint?: string; value: number; min: number; max: number; units: number[]; first?: number; onChange: (next: number) => void }) {
   const t = useMessages(M)
   const natural = [...units].reverse().find((size) => value > 0 && value % size === 0) ?? MINUTE
-  const [unit, setUnit] = useState(natural)
+  const [unit, setUnit] = useState(first ?? natural)
   useEffect(() => { if (value % unit) setUnit(natural) }, [value, unit, natural])
   const count = value % unit ? value : value / unit
   const name = (size: number) => (size === DAY ? t.days : size === HOUR ? t.hoursUnit : t.minutes)(count)

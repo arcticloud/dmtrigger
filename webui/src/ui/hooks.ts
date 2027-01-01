@@ -62,6 +62,14 @@ function readRaw(key: string): { keptBy?: Writer } | null {
 /** Undefined for no copy, and for a copy of a form that does not sign. */
 export const writerOf = (key: string) => readRaw(key)?.keptBy
 
+/** The kept copies whose key starts with `prefix`, by the rest of the key. */
+export const keptDrafts = <T>(prefix: string): [string, T][] =>
+  Object.keys(sessionStorage).flatMap((name) => {
+    const rest = name.slice(storageKey(prefix).length - ownName('').length, name.length - ownName('').length)
+    const kept = name === storageKey(prefix + rest) ? readKept<T>(prefix + rest) : undefined
+    return rest && kept !== undefined ? [[rest, kept] as [string, T]] : []
+  })
+
 /** The kept state itself, without the name of who kept it. */
 function readKept<T>(key: string): T | undefined {
   const kept = readRaw(key)

@@ -746,7 +746,7 @@ def handle(tools: Tools, message: Any) -> dict | None:
     if method == "initialize":
         asked = params.get("protocolVersion")
         result = {"protocolVersion": asked if asked in PROTOCOLS else PROTOCOLS[0], "capabilities": {"tools": {}},
-                  "serverInfo": {"name": "dmtrigger", "title": "DM Trigger", "version": "1.1.0"},
+                  "serverInfo": {"name": "dmtrigger", "title": "DM Trigger", "version": "1.1.1"},
                   "instructions": DRAFT_INSTRUCTIONS if _left_out(tools) else INSTRUCTIONS}
     elif method == "ping":
         result = {}

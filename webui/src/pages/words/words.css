@@ -145,6 +145,9 @@ textarea.input.words-area { min-height: 0; }
 .variants-list li[data-free] { grid-template-columns: 24px minmax(0, 1fr) auto; }
 .variants-list__n { padding-top: 9px; color: var(--text-3); font-size: 12.5px; text-align: right; }
 
+.words-begun { margin-bottom: 16px; }
+.words-begun__do { display: flex; flex: none; gap: 6px; }
+@media (max-width: 560px) { .words-begun__do { margin-left: 28px; } }
 @media (max-width: 380px) { .words .words-tools .segmented button { padding: 0 4px; gap: 4px; font-size: 12.5px; } }
 @media (max-width: 1180px) and (min-width: 761px) {
   .word-row { grid-template-columns: minmax(0, 1fr) 84px 84px 64px; }
