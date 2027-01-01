@@ -1,0 +1,58 @@
+[Unit]
+Description=DM Trigger profile
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# one e-mail sign-in in front of several accounts, docs/profile.md. Settings: deploy/profile.toml
+DynamicUser=yes
+# a fixed name, so that the command below writes the database as the same user
+User=dmtrigger-profile
+StateDirectory=dmtrigger-profile
+StateDirectoryMode=0700
+LoadCredential=panel_secret:/etc/dmtrigger-profile/secrets/panel_secret
+# an empty file when mail_url is empty
+LoadCredential=mail_key:/etc/dmtrigger-profile/secrets/mail_key
+ExecStart=/usr/bin/python3 -I /opt/dmtrigger/bin/dmtrigger-run profile --config /etc/dmtrigger-profile/profile.toml
+Restart=always
+RestartSec=5
+# The first owner of an account is added as root like this, in one line. Never run the command without systemd-run: the
+# database would then belong to root and the service could not open it.
+#   systemd-run --pipe --wait -p DynamicUser=yes -p User=dmtrigger-profile -p StateDirectory=dmtrigger-profile -p StateDirectoryMode=0700
+#     -p LoadCredential=panel_secret:/etc/dmtrigger-profile/secrets/panel_secret
+#     /usr/bin/python3 -I /opt/dmtrigger/bin/dmtrigger-run profile person EMAIL --account URL --role owner
+#     --config /etc/dmtrigger-profile/profile.toml
+
+# hardening
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+UMask=0077
+MemoryMax=256M
+# 64 connections, and the questions, letters and notices that go out
+TasksMax=512
+
+[Install]
+WantedBy=multi-user.target

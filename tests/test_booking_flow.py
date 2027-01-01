@@ -1078,7 +1078,7 @@ def test_the_api_and_the_agent_see_the_real_times(env):
                       {"event": {"type": "dm"}, "now": SUNDAY, "presses": ["day:2027-01-18"]})[1]["data"]
         assert talk(answer)[-1][1] == ["11:00", "12:00", "Another day"]
         agent = mcp.Tools(mcp.Api(call.url, call.token))
-        first = agent.simulate_flow("flow", event="dm")                                     # by the clock of today
+        first = agent.simulate_flow("flow", event="dm")["result"]                           # by the clock of today
         assert first["last_step"] in ("first", "no") and first["conversation"][0]["after_seconds"] == 0
     assert len(bookings(env)) == 1
 

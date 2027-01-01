@@ -49,7 +49,7 @@ export function ProfileSync({ sync, dry, empty, busy, onAgain }: { sync: Sync; d
   const t = useMessages(M)
   const format = useFormat()
   const text = (title: string, more?: string) => <><strong>{title}</strong>{more && <p className="muted">{more}</p>}</>
-  if (sync.status === 'applied' ? sync.dry_run : dry) return <Notice action={<a className="btn btn--secondary btn--s" href={href('settings')}>{t.dryLink}</a>}>{text(t.dry, t.dryText)}</Notice>
+  if (sync.status === 'applied' ? sync.dry_run : dry) return <Notice action={<a className="btn btn--secondary btn--s" href={href('settings', 'rehearsal')}>{t.dryLink}</a>}>{text(t.dry, t.dryText)}</Notice>
   if (sync.status === 'not_set') return <Notice>{text(t.none, t.noneText)}</Notice>
   if (sync.status === 'applied') return <Notice tone="ok">{text(empty ? t.cleared : t.done, sync.applied_at ? t.doneAt(format.dateTime(sync.applied_at)) : undefined)}</Notice>
   if (!sync.error) return <Notice>{text(t.sending, t.sendingText)}</Notice>
@@ -63,7 +63,7 @@ export function ProfileSync({ sync, dry, empty, busy, onAgain }: { sync: Sync; d
     <Notice tone={failed ? 'danger' : 'warn'}>
       {text(t[cause.title], `${t[cause.text]} ${then}`.trim())}
       {(cause.login || (failed && onAgain)) && <div className="notice__more settings__actions">
-        {cause.login && <a className="btn btn--secondary btn--s" href={href('settings')}>{t.settings}</a>}
+        {cause.login && <a className="btn btn--secondary btn--s" href={href('settings', 'account')}>{t.settings}</a>}
         {failed && onAgain && <Button size="s" busy={busy} onClick={onAgain}>{t.again}</Button>}
       </div>}
       {sync.meta_code !== null && <details className="more-info notice__more"><summary>{t.details}</summary><p>{t.code(sync.meta_code)}</p></details>}

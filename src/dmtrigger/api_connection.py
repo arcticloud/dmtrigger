@@ -28,7 +28,7 @@ def connection_routes(connection: Connection) -> tuple[Route, ...]:
                 return json_ok(action(req), headers=_NO_STORE)
             except ConnectError as exc:
                 raise APIError(exc.status, exc.code, exc.message) from None
-        return Route(method, path, scope, handler)
+        return Route(method, path, scope, handler, log="" if method == "GET" else "connection")
 
     def start(req: Request) -> dict:
         body = req.json() if req.body else {}

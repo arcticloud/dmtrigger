@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ReactFlowProvider } from '@xyflow/react'
 import {
-  ArrowLeft, Braces, Check, CircleAlert, CircleStop, CloudOff, Copy, Download, Ellipsis, FolderOpen, GitCompare, History, LoaderCircle, Lock, Monitor, Play, Trash2, Zap,
+  ArrowLeft, Braces, Check, CircleAlert, CircleStop, CloudOff, Copy, Download, Ellipsis, FolderOpen, GitCompare, History, LoaderCircle, Lock, Monitor, Play, ScanEye, Trash2, Zap,
 } from 'lucide-react'
 import { ApiError, call, request } from '../../client'
 import { useMessages } from '../../i18n'
@@ -10,7 +10,8 @@ import { useErrorText, useResource } from '../../lib/data'
 import { useRole } from '../../lib/role'
 import { go, href } from '../../lib/router'
 import type { Flow, FlowSpec, FlowStatsDetail, TriggerType, Version } from '../../types'
-import { Badge, Button, Dialog, Empty, IconButton, Menu, useFeedback, type MenuItem } from '../../ui'
+import { Badge, Button, Dialog, Empty, IconButton, Menu, Notice, useFeedback, type MenuItem } from '../../ui'
+import { useHeldEscape } from '../../ui/hooks'
 import { Canvas, Toolbar, type CanvasHandle, type Trace } from './canvas'
 import type { Problem } from './checks'
 import { HistoryDialog, JsonDialog } from './dialogs'
@@ -22,6 +23,7 @@ import { useNextPosts } from './nextpost'
 import { Phone } from './phone'
 import { StepPicker } from './picker'
 import { LinkNames, RegistryProvider, useRegistry } from './registry'
+import { ReviewDialog, W } from './review'
 import { Arrival, M as SHARE, useDownloadFlow, useOpenFlow } from './share'
 import { Sheet, StepSheet, type FormProps } from './sheet'
 import {
@@ -78,7 +80,17 @@ function Workspace({ loaded }: { loaded: Loaded }) {
   const [testing, setTesting] = useState(false)
   const [trace, setTrace] = useState<Trace | null>(null)
   const [numbers, setNumbers] = useState(() => localStorage.getItem('dmtrigger-flow-numbers') !== 'off')
-  const stats = useResource<FlowStatsDetail | null>(editor.live ? `stats:${editor.id}` : null, (signal) => {
+  const [reviewing, setReviewing] = useState(false)
+  // A draft taken from the server may not have the step or connector that these point at.
+  useEffect(() => { setSelection([]); setLine(null); setGrowing(null); setFresh(null); setTrigger(null) }, [editor.taken])
+  const w = useMessages(W)
+  /** The review shows what the server has, so what is on the screen is saved first. */
+  const review = async () => {
+    if (await editor.flush()) setReviewing(true)
+    else toast(t.saveFirst, 'danger')
+  }
+  const reviewed = () => { setReviewing(false); void editor.refresh().catch(() => {}) }
+  const stats = useResource<FlowStatsDetail | null>(editor.running ? `stats:${editor.id}` : null, (signal) => {
     const to = Math.floor(Date.now() / 1000)
     return call<FlowStatsDetail>(`/flows/${encodeURIComponent(editor.id)}/stats`, { query: { from: to - 7 * 86_400, to }, signal }).catch(() => null)
   })
@@ -216,7 +228,7 @@ function Workspace({ loaded }: { loaded: Loaded }) {
   }, [])
 
   const form: FormProps | null = single ? {
-    id: single, spec, first: firstAnswers(spec).has(single), fresh: fresh === single, live: !!editor.live, edit,
+    id: single, spec, first: firstAnswers(spec).has(single), fresh: fresh === single, live: editor.running, edit,
     set: (change, key) => edit((current) => current.nodes[single] ? setStep(current, single, change(current.nodes[single])) : current, key && `${single}:${key}`),
     lead: (slot, target) => target === '+' ? create('message', { source: single, slot }) : join(single, slot, target),
     grow: (slot, kind) => create(kind, { source: single, slot }),
@@ -231,12 +243,13 @@ function Workspace({ loaded }: { loaded: Loaded }) {
   }
   return (
     <LinkNames spec={spec}><div className="builder" data-narrow={narrow || undefined}>
-      <Header editor={editor} faults={problems} locked={locked} testing={testing} onTest={() => { setSelection([]); setLine(null); setTesting((value) => !value) }} onJump={jump} onImport={importSpec} viewed={viewed} onView={(version) => { setSelection([]); setTesting(false); setViewed(version) }} />
+      <Header editor={editor} faults={problems} locked={locked} testing={testing} onTest={() => { setSelection([]); setLine(null); setTesting((value) => !value) }} onJump={jump} onReview={() => void review()} onImport={importSpec} viewed={viewed} onView={(version) => { setSelection([]); setTesting(false); setViewed(version) }} />
       <div className="builder__stage">
-        <Canvas key={viewed ? `v${viewed.version}` : 'draft'} ref={canvas} spec={spec} selection={selection} onSelect={select} line={line} onSelectLine={setLine} onMove={onMove} onSettle={viewed ? ignore : onSettle} onJoin={join} onGrow={grow} onRefuse={() => toast(t.cantStart, 'danger')}
-          actions={actions} problems={problems} stats={numbers && !viewed ? stats.data ?? null : null} waiting={!!editor.live && !viewed && stats.data === undefined && stats.error === undefined} trace={testing ? trace : null} readOnly={readOnly} covered={covered}
+        <Canvas key={viewed ? `v${viewed.version}` : `draft${editor.taken}`} ref={canvas} spec={spec} selection={selection} onSelect={select} line={line} onSelectLine={setLine} onMove={onMove} onSettle={viewed ? ignore : onSettle} onJoin={join} onGrow={grow} onRefuse={() => toast(t.cantStart, 'danger')}
+          actions={actions} problems={problems} stats={numbers && !viewed ? stats.data ?? null : null} waiting={editor.running && !viewed && stats.data === undefined && stats.error === undefined} trace={testing ? trace : null} readOnly={readOnly} covered={covered}
           ghost={growing?.source && growing.at ? { source: growing.source, slot: growing.slot!, at: growing.at } : null} />
         {viewed && <div className="ribbon"><span>{t.previewing(viewed.version)}</span><Button size="s" variant="ghost" onClick={() => setViewed(null)}>{t.backToDraft}</Button>{canEdit && <Button size="s" onClick={() => { importSpec(viewed.spec); toast(t.restoredVersion(viewed.version)); setViewed(null) }}>{t.restore}</Button>}</div>}
+        {editor.agent && !viewed && !testing && !sheetOpen && <div className="ribbon ribbon--review"><span>{w.ribbon(editor.agent.name)}</span><Button size="s" variant="primary" icon={ScanEye} onClick={() => void review()}>{w.see}</Button></div>}
         {locked && !(narrow && testing) && <p className="ribbon ribbon--low">{canEdit ? <Monitor size={16} aria-hidden /> : <Lock size={16} aria-hidden />}{canEdit ? t.readOnly : t.lookOnly}</p>}
         {!(narrow && testing) && <Toolbar readOnly={readOnly} covered={covered} canUndo={editor.canUndo} canRedo={editor.canRedo} onUndo={undo} onRedo={redo} onTidy={() => canvas.current?.arrange()} onFit={() => canvas.current?.fit()}
           numbers={stats.data && !viewed ? numbers : null} onNumbers={() => { localStorage.setItem('dmtrigger-flow-numbers', numbers ? 'off' : 'on'); setNumbers(!numbers) }}
@@ -248,11 +261,12 @@ function Workspace({ loaded }: { loaded: Loaded }) {
           }} />}
         {sheetOpen && form && step && (step.type === 'start'
           ? <Sheet key={single} title={t.triggersTitle} icon={<KindIcon icon={Zap} color="--trigger" size={30} />} onClose={() => select([])}>
-            <TriggersForm nextPosts={nextPosts} triggers={spec.triggers} opened={trigger} onOpen={setTrigger} onAdd={addTrigger} onChange={(triggers, key) => edit((current) => ({ ...current, triggers }), key && `trigger:${key}`)} /></Sheet>
+            <TriggersForm nextPosts={nextPosts} triggers={spec.triggers} opened={trigger} onOpen={setTrigger} onAdd={addTrigger} onChange={(change, key) => edit((current) => { const triggers = change(current.triggers); return triggers === current.triggers ? current : { ...current, triggers } }, key && `trigger:${key}`)} /></Sheet>
           : <StepSheet key={single} form={form} step={step} problems={problems.filter((problem) => problem.step === single)} onClose={() => select([])} onDuplicate={() => duplicate([single!])} onRemove={() => remove([single!])} onFix={(problem) => problem.fix && edit(problem.fix.apply)} />)}
         {testing && <Phone spec={spec} nextPosts={nextPosts} problems={editor.problems} onClose={() => setTesting(false)} onTrace={setTrace} covers={narrow} />}
       </div>
       <Arrival id={editor.id} />
+      {reviewing && <ReviewDialog id={editor.id} onClose={reviewed} onEdit={reviewed} onPublished={(version) => { editor.published(version); reviewed() }} />}
       {growing && <StepPicker box={growing.box} hide={HIDDEN(spec, growing)} onClose={() => setGrowing(null)} onPick={(kind) => create(kind, growing)} />}
     </div></LinkNames>
   )
@@ -260,10 +274,11 @@ function Workspace({ loaded }: { loaded: Loaded }) {
 const NONE: Problem[] = []
 const ignore = () => {}
 /** A jump in the middle of a line would cut off everything after it. */
-const HIDDEN = (spec: FlowSpec, { source, slot }: Growing): NewStep[] => source && linksOf(spec.nodes[source]).find((link) => link.slot === slot)?.target ? ['goto', 'public'] : []
+export const HIDDEN = (spec: FlowSpec, { source, slot }: Growing): NewStep[] =>
+  source && spec.nodes[source] && linksOf(spec.nodes[source]).find((link) => link.slot === slot)?.target ? ['goto', 'public'] : []
 
-function Header({ editor, faults, locked, testing, onTest, onJump, onImport, viewed, onView }: {
-  editor: Editor; /** Shown to the person; publishing checks all of them. */ faults: Problem[]; /** Nothing can be changed here. */ locked: boolean; testing: boolean; onTest: () => void; onJump: (problem: Problem) => void; onImport: (spec: FlowSpec) => void; viewed: Version | null; onView: (version: Version | null) => void
+function Header({ editor, faults, locked, testing, onTest, onJump, onReview, onImport, viewed, onView }: {
+  editor: Editor; /** Shown to the person; publishing checks all of them. */ faults: Problem[]; /** Nothing can be changed here. */ locked: boolean; testing: boolean; onTest: () => void; onJump: (problem: Problem) => void; onReview: () => void; onImport: (spec: FlowSpec) => void; viewed: Version | null; onView: (version: Version | null) => void
 }) {
   const t = useMessages(M)
   const { toast, confirm } = useFeedback()
@@ -277,12 +292,26 @@ function Header({ editor, faults, locked, testing, onTest, onJump, onImport, vie
   const file = useOpenFlow()
   const { spec, problems, save, live, changed } = editor
   const tight = useWidth() < 480
+  const w = useMessages(W)
+  /** The choice of the conflict window that is being carried out, and what came in its way. */
+  const [resolving, setResolving] = useState<boolean | null>(null)
+  const [unresolved, setUnresolved] = useState<string | null>(null)
+  useHeldEscape(resolving !== null)
+  const closeConflict = () => { setDialog(null); setUnresolved(null) }
+  const resolve = async (mine: boolean) => {
+    setResolving(mine); setUnresolved(null)
+    try { if (await editor.resolve(mine)) closeConflict(); else setUnresolved(t.notResolved) } catch (error) { setUnresolved(errorText(error)) }
+    setResolving(null)
+  }
   const publish = async () => {
+    // A draft of an agent is published from its review only, which also says what is unfinished.
+    if (editor.agent) { onReview(); return }
     if (problems.length) { toast(t.fixFirst, 'danger'); onJump(problems[0]); return }
     setBusy(true)
     try {
       const result = await editor.publish()
-      toast(result === 'live' ? t.isLive : result === 'unsaved' ? t.saveFirst : t.fixFirst, result === 'live' ? 'ok' : 'danger')
+      if (result === 'review') onReview()
+      else toast(result === 'live' ? t.isLive : result === 'unsaved' ? t.saveFirst : result === 'moved' ? w.moved : result === 'edited' ? t.editedMeanwhile : t.fixFirst, result === 'live' ? 'ok' : 'danger')
     } catch (error) { toast(errorText(error), 'danger') } finally { setBusy(false) }
   }
   const stop = async () => {
@@ -303,7 +332,7 @@ function Header({ editor, faults, locked, testing, onTest, onJump, onImport, vie
     { label: share.download, icon: Download, onSelect: () => void download() },
     ...(canEdit ? [{ label: share.open, icon: FolderOpen, onSelect: file.pick }] : []),
     ...(locked ? [] : [{ label: t.editJson, icon: Braces, onSelect: () => setDialog('json') }]),
-    ...(canEdit && live ? [{ label: t.stop, icon: CircleStop, onSelect: () => void stop() }] : []),
+    ...(canEdit && editor.running ? [{ label: t.stop, icon: CircleStop, onSelect: () => void stop() }] : []),
     ...(canEdit ? [{ label: t.remove, icon: Trash2, danger: true, onSelect: () => void remove() }] : []),
   ]
   const saving = { saved: [t.saved, Check], dirty: [t.unsaved, null], saving: [t.saving, LoaderCircle], offline: [t.offline, CloudOff], conflict: [t.conflict, GitCompare], refused: [t.refused, CircleAlert] } as const
@@ -317,7 +346,7 @@ function Header({ editor, faults, locked, testing, onTest, onJump, onImport, vie
           onChange={(event) => { const name = event.target.value; editor.edit((current) => ({ ...current, name }), 'name') }} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} />
       </div>
       <div className="top__state">
-        {live ? <Badge tone="ok">{t.live}</Badge> : <Badge>{editor.stopped ? t.stopped : t.draft}</Badge>}
+        {editor.running ? <Badge tone="ok">{t.live}</Badge> : <Badge>{editor.stopped ? t.stopped : t.draft}</Badge>}
         {!locked && (save === 'conflict' ? <button type="button" className="top__save" data-tone="danger" onClick={() => setDialog('conflict')}><GitCompare size={14} aria-hidden />{saveText}</button>
           : <span className="top__save" data-state={save} data-tone={save === 'refused' || save === 'offline' ? 'danger' : undefined}>{SaveIcon && <SaveIcon size={14} className={save === 'saving' ? 'spin' : undefined} aria-hidden />}{live && changed && save === 'saved' ? `${saveText}. ${t.changesWaiting}` : saveText}</span>)}
       </div>
@@ -326,16 +355,31 @@ function Header({ editor, faults, locked, testing, onTest, onJump, onImport, vie
           <Menu items={faults.map((problem, index) => ({ label: `${index + 1}. ${problem.text}`, onSelect: () => onJump(problem) }))}
             trigger={(props) => <button type="button" className="btn top__faults" {...props} onClick={(event) => { onJump(faults[0]); if (faults.length > 1) props.onClick(event) }}><CircleAlert size={16} aria-hidden />{t.toFix(faults.length)}</button>} />)}
         {tight ? <IconButton label={t.test} icon={Play} aria-pressed={testing} onClick={onTest} /> : <Button icon={Play} onClick={onTest} aria-pressed={testing}>{t.test}</Button>}
-        {!locked && !viewed && <Button variant="primary" busy={busy} disabled={!!live && !changed} onClick={() => void publish()}>{busy ? t.publishing : live && !changed ? t.published : t.publish}</Button>}
+        {!locked && !viewed && <Button variant="primary" busy={busy} disabled={!!live && !changed && !editor.agent} onClick={() => void publish()}>{busy ? t.publishing : live && !changed && !editor.agent ? t.published : t.publish}</Button>}
         <Menu items={items} trigger={(props) => <IconButton label={t.more} icon={Ellipsis} {...props} />} />
       </div>
       {file.input}
       <HistoryDialog open={dialog === 'history'} onClose={() => setDialog(null)} versions={editor.versions} live={live?.version ?? null} canRestore={!locked} onLook={(version) => { setDialog(null); onView(version) }} onRestore={(version) => { setDialog(null); onView(null); onImport(version.spec); toast(t.restoredVersion(version.version)) }} />
-      <JsonDialog open={dialog === 'json'} onClose={() => setDialog(null)} spec={spec} onApply={(next) => { onImport(next); setDialog(null) }} />
-      <Dialog open={dialog === 'conflict'} onClose={() => setDialog(null)} title={t.conflictTitle} footer={<><Button onClick={() => { setDialog(null); void editor.resolve(false) }}>{t.takeTheirs}</Button><Button variant="primary" onClick={() => { setDialog(null); void editor.resolve(true) }}>{t.keepMine}</Button></>}>
-        <p className="muted">{t.conflictText}</p></Dialog>
+      <JsonDialog open={dialog === 'json'} onClose={() => setDialog(null)} spec={spec} taken={editor.taken} onApply={(next) => { onImport(next); setDialog(null) }} />
+      <ConflictFrame open={dialog === 'conflict'} labels={{ title: t.conflictTitle, text: t.conflictText, mine: t.keepMine, theirs: t.takeTheirs }}
+        busy={resolving === null ? null : resolving ? 'mine' : 'theirs'} failure={unresolved} onClose={closeConflict} onResolve={(mine) => void resolve(mine)} />
       {editor.restored && <Restored />}
     </header>
+  )
+}
+/** Stays until the choice is carried out: what is done under it meanwhile would be at stake. */
+export function ConflictFrame({ open, labels, busy, failure, onClose, onResolve }: {
+  open: boolean; labels: { title: string; text: string; mine: string; theirs: string }; busy: 'mine' | 'theirs' | null
+  failure: string | null; onClose: () => void; onResolve: (mine: boolean) => void
+}) {
+  return (
+    <Dialog open={open} onClose={() => { if (!busy) onClose() }} title={labels.title} footer={<>
+      <Button busy={busy === 'theirs'} disabled={!!busy} onClick={() => onResolve(false)}>{labels.theirs}</Button>
+      <Button variant="primary" busy={busy === 'mine'} disabled={!!busy} onClick={() => onResolve(true)}>{labels.mine}</Button>
+    </>}>
+      <p className="muted">{labels.text}</p>
+      {failure !== null && <Notice tone="danger">{failure}</Notice>}
+    </Dialog>
   )
 }
 /** Says once that unsaved work came back. */

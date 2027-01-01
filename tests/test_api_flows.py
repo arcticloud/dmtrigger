@@ -19,6 +19,7 @@ from dmtrigger.api_flows import (
     flow_routes,
 )
 from dmtrigger.api_tokens import create_token, revoke_token
+from dmtrigger.flow_defs import RESERVED_IDS
 from dmtrigger.flow_spec import ValidationError, parse_spec
 from dmtrigger.store import Store
 
@@ -154,7 +155,8 @@ def make_doc(*, flow_id="gaid", name="Guide", text="Hello {{contact.username}}")
             "greet": {
                 "type": "message",
                 "next": "end",
-                "blocks": [{"type": "text", "text": text}],
+                "blocks": [{"type": "text", "text": text}, {"type": "buttons", "buttons": [
+                    {"id": "ok", "type": "postback", "title": "OK", "next": "end"}]}],
                 "ui": {"x": 260.5, "y": -10},
             },
             "end": {"type": "end"},
@@ -175,6 +177,8 @@ def test_route_table_exposes_exact_flow_routes():
         ("GET", STATS_PATH, "read"),
         ("GET", "/api/v1/flows/{flow_id}/variants/{node_id}", "read"),
         ("GET", VERSIONS_PATH, "read"),
+        ("GET", "/api/v1/flows/{flow_id}/review", "read"),
+        ("GET", "/api/v1/flows/{flow_id}/check", "read"),
         ("POST", PUBLISH_PATH, "write"),
         ("POST", "/api/v1/flows/{flow_id}/stop", "write"),
         ("POST", "/api/v1/flows/{flow_id}/simulate", "read"),
@@ -189,6 +193,9 @@ def test_route_table_exposes_exact_flow_routes():
         "/api/v1/flows/{flow_id}/publish",
     )
     assert routes == flow_routes()
+    assert {(r.method, r.path.removeprefix(FLOWS_PATH), r.log) for r in routes if r.log} == {
+        ("POST", "", "flow.save"), ("PUT", "/{flow_id}", "flow.save"), ("DELETE", "/{flow_id}", "flow.delete"),
+        ("POST", "/{flow_id}/publish", "flow.publish"), ("POST", "/{flow_id}/stop", "flow.stop")}
 
 
 def test_cli_mounts_flow_routes_without_touching_other_control_routes():
@@ -223,6 +230,7 @@ def test_loopback_create_get_edit_publish_history_delete(db):
             "created_at",
             "updated_at",
             "next_media",
+            "agent",
         ]
         assert created == {
             "id": "gaid",
@@ -235,6 +243,7 @@ def test_loopback_create_get_edit_publish_history_delete(db):
             "created_at": 1000.0,
             "updated_at": 1000.0,
             "next_media": [],
+            "agent": None,
         }
         status, headers, data = request(
             port, "GET", FLOWS_PATH + "/gaid", headers=auth(writer)
@@ -244,7 +253,7 @@ def test_loopback_create_get_edit_publish_history_delete(db):
             port, "GET", FLOWS_PATH, headers=auth(writer)
         )
         no_stats = {"runs": 0, "delivered": 0, "clicks": 0, "errors": 0}
-        assert api_ok(status, headers, data) == [{**created, "stats": no_stats}]
+        assert api_ok(status, headers, data) == [{**created, "live_triggers": [], "stats": no_stats}]
         status, headers, data = request(
             port, "GET", FLOWS_PATH + "/gaid/versions", headers=auth(writer)
         )
@@ -290,6 +299,7 @@ def test_loopback_create_get_edit_publish_history_delete(db):
             "created_at": 1000.0,
             "updated_at": 1020.0,
             "next_media": [],
+            "agent": None,
         }
         status, headers, data = request(
             port, "GET", FLOWS_PATH + "/gaid/versions", headers=auth(writer)
@@ -366,6 +376,7 @@ def test_loopback_create_get_edit_publish_history_delete(db):
             "created_at": 1000.0,
             "updated_at": 1040.0,
             "next_media": [],
+            "agent": None,
         }
 
         # Deterministic list order and bounded pagination, excluding deleted rows.
@@ -910,3 +921,55 @@ def test_bad_template_requests_are_explained(db, target, payload, status, code):
     with running(db) as (port, _):
         assert_error(*json_request(port, "POST", f"/api/v1/flow-templates/{target}", tok=tok, payload=payload), status, code, details=None)
         assert_error(*json_request(port, "GET", "/api/v1/flow-templates?lang=de", tok=tok), 422, "invalid_flow", details=None)
+
+
+def made_earlier(db, port, writer, flow_id):
+    """A published flow under an id that only an earlier version could give it."""
+    status, headers, data = json_request(port, "POST", FLOWS_PATH, tok=writer, payload=make_doc(flow_id="gaid"))
+    api_ok(status, headers, data, 201)
+    api_ok(*request(port, "POST", PUBLISH_PATH.format(flow_id="gaid"), headers=auth(writer)), 201)
+    with db.tx() as c:
+        c.execute("PRAGMA defer_foreign_keys = ON")         # the version points at the id that changes
+        c.execute("UPDATE flow_defs SET id = ?, draft = json_set(draft, '$.id', ?)", (flow_id, flow_id))
+        c.execute("UPDATE flow_versions SET flow_id = ?, spec = json_set(spec, '$.id', ?)", (flow_id, flow_id))
+
+
+@pytest.mark.parametrize("flow_id", sorted(RESERVED_IDS))
+def test_a_flow_with_a_reserved_id_is_opened_edited_and_deleted(db, flow_id):
+    writer, reader = token(db, "writer", ("write",)), token(db, "reader", ("read",))
+    agent = token(db, "helper", ("draft",))
+    path = FLOW_PATH.format(flow_id=flow_id)
+    with running(db, routes=cli._control_routes()) as (port, _):
+        made_earlier(db, port, writer, flow_id)
+        for key in (writer, reader, agent):
+            assert api_ok(*request(port, "GET", path, headers=auth(key)))["id"] == flow_id
+        edited = {**make_doc(flow_id=flow_id, name="Edited"), "variables": {}}      # nothing hidden from agents
+        for method, payload in (("PUT", edited), ("DELETE", _MISSING)):
+            assert_error(*json_request(port, method, path, tok=reader, payload=payload), 403, "forbidden")
+        assert_error(*request(port, "DELETE", path, headers=auth(agent)), 403, "forbidden")
+        # an agent has to name the draft it has read, as on any other flow
+        assert_error(*json_request(port, "PUT", path, tok=agent, payload=edited), 428, "revision_required")
+        saved = api_ok(*json_request(port, "PUT", path, tok=writer, payload=edited))
+        assert (saved["id"], saved["name"]) == (flow_id, "Edited")
+        status, headers, data = request(
+            port, "PUT", path, headers={**auth(agent), "If-Match": saved["revision"]}, body=json.dumps(edited).encode())
+        assert api_ok(status, headers, data)["id"] == flow_id
+        status, headers, data = request(port, "PATCH", path, headers=auth(writer))
+        assert_error(status, headers, data, 405, "method_not_allowed")
+        assert headers["allow"] == "DELETE, GET, POST, PUT"
+        assert api_ok(*request(port, "DELETE", path, headers=auth(writer))) == {"deleted": True}
+        assert_error(*request(port, "GET", path, headers=auth(writer)), 404, "not_found")
+    assert [(row["action"], row["object"]) for row in db.q(
+        "SELECT action, object FROM audit WHERE action = 'flow.delete'")] == [("flow.delete", flow_id)]
+
+
+@pytest.mark.parametrize("flow_id", sorted(RESERVED_IDS))
+def test_put_does_not_create_a_flow_with_a_reserved_id(db, flow_id):
+    writer = token(db, "writer", ("write",))
+    with running(db, routes=cli._control_routes()) as (port, _):
+        doc = make_doc(flow_id=flow_id)
+        assert_error(*json_request(port, "PUT", FLOW_PATH.format(flow_id=flow_id), tok=writer, payload=doc),
+                     404, "not_found")
+        assert_error(*json_request(port, "POST", FLOWS_PATH, tok=writer, payload=doc), 422, "invalid_flow",
+                     details=[])
+    assert db.q("SELECT id FROM flow_defs") == []

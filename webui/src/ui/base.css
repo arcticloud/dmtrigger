@@ -27,14 +27,19 @@ a { color: inherit; }
 .rail__item:hover { color: var(--text); background: var(--surface); }
 .rail__item[aria-current='page'] { color: var(--text); background: var(--surface-2); }
 .rail__dot { position: absolute; top: 6px; right: 16px; min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--question); color: #1a0d07; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; }
+.rail__more { display: none; }
 .rail__space { flex: 1; min-height: 12px; }
-.switcher { flex: none; margin-bottom: 8px; color: var(--text); }
+.switcher { flex: none; padding-inline: 0; margin-bottom: 8px; color: var(--text); }
 .switcher__name { display: -webkit-box; width: 100%; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.2; overflow-wrap: anywhere; text-align: center; }
-.switcher__kind { display: flex; align-items: center; gap: 2px; color: var(--text-3); font-size: 10px; }
+.switcher__kind { display: flex; align-items: center; gap: 1px; color: var(--text-3); font-size: 11px; }
 .switcher__row > span:nth-child(2) { flex: 1; min-width: 0; display: grid; }
-.switcher__row strong { font-weight: 550; }
+.switcher__row strong { font-weight: 550; overflow-wrap: anywhere; }
 .switcher__row small { color: var(--text-2); font-size: 12px; }
 .switcher__row[aria-current] { background: none; }
+.switcher__ghost { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border: 1px dashed var(--text-3); border-radius: 50%; color: var(--text-2); }
+.switcher__row[data-waits]:hover { background: none; }
+.switcher__add { margin-top: 4px; text-decoration: none; }
+.switcher__form { display: grid; gap: 18px; }
 .switcher__note { margin: 6px 4px 0; padding: 8px 6px 4px; border-top: 1px solid var(--line); color: var(--text-2); font-size: 13px; }
 .main { min-width: 0; height: 100dvh; overflow: auto; }
 
@@ -83,9 +88,10 @@ select.input { appearance: none; padding-right: 34px; background-image: url("dat
 .switch[aria-checked='true'] .switch__track::after { translate: 14px 0; background: #fff; }
 
 .segmented { display: inline-flex; padding: 3px; gap: 2px; border-radius: 11px; background: var(--surface-2); }
+:root[data-theme='light'] .segmented { background: var(--surface-3); }
 .segmented button { height: 30px; padding: 0 12px; border: 0; border-radius: 8px; background: none; color: var(--text-2); font-size: 13px; font-weight: 550; white-space: nowrap; transition: background .15s, color .15s; }
 .segmented button:hover { color: var(--text); }
-.segmented button[aria-pressed='true'] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-1); }
+.segmented button[aria-pressed='true'] { background: var(--selected); color: var(--text); box-shadow: var(--shadow-1); }
 
 .badge { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 7px; background: var(--surface-2); color: var(--text-2); font-size: 12px; font-weight: 550; white-space: nowrap; }
 .badge[data-tone] { background: color-mix(in srgb, var(--tone) 15%, transparent); color: var(--tone); }
@@ -108,7 +114,8 @@ select.input { appearance: none; padding-right: 34px; background-image: url("dat
 .table tbody tr[data-clickable]:hover { background: var(--surface-2); }
 .table .right { text-align: right; }
 
-.avatar { display: grid; place-items: center; flex: none; border-radius: 50%; font-weight: 600; color: #16171a; user-select: none; }
+.avatar { position: relative; overflow: hidden; display: grid; place-items: center; flex: none; border-radius: 50%; font-weight: 600; color: #16171a; user-select: none; }
+.avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .person { display: flex; align-items: center; gap: 11px; min-width: 0; }
 .person__name { font-weight: 550; }
 
@@ -161,14 +168,25 @@ dialog.dialog::backdrop { background: rgb(8 9 11 / .6); }
 
 @media (max-width: 760px) {
   .shell { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; }
-  .rail { order: 2; flex-direction: row; justify-content: flex-start; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); border-right: 0; border-top: 1px solid var(--line); overflow-x: auto; }
-  .rail__mark, .rail__space { display: none; }
-  .rail__item { min-width: 68px; }
-  .switcher { width: 84px; margin: 0; }
+  /* Everything is in the bar or under "More": nothing hides behind a swipe. */
+  .rail { order: 2; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: center; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); border-right: 0; border-top: 1px solid var(--line); overflow: visible; }
+  .rail__mark, .rail__space, .rail__item--wide { display: none; }
+  .rail__item { min-width: 0; padding-inline: 0; }
+  .rail__dot { right: calc(50% - 20px); }
+  .rail__more { display: grid; }
+  .rail .menu__item { min-height: 44px; text-decoration: none; }
+  .rail .menu__item[aria-current='page'] { background: var(--surface-2); }
+  .switcher { margin: 0; }
+  .switcher__kind svg { display: none; }
   .switcher__name { display: block; white-space: nowrap; text-overflow: ellipsis; }
   .main { height: auto; min-height: 0; }
   .page { padding: 22px 16px 40px; }
   .page-head h1 { font-size: 24px; }
+  /* One button stands beside the title, the sentence goes under both. */
+  .page-head:has(> .page-head__actions > .btn:only-of-type):not(:has(.segmented)), .page-head:has(> .page-head__actions > .page-head__extra) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; margin-bottom: 20px; }
+  .page-head:has(> .page-head__actions > .btn:only-of-type):not(:has(.segmented)) > div:first-child, .page-head:has(> .page-head__actions > .page-head__extra) > div:first-child { display: contents; }
+  .page-head:has(> .page-head__actions > .btn:only-of-type):not(:has(.segmented)) p, .page-head:has(> .page-head__actions > .page-head__extra) p { grid-area: 2 / 1 / 3 / 3; margin: 0; }
+  .page-head__extra { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }

@@ -39,7 +39,7 @@ FlowSpec is an Instagram-only JSON document. It contains the graph, triggers and
 | `message` | Required `blocks`; optional `channel` (only `instagram`), `delivery` (`auto` by default, `comment_reply` for an explicit public reply), `next` and `when:{source}` (`comment` or `dm`). Missing `next` ends the graph when there is no applicable postback branch. |
 | `condition` | Ordered `branches:[{when,next}]` and required `else`. First true predicate wins. |
 | `randomizer` | `variants:[{weight,next}]`, with positive integer weights, at least one choice and total weight ≤ 1,000,000. |
-| `delay` | Exactly one of integer `seconds` (0–604800) or `until` (RFC 3339 UTC); required `next`. With `seconds_max` the pause has a random length between `seconds` and `seconds_max`. A past `until` is due immediately. |
+| `delay` | Exactly one of integer `seconds` (0–604800) or `until` (RFC 3339 UTC); required `next`. With `seconds_max` the pause has a random length between `seconds` and `seconds_max`. A past `until` is due immediately. A DM after a pause of 15 minutes or more waits in the queue behind the answers to people who have just written, commented or pressed a button, and with `messages_per_hour` it leaves the last sixth of the hour to them. It is dropped when it could not leave within an hour; the run then ends as `cancelled` with the error `follow_up_dropped`. |
 | `action` | Ordered `actions` (1–20) and required `next`. |
 | `goto` | Required `target` in the same graph. Use `start_flow` to call another graph. |
 | `question` | Required `text`, `save_to`, `format` and `next`; optional `retry_text`, `max_retries` (0–5, default 2), `timeout_s` (60–86400, default 82800) and `else`. See Questions. |
@@ -68,7 +68,7 @@ These three blocks exist only in a DM, never in a public reply. Quick replies an
 
 An image is a separate Graph call with its own `send_dm` job (`run:<id>:image:<step>`) and its own line in the inbox. The text is queued by the final outcome of the image, so it cannot overtake it, and it is sent even when the image failed, expired or stayed unconfirmed. A delivered image adds no `message_delivered` event of its own; a lost one is counted as an error.
 
-**`first_reply`.** The first answer to a comment is a private reply: text with one postback button. When the document has a `comment_keyword` or `live_comment` trigger, the validator walks everything reachable before any press and rejects an `image`, `quick_replies` or `cards` message and a `question`, `ai_answer` or `booking` there. Public replies and messages with `when:{source:"dm"}` are not that first answer, so the walk continues behind them. The error message starts with `first_reply:`.
+**`first_reply`.** The first answer to a comment is a private reply: text with one postback button. When the document has a `comment_keyword` or `live_comment` trigger, the validator walks everything reachable before any press and rejects a message without exactly one postback button, an `image`, `quick_replies` or `cards` message and a `question`, `ai_answer` or `booking` there. Public replies and messages with `when:{source:"dm"}` are not that first answer, so the walk continues behind them. The error message starts with `first_reply:`.
 
 ### Questions
 

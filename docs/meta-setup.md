@@ -248,6 +248,7 @@ then accepts both. With the systemd unit in `deploy/`, also add
 | `track_links` | `true` counts how many people open the links on the buttons of your flows. The button then leads to `<public_url>/r/...`, which sends the person on to your address. Needs `public_url`, and the web server has to pass this path to port 8701 as well. Off by default. See "Counted links" below. |
 | `retention_days` | Messages and personal events older than this are removed. Default 365, 0 keeps them. See `PRIVACY.md`. |
 | `[limits]` `private_replies_per_hour`, `private_replies_max_per_hour` | Highest number of first messages to commenters per hour (90). With the second setting, up to 750, the number climbs in steps after each full hour without a refusal, and goes one step back for a day when Meta refuses. |
+| `[limits]` `messages_per_hour` | Highest number of private messages per hour. First messages to commenters and all other DMs are counted together, and public replies under comments are not counted. 0, the default, switches it off. When it is on, a sixth of the number (at least 1, and nothing when the number is 1) is kept for people who have already pressed a button or written to you, the newest first message to a commenter goes out first, and a rate limit refusal of a message pauses only the messages, so public replies keep going. The bot also reads how full Meta says the quota of the app is: from 70 percent only the people who have pressed or written get messages, from 85 percent nobody does, and every five minutes one message checks again. Meta counts the whole app, so accounts that share one app also share this limit. |
 | `[limits]` `dms_per_hour`, `campaign_dms_per_hour` | Highest number of DMs per hour for answers (600) and for broadcasts and sequences (200). 0 means no limit. |
 | `[limits]` `hide_comments_per_hour` | Highest number of spam comments hidden per hour (60). 0 means no limit. |
 | `[ai]` | The model for the flow step "AI answer". Without this table the step is off. See [ai-answers.md](ai-answers.md). |
@@ -257,6 +258,13 @@ then accepts both. With the systemd unit in `deploy/`, also add
 Every account runs as its own service, with its own `account.toml`, database, ports and keys. If one of them stops, the
 others go on. The panels can still know about each other: then the name of the account at the top of the menu becomes a
 switcher, and one key opens all of them. This works for every messenger.
+
+The accounts may belong to different Meta apps, or share one:
+
+- **An app for each account.** Go through steps 2 to 9 again for the second account. Its `account.toml` gets the `app_id`,
+  `config_id` and app secret of its own app. The accounts then have nothing in common at Meta.
+- **One app for several of your accounts.** Meta sends the comments and messages of all accounts of an app to one address, and
+  every service here answers for one account only. This needs a router in front of the services, see [router.md](router.md).
 
 1. Set up the second account as a separate service on the same server. It needs its own `name`, `listen_port` and
    `[control]` `port`, for example 8711 and 8712. With Docker, use a second copy of this folder under
@@ -273,6 +281,10 @@ switcher, and one key opens all of them. This works for every messenger.
        {name = "Shop in Telegram", url = "http://127.0.0.1:8712"},
    ]
    ```
+
+   If you set up accounts for other people, add the line `add_accounts = true` under `[panel]`. An owner whose key works in
+   all accounts then sees "Add an account" in the switcher. It only writes the username down: `GET /api/v1/accounts` lists it
+   in `wanted` until you have added the account to this list.
 
    `panel_url` belongs above the first line in square brackets. An address starts with `https://`. Only an address on
    your own computer, as with an SSH tunnel, may start with `http://`. With a tunnel, open one port per account:
@@ -295,15 +307,17 @@ switcher, and one key opens all of them. This works for every messenger.
    ```
 
    Sign in with this key. The switcher now takes you to the other accounts without asking for a key. For other people you
-   can now create such keys in the panel: **Settings > Access keys**, the box **Works in all accounts**. The box appears
-   only for those who have signed in with such a key themselves.
+   can now create such keys in the panel: **Settings > Access keys > Create a key**, the question **In which accounts does it
+   work?** It appears only for those who have signed in with such a key themselves. **Chosen accounts** makes a key that opens
+   only the accounts you tick and does not show the others.
+5. An AI agent reaches all these accounts through one connection. [agents.md](agents.md) describes how to connect it.
 
 Without step 3, or with a key that does not have this mark, the switcher still shows the other accounts, but each one
 asks for its own key.
 
 What you should know about such a key:
 
-- In the other account you have the same role as here. You stay signed in there for at most 12 hours, and the list of
+- In the other account you have the same role as here, and a key for chosen accounts stays limited to them. You stay signed in there for at most 12 hours, and the list of
   keys shows it as "signed in from" with the name of the account you came from. It can be closed there at any time.
 - Closing the key also ends what it has opened in the other accounts. Their servers are told directly, at the addresses in
   the list. If one of them does not answer, the panel names it and says until when somebody can stay signed in there. You

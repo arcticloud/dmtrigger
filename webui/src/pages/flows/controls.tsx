@@ -99,19 +99,30 @@ export function FieldKind({ value, onChange }: { value: FieldRecord['type']; onC
   )
 }
 
+/** `value` with the words of `text` added: `value` itself when none is new, null when one of them is not accepted. */
+export function withChips(value: string[], text: string, accept?: RegExp, split = /[,;\n]/): string[] | null {
+  const words = text.split(split).map((word) => word.trim()).filter(Boolean)
+  if (accept && !words.every((word) => accept.test(word))) return null
+  const fresh = words.filter((word) => !value.some((item) => accept ? item === word : item.toLowerCase() === word.toLowerCase()))
+  return fresh.length ? [...value, ...new Set(fresh)] : value
+}
+
 /** Words as chips. A half-typed word is kept when the person clicks away. */
-export function Chips({ label, value, onChange, hint, placeholder, error, autoFocus, accept, wrong }: {
+export function Chips({ label, value, onChange, hint, placeholder, error, autoFocus, accept, wrong, split, pending, onPending }: {
   /** `accept`: only such values, and then capital letters matter. `wrong` says what is wrong with the others. */
-  accept?: RegExp; wrong?: string
+  accept?: RegExp; wrong?: string; split?: RegExp
+  /** For a form that must know what still stands in the field: it is told of every change and holds the text. */
+  pending?: string; onPending?: (text: string) => void
   label: string; value: string[]; onChange: (next: string[]) => void; hint?: string; placeholder?: string; error?: string | null; autoFocus?: boolean
 }) {
-  const [draft, setDraft] = useState('')
+  const [own, setOwn] = useState('')
   const [bad, setBad] = useState(false)
+  const draft = pending ?? own
+  const setDraft = (text: string) => { setOwn(text); onPending?.(text) }
   const commit = (text: string) => {
-    const words = text.split(/[,;\n]/).map((word) => word.trim()).filter(Boolean)
-    if (accept && !words.every((word) => accept.test(word))) { setDraft(text); setBad(true); return }
-    const fresh = words.filter((word) => !value.some((item) => accept ? item === word : item.toLowerCase() === word.toLowerCase()))
-    if (fresh.length) onChange([...value, ...new Set(fresh)])
+    const next = withChips(value, text, accept, split)
+    if (!next) { setDraft(text); setBad(true); return }
+    if (next !== value) onChange(next)
     setDraft('')
   }
   return (

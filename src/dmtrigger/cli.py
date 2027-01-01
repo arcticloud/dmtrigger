@@ -5,9 +5,11 @@
   dmtrigger serve   --account /etc/dmtrigger/studio.toml            # run one account (systemd dmtrigger@studio)
   dmtrigger router  --config router.toml                      # one Meta app for several accounts, docs/router.md
   dmtrigger router add NAME --config router.toml              # create the instance of a new customer
+  dmtrigger profile --config profile.toml                     # one e-mail sign-in for several accounts
+  dmtrigger profile person EMAIL --account URL --role owner --config profile.toml     # on the server only
   dmtrigger check   word.toml                                 # validate a word spec offline
   dmtrigger --socket /run/dmtrigger/studio/admin.sock word add word.toml [--replace]
-  dmtrigger --socket ... word list | word disable KEY | word enable KEY | status | flows
+  dmtrigger --socket ... word list | word export | word disable KEY | word enable KEY | status | flows
   dmtrigger --socket ... token create NAME --scope admin [--scope ...] [--shared]
   dmtrigger --socket ... token list | token revoke ID
 """
@@ -23,14 +25,16 @@ import threading
 import time
 import tomllib
 from pathlib import Path
+from typing import Callable
 
 from . import admin, api, api_tokens
 from .ai_answers import Answers
 from .ai_client import Model
 from .api_ai import ai_routes
+from .api_audit import audit_routes
 from .api_bookings import booking_routes
 from .api_broadcasts import broadcast_routes
-from .api_accounts import account_routes, closing
+from .api_accounts import account_routes, closing, known_panels
 from .api_channel import channel_routes, describe
 from .api_connection import connection_routes
 from .api_contacts import contact_routes
@@ -38,10 +42,12 @@ from .api_event_hooks import event_hook_routes
 from .api_draws import draw_routes
 from .api_events import event_routes, events_stream_route
 from .api_flow_share import flow_share_routes
-from .api_flows import flow_routes
+from .api_flows import flow_routes, reserved_id_routes
 from .api_hours import hours_routes
 from .api_inbox import inbox_routes
 from .api_knowledge import knowledge_routes
+from .api_mcp import mcp_routes
+from .api_faces import Faces, face_routes
 from .api_media import MediaFeed, media_routes
 from .api_messaging_profile import messaging_profile_routes
 from .api_moderation import moderation_routes
@@ -53,6 +59,7 @@ from .api_saved_replies import saved_reply_routes
 from .api_send import contact_send_route
 from .api_sequences import sequence_routes
 from .api_token_routes import token_routes
+from .api_words import word_routes
 from .booking_feed import Feed
 from .channels import channel_class, claim_database, make_channel
 from .config import PANEL_LOGINS, Account, Secrets, load_account, load_secrets
@@ -89,13 +96,15 @@ def read_spec(path: str) -> dict:
 
 def _control_routes(connection: Connection | None = None, media: MediaFeed | None = None, channel=(),
                     messenger=None, public_url: str = "", payments: Payments | None = None, answers: Answers | None = None,
-                    accounts=(), tell=lambda *key: None):
+                    accounts=(), tell=lambda *key: None, panels=lambda: ("", ()),
+                    control: Callable[[], tuple] | None = None, panel_url: str = "", faces: Faces | None = None):
     return (
         *channel,
         *accounts,
         *(connection_routes(connection) if connection is not None else ()),
         *(media_routes(media) if media is not None else ()),
-        *contact_routes(),
+        *(contact_routes(faces.forget) if faces is not None else contact_routes()),
+        *(face_routes(faces) if faces is not None else ()),
         contact_send_route(),
         *inbox_routes(),
         *saved_reply_routes(),
@@ -103,14 +112,16 @@ def _control_routes(connection: Connection | None = None, media: MediaFeed | Non
         *ai_routes(answers),
         *hours_routes(),
         *registry_routes(),
-        *flow_routes(),
+        *flow_routes(None if payments is None else payments.view),
+        *(word_routes() if connection is not None else ()),     # code words exist for Instagram accounts only
         *draw_routes(),
         *flow_share_routes(messenger),
+        *reserved_id_routes(),
         *messaging_profile_routes(),
         *moderation_routes(),
         *(payment_routes(payments) if payments is not None else ()),
         *sequence_routes(),
-        *token_routes(tell),
+        *token_routes(tell, panels),
         *observability_routes(),
         *broadcast_routes(),
         *run_routes(),
@@ -118,6 +129,8 @@ def _control_routes(connection: Connection | None = None, media: MediaFeed | Non
         *event_routes(),
         events_stream_route(),
         *event_hook_routes(),
+        *audit_routes(),
+        *(mcp_routes(control, panel_url) if control else ()),   # it calls this very listener
     )
 
 
@@ -178,6 +191,7 @@ def cmd_serve(a) -> int:
             srv.daemon_threads = False
             tell = closing(lambda: engine.acc, sec.panel_secret)
             if acc.control is not None:
+                faces = Faces(graph, store)
                 control_srv = api.make_server(
                     acc.control.host,
                     acc.control.port,
@@ -189,7 +203,10 @@ def cmd_serve(a) -> int:
                     routes=_control_routes(connection, MediaFeed(graph, store) if instagram else None,
                                            channel_routes(acc, graph, connection=not instagram),
                                            lambda: describe(acc, graph), acc.public_url, payments, answers,
-                                           account_routes(lambda: engine.acc, graph, sec.panel_secret), tell),
+                                           account_routes(lambda: engine.acc, graph, sec.panel_secret, faces.account),
+                                           tell,
+                                           known_panels(lambda: engine.acc),
+                                           lambda: control_srv.server_address, acc.panel_url, faces),
                 )
             # Both listening sockets must be bound before any background work starts.
             admin_server = admin.serve(acc.admin_socket, store, time.time, worker.wake.set, tell=tell)
@@ -310,6 +327,15 @@ def main(argv: list[str] | None = None) -> int:
     radd.add_argument("--panel-url", help="address of the web panel (default: its port on this computer)")
     radd.add_argument("--username", help="Instagram username; only this account can then be connected")
     radd.add_argument("--dry-run", action="store_true", help="log messages instead of sending them")
+    pr = sub.add_parser("profile", help="sign in with an e-mail and open several accounts")
+    pr.add_argument("--config", help="profile.toml")
+    pr.add_argument("--secrets", help="directory with panel_secret and mail_key")
+    person = pr.add_subparsers(dest="profile_action").add_parser("person", help="give a person access to an account")
+    person.add_argument("email")
+    person.add_argument("--account", required=True, help="the address of the account, as [[accounts]] has it")
+    person.add_argument("--role", required=True, choices=tuple(api_tokens.ROLES.values()))
+    person.add_argument("--config", default=argparse.SUPPRESS, help="profile.toml")
+    person.add_argument("--secrets", default=argparse.SUPPRESS, help="as above")
     d = sub.add_parser("demo")
     d.add_argument("--host", default="127.0.0.1")
     d.add_argument("--port", type=int, default=8702)
@@ -318,7 +344,7 @@ def main(argv: list[str] | None = None) -> int:
     c = sub.add_parser("check")
     c.add_argument("spec")
     w = sub.add_parser("word")
-    w.add_argument("action", choices=["add", "list", "enable", "disable"])
+    w.add_argument("action", choices=["add", "list", "export", "enable", "disable"])
     w.add_argument("arg", nargs="?")
     w.add_argument("--replace", action="store_true")
     sub.add_parser("status")
@@ -356,7 +382,8 @@ def main(argv: list[str] | None = None) -> int:
     tsub = t.add_subparsers(dest="token_action", required=True)
     tc = tsub.add_parser("create")
     tc.add_argument("name")
-    tc.add_argument("--scope", dest="scopes", action="append", choices=api_tokens.SCOPES, required=True)
+    tc.add_argument("--scope", dest="scopes", action="append", choices=api_tokens.SCOPES + (api_tokens.AGENT,),
+                    required=True, help=f"{api_tokens.AGENT}: the key of an AI agent, not combined with another scope")
     tc.add_argument("--shared", action="store_true",
                     help="the key also opens the other accounts of [panel] accounts in account.toml")
     tsub.add_parser("list")
@@ -374,6 +401,13 @@ def main(argv: list[str] | None = None) -> int:
         if not a.config:
             ap.error("router needs --config")
         return router.add(a) if a.router_action == "add" else router.serve(Path(a.config).resolve(), a.secrets)
+    if a.cmd == "profile":
+        from . import profile
+        if not a.config:
+            ap.error("profile needs --config")
+        if a.profile_action == "person":
+            return profile.add_person(a)
+        return profile.serve(Path(a.config).resolve(), a.secrets)
     if a.cmd == "demo":
         from .demo import run as run_demo
         return run_demo(host=a.host, port=a.port, lang=a.lang, static_dir=a.static)
@@ -430,6 +464,8 @@ def main(argv: list[str] | None = None) -> int:
             req = {"cmd": "word.add", "spec": read_spec(a.arg), "replace": a.replace}
         elif a.action == "list":
             req = {"cmd": "word.list"}
+        elif a.action == "export":
+            req = {"cmd": "word.export"}
         else:
             req = {"cmd": "word.set_active", "key": a.arg, "active": a.action == "enable"}
     elif a.cmd == "status":

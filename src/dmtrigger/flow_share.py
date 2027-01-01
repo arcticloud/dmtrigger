@@ -209,6 +209,44 @@ def without_requests(spec: dict) -> dict:
     return seen
 
 
+# ---------- for an AI agent ----------
+
+def _hide_values(value: Any) -> Any:
+    if isinstance(value, list):
+        return [_hide_values(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    out = {key: _hide_values(item) for key, item in value.items()}
+    if "field" in out and "op" in out and "value" in out:
+        field = value["field"]
+        if not isinstance(field, str) or _is_private(field, value["value"]):     # a broken draft: hide
+            del out["value"]
+    return out
+
+
+def for_agent(spec: dict) -> dict:
+    """The flow as the key of an AI agent sees it: without requests and without the people, posts and ads that a
+    condition names. Takes any stored draft as it is."""
+    if not isinstance(spec, dict):
+        return {}
+    # Requests once more: without_requests keeps the values of variables as they are.
+    return _hide_values(_hide_requests(without_requests(spec)))
+
+
+def _holds_request(value: Any) -> bool:
+    if isinstance(value, dict):
+        return value.get("type") == "http_request" or any(map(_holds_request, value.values()))
+    return isinstance(value, list) and any(map(_holds_request, value))
+
+
+def agent_may_change(spec: dict) -> bool:
+    """Whether nothing of the document is hidden from an agent: only then may it write it or write over it."""
+    try:
+        return not _holds_request(spec) and for_agent(spec) == spec
+    except Exception:
+        return False
+
+
 # ---------- what a flow uses ----------
 
 def _paths(value: Any) -> Iterator[str]:
@@ -248,23 +286,28 @@ def _tags(flow: dict) -> list[str]:
     return sorted({tag for tag in found if tag.strip()})
 
 
-def _fields(flow: dict) -> dict[str, str]:
+def field_types(flow: dict) -> dict[str, str]:
     """Custom fields by key with the type they need: what is written there decides, then what it is compared with."""
     types: dict[str, str] = {}
+    texts: set[str] = set()                         # a text is written there: a comparison must not retype it
 
     def of(value: Any) -> str:
         return "bool" if isinstance(value, bool) else "number" if isinstance(value, (int, float)) else "text"
 
     def found(key: str, kind: str) -> None:
-        if key.strip() and types.get(key, "text") == "text":
+        if key.strip() and key not in texts and types.get(key, "text") == "text":
             types[key] = kind
 
     for _, action in _actions(flow):
         if "field" in action:
             found(action["field"], of(action.get("value")))
+            if isinstance(action.get("value"), str):
+                texts.add(action["field"])
     for node in flow["nodes"].values():
         if node["type"] == "question" and node["save_to"].startswith("field."):
             found(node["save_to"][6:], "number" if node["format"] == "number" else "text")
+            if node["format"] != "number":
+                texts.add(node["save_to"][6:])
     for _, when in _predicates(flow):
         if when["field"].startswith("field."):
             found(when["field"][6:], "bool" if when["op"] in ("is_true", "is_false") else of(when.get("value")))
@@ -284,7 +327,7 @@ def export_flow(spec: dict, *, channel: str = "instagram") -> dict:
     spec, _ = parse_draft(spec)
     flow = _clean(spec)
     return {"format": FORMAT, "version": VERSION, "title": spec["name"], "channel": channel,
-            "uses": {"tags": _tags(flow), "fields": list(_fields(flow))}, "flow": flow}
+            "uses": {"tags": _tags(flow), "fields": list(field_types(flow))}, "flow": flow}
 
 
 def import_flow(document: object, *, tags: Collection[str] = (), fields: Collection[str] = (),
@@ -327,7 +370,8 @@ def import_flow(document: object, *, tags: Collection[str] = (), fields: Collect
     spec = {**own, **_clean(spec)}
     needs = _needs(spec, messenger or {})
     needs += [{"kind": "tag", "key": key} for key in _tags(spec) if key not in tags]
-    needs += [{"kind": "field", "key": key, "type": kind} for key, kind in _fields(spec).items() if key not in fields]
+    needs += [{"kind": "field", "key": key, "type": kind}
+              for key, kind in field_types(spec).items() if key not in fields]
     for _, action in _actions(spec):
         if action["type"] == "assign_thread" and not action["assignee"]:
             action["assignee"] = None           # an empty name would fail a run

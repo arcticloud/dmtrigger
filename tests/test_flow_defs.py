@@ -8,8 +8,10 @@ import threading
 import pytest
 
 from conftest import feed, graph_spec, postback_env, publish as publish_spec, run_row, say, sent
-from dmtrigger.contact_attributes import list_tags, save_tag
+from dmtrigger import cli, flow_review
+from dmtrigger.contact_attributes import delete_field, list_tags, save_field, save_tag
 from dmtrigger.flow_defs import (
+    RESERVED_IDS,
     FlowError,
     delete_flow,
     get_flow,
@@ -20,6 +22,7 @@ from dmtrigger.flow_defs import (
     versions,
 )
 from dmtrigger.flow_spec import ValidationError, parse_spec
+from dmtrigger.runtime import simulate
 from dmtrigger.sequences import delete_sequence, save_sequence
 from dmtrigger.store import Store
 
@@ -45,7 +48,8 @@ def make_doc(*, flow_id="gaid", name="Guide", text="Hello {{contact.username}}")
             "greet": {
                 "type": "message",
                 "next": "end",
-                "blocks": [{"type": "text", "text": text}],
+                "blocks": [{"type": "text", "text": text}, {"type": "buttons", "buttons": [
+                    {"id": "ok", "type": "postback", "title": "OK", "next": "end"}]}],
                 "ui": {"x": 260.5, "y": -10},
             },
             "end": {"type": "end"},
@@ -95,6 +99,7 @@ def test_create_get_round_trip_shape_and_detached_draft(db):
         "created_at",
         "updated_at",
         "next_media",
+        "agent",
     ]
     assert created == {
         "id": "gaid",
@@ -107,9 +112,10 @@ def test_create_get_round_trip_shape_and_detached_draft(db):
         "created_at": 100.0,
         "updated_at": 100.0,
         "next_media": [],
+        "agent": None,
     }
     assert get_flow(db, "gaid") == created
-    assert list_flows(db, limit=50, offset=0) == [created]
+    assert list_flows(db, limit=50, offset=0) == [{**created, "live_triggers": []}]
 
     # Mutating the caller's input after saving does not touch stored state.
     doc["name"] = "Changed"
@@ -260,7 +266,7 @@ def test_create_collision_does_not_overwrite(db):
         code="already_exists",
     )
     assert get_flow(db, "gaid") == original
-    assert list_flows(db, limit=10, offset=0) == [original]
+    assert list_flows(db, limit=10, offset=0) == [{**original, "live_triggers": []}]
 
 
 def test_update_requires_live_flow_and_keeps_created_and_active(db):
@@ -358,7 +364,7 @@ def test_unfinished_draft_is_stored_with_issues_and_refused_by_publish(db):
         {"path": "/nodes/start/next", "message": "required reference is missing", "blocking": True},
     ]
     assert get_flow(db, "gaid") == created
-    assert list_flows(db, limit=10, offset=0) == [created]
+    assert list_flows(db, limit=10, offset=0) == [{**created, "live_triggers": []}]
 
     err = expect_error(publish, db, "gaid", now=20.0, code="invalid_flow")
     assert err.details == [{"path": i["path"], "message": i["message"]} for i in created["issues"]]
@@ -793,3 +799,421 @@ def test_publish_creates_the_tags_the_flow_puts_on_people(db):
     publish(db, doc["id"], now=2.0)
     publish(db, doc["id"], now=3.0)
     assert list_tags(db) == [{"key": "known", "name": "Known people"}, {"key": "new-one", "name": "new-one"}]
+
+
+def test_the_save_of_an_agent_is_checked_and_marked_in_one_transaction(db):
+    created = save_flow(db, {**make_doc(), "variables": {}}, create=True, now=1, agent="bot")
+    assert created["agent"] == {"name": "bot", "at": 1.0}
+    changed = {**make_doc(text="new"), "variables": {}}
+    for revision in (None, "0" * 32):
+        expect_error(save_flow, db, changed, create=False, now=2, revision=revision, agent="bot", code="conflict")
+    expect_error(save_flow, db, {**make_doc(flow_id="other"), "variables": {}}, create=False, now=2, agent="bot",
+                 code="not_found")
+    save_flow(db, make_doc(), create=False, now=2)          # a variable that nothing reads is hidden from agents
+    revision = get_flow(db, "gaid")["revision"]
+    expect_error(save_flow, db, changed, create=False, now=3, revision=revision, agent="bot", code="person_only")
+    assert get_flow(db, "gaid")["revision"] == revision
+    expect_error(publish, db, "gaid", now=3, unseen_ok=False, code="review_required")
+    expect_error(publish, db, "gaid", now=3, revision=created["revision"], code="conflict")
+    assert versions(db, "gaid") == []
+    publish(db, "gaid", now=3)                              # the admin socket publishes without looking
+    assert get_flow(db, "gaid")["agent"] is None
+
+
+# --------------------------------------------------------------------------- what publishing refuses and accepts
+
+
+def checked(db):
+    return flow_review.check(db, "gaid", lambda doc: doc, lang="en", ready=None)
+
+
+@pytest.mark.parametrize("chosen", [{"flow_id": ""}, {}])
+def test_a_flow_to_start_that_is_not_chosen_is_a_gap(db, chosen):
+    doc = make_doc()
+    doc["nodes"]["start"]["next"] = "do_it"
+    doc["nodes"]["do_it"] = {"type": "action", "next": "greet", "actions": [{"type": "start_flow", **chosen}]}
+    gap = {"path": "/nodes/do_it/actions/0/flow_id", "message": "flow id required"}
+    created = create(db, doc)
+    assert created["issues"] == [{**gap, "blocking": True}]
+    assert created["draft"]["nodes"]["do_it"]["actions"] == [{"type": "start_flow", "flow_id": ""}]
+    assert checked(db) == [{"level": "error", "rule": "unfinished", "text": f"{gap['path']}: {gap['message']}"}]
+    assert expect_error(publish, db, "gaid", now=110.0, code="invalid_flow").details == [gap]
+
+
+@pytest.mark.parametrize("more", [{}, {"match": None}])
+def test_a_ref_link_without_a_match_is_saved_checked_and_published(db, more):
+    doc = make_doc()
+    doc["triggers"] = [{"id": "link", "type": "ref_link", **more}]
+    assert create(db, doc)["issues"] == []
+    assert [item for item in checked(db) if item["rule"] == "unfinished"] == []
+    assert publish(db, "gaid", now=110.0)["version"] == 1
+
+
+def test_a_stored_draft_without_triggers_is_published(db):
+    create(db)
+    with db.tx() as c:
+        c.execute("UPDATE flow_defs SET draft=json_remove(draft, '$.triggers')")
+    assert publish(db, "gaid", now=110.0)["spec"]["triggers"] == []
+
+
+def test_the_refusal_names_every_blocking_issue_of_the_draft_once(db):
+    """The parser alone stops at the blank text: it names neither the first reply nor the flow which is not there."""
+    doc = make_doc(text="")
+    del doc["nodes"]["greet"]["blocks"][1]
+    doc["nodes"]["greet"]["next"] = "do_it"
+    doc["nodes"]["do_it"] = {"type": "action", "next": "end", "actions": [{"type": "start_flow", "flow_id": "other"}]}
+    issues = [{"path": i["path"], "message": i["message"]} for i in create(db, doc)["issues"]]
+    assert [issue["path"] for issue in issues] == [
+        "/nodes/greet/blocks/0/text", "/nodes/greet/blocks", "/nodes/do_it/actions/0/flow_id"]
+    assert expect_error(publish, db, "gaid", now=110.0, code="invalid_flow").details == issues
+    assert versions(db, "gaid") == []
+
+
+def test_reserved_ids_are_the_static_routes_under_flows():
+    rest = [route.path.removeprefix("/api/v1/flows/") for route in cli._control_routes(object())
+            if route.path.startswith("/api/v1/flows/")]
+    assert RESERVED_IDS == {part for part in rest if "/" not in part and "{" not in part}
+
+
+@pytest.mark.parametrize("flow_id", sorted(RESERVED_IDS))
+def test_a_reserved_id_is_refused_only_when_a_flow_is_created(db, flow_id):
+    err = expect_error(save_flow, db, make_doc(flow_id=flow_id), create=True, now=1.0, code="invalid_flow")
+    assert "choose another id" in err.message
+    create(db)
+    db.q("UPDATE flow_defs SET id = ?, draft = json_set(draft, '$.id', ?)", (flow_id, flow_id))     # made earlier
+    assert save_flow(db, make_doc(flow_id=flow_id, name="Kept"), create=False, now=2.0)["name"] == "Kept"
+
+
+# --------------------------------------------------------------------------- tags and fields the registry refuses
+
+
+def with_step(node, *, flow_id="gaid"):
+    doc = make_doc(flow_id=flow_id)
+    doc["nodes"]["start"]["next"] = "step"
+    doc["nodes"]["step"] = {**node, "next": "greet"}
+    return doc
+
+
+def acting(*actions):
+    return with_step({"type": "action", "actions": list(actions)})
+
+
+def asking(save_to, fmt="text"):
+    doc = make_doc()
+    doc["nodes"]["greet"]["blocks"][1]["buttons"][0]["next"] = "step"       # a question is not a first reply
+    doc["nodes"]["step"] = {"type": "question", "text": "?", "save_to": save_to, "format": fmt, "next": "end"}
+    return doc
+
+
+def writing(field, value):
+    return acting({"type": "set_field", "field": field, "value": value})
+
+
+def define_fields(db):
+    for key, kind, options in (("age", "number", None), ("note", "text", None), ("vip", "bool", None),
+                               ("born", "date", None), ("plan", "enum", ["basic", "pro"])):
+        save_field(db, key, key, kind, options, create=True)
+
+
+BAD_KEY = "a tag key is at most 40 latin letters, digits, '_' and '-', the first one a letter or digit"
+NO_FIELD = "this field does not exist"
+
+
+@pytest.mark.parametrize("doc, path, message", [
+    (acting({"type": "add_tag", "tag": "VIP client"}), "/nodes/step/actions/0/tag", BAD_KEY),
+    (acting({"type": "remove_tag", "tag": "{{field.note}}"}), "/nodes/step/actions/0/tag", BAD_KEY),
+    (writing("age", "22"), "/nodes/step/actions/0/value", "number value must be a finite int or float"),
+    (writing("age", True), "/nodes/step/actions/0/value", "number value must be a finite int or float"),
+    (writing("note", None), "/nodes/step/actions/0/value", "value cannot be null; unset the field instead"),
+    (writing("vip", "yes"), "/nodes/step/actions/0/value", "bool value must be a boolean"),
+    (writing("born", "2026-02-30"), "/nodes/step/actions/0/value", "date value is not a valid calendar date"),
+    (writing("plan", "gold"), "/nodes/step/actions/0/value", "enum value must match a configured option"),
+    (writing("missing", "x"), "/nodes/step/actions/0/field", NO_FIELD),
+    (writing("missing", "{{message.text}}"), "/nodes/step/actions/0/field", NO_FIELD),
+    (writing("", "x"), "/nodes/step/actions/0/field", NO_FIELD),
+    (asking("field.missing"), "/nodes/step/save_to", NO_FIELD),
+])
+def test_publish_refuses_what_the_registry_would_refuse_at_run_time(db, doc, path, message):
+    define_fields(db)
+    issue = {"path": path, "message": message}
+    assert create(db, doc)["issues"] == [{**issue, "blocking": True}]
+    assert checked(db) == [{"level": "error", "rule": "unfinished", "text": f"{path}: {message}"}]
+    assert expect_error(publish, db, "gaid", now=110.0, code="invalid_flow").details == [issue]
+    assert versions(db, "gaid") == []
+    assert list_tags(db) == []
+
+
+@pytest.mark.parametrize("doc", [
+    acting({"type": "add_tag", "tag": "VIP_client-2"}, {"type": "remove_tag", "tag": "old"}),
+    writing("age", 22), writing("age", 2.5), writing("note", "22"), writing("vip", False),
+    writing("born", "2026-02-28"), writing("plan", "pro"),
+    writing("note", "{{field.note}}"),                    # a text field keeps the braces as they are
+    acting({"type": "unset_field", "field": "age"}),
+    asking("field.age", "number"), asking("field.note"), asking("contact.email", "email"),
+])
+def test_publish_accepts_what_fits_the_registry(db, doc):
+    define_fields(db)
+    assert create(db, doc)["issues"] == []
+    assert publish(db, "gaid", now=110.0)["version"] == 1
+
+
+def test_a_field_defined_or_deleted_later_changes_what_publishing_says(db):
+    create(db, writing("age", 22))
+    assert [i["message"] for i in get_flow(db, "gaid")["issues"]] == [NO_FIELD]
+    save_field(db, "age", "Age", "number", create=True)
+    assert list_flows(db, limit=10, offset=0)[0]["issues"] == []
+    publish(db, "gaid", now=110.0)
+    delete_field(db, "age")
+    expect_error(publish, db, "gaid", now=120.0, code="invalid_flow")
+    assert len(versions(db, "gaid")) == 1
+
+
+def requesting(response_map):
+    return acting({"type": "http_request", "method": "GET", "url": "https://api.example/x",
+                   "response_map": response_map})
+
+
+NO_FIT = "the answers of this question do not fit the type of this field"
+
+
+def blocked(db, doc, path, message):
+    define_fields(db)
+    save_field(db, "size", "size", "enum", ["1", "2"], create=True)
+    issue = {"path": path, "message": message}
+    assert create(db, doc)["issues"] == [{**issue, "blocking": True}]
+    assert expect_error(publish, db, "gaid", now=110.0, code="invalid_flow").details == [issue]
+    assert versions(db, "gaid") == []
+
+
+def accepted(db, doc):
+    define_fields(db)
+    save_field(db, "size", "size", "enum", ["1", "2"], create=True)
+    assert create(db, doc)["issues"] == []
+    assert publish(db, "gaid", now=110.0)["version"] == 1
+
+
+@pytest.mark.parametrize("field, value, message", [
+    ("age", "{{field.note}}", "number value must be a finite int or float"),
+    ("plan", "{{ field.note }}", "enum value must match a configured option"),
+    ("born", "since {{now}}", "date value must be YYYY-MM-DD"),
+])
+def test_a_template_as_a_value_is_checked_as_the_literal_which_the_run_writes(db, field, value, message):
+    blocked(db, writing(field, value), "/nodes/step/actions/0/value", message)
+
+
+@pytest.mark.parametrize("key", ["missing", ""])
+def test_clearing_a_field_which_does_not_exist_is_refused_once(db, key):
+    blocked(db, acting({"type": "unset_field", "field": key}), "/nodes/step/actions/0/field", NO_FIELD)
+
+
+@pytest.mark.parametrize("key, escaped", [("missing", "missing"), ("", ""), ("a/b~c", "a~1b~0c")])
+def test_a_response_mapped_to_a_field_which_does_not_exist_is_refused(db, key, escaped):
+    blocked(db, requesting({"note": ["name"], key: ["name"]}),
+            f"/nodes/step/actions/0/response_map/{escaped}", NO_FIELD)
+
+
+@pytest.mark.parametrize("response_map", [{}, {"note": ["name"], "age": ["years"]}])
+def test_a_response_mapped_to_existing_fields_publishes(db, response_map):
+    accepted(db, requesting(response_map))
+
+
+@pytest.mark.parametrize("key, fmt", [
+    ("age", "text"), ("age", "email"), ("age", "phone"),
+    ("vip", "text"), ("vip", "email"), ("vip", "phone"), ("vip", "number"),
+    ("born", "email"), ("born", "phone"), ("born", "number"),
+    ("plan", "email"), ("plan", "phone"), ("plan", "number"),
+    ("size", "email"), ("size", "phone"),
+])
+def test_a_question_whose_answers_its_field_never_takes_is_refused(db, key, fmt):
+    blocked(db, asking(f"field.{key}", fmt), "/nodes/step/save_to", NO_FIT)
+
+
+@pytest.mark.parametrize("key, fmt", [
+    ("age", "number"), ("note", "text"), ("note", "email"), ("note", "phone"), ("note", "number"),
+    ("born", "text"), ("plan", "text"), ("size", "text"), ("size", "number"),
+])
+def test_a_question_whose_answers_can_fit_its_field_publishes(db, key, fmt):
+    accepted(db, asking(f"field.{key}", fmt))
+
+
+@pytest.mark.parametrize("more", [{}, {"match": None}])
+def test_a_link_trigger_stored_by_an_earlier_build_does_not_look_changed(db, more):
+    doc = make_doc()
+    doc["triggers"] = [{"id": "link", "type": "ref_link", **more}]
+    created = create(db, doc)
+    assert created["draft"]["triggers"] == [{"id": "link", "type": "ref_link", "match": {}}]
+    publish(db, "gaid", now=110.0)
+    old = json.dumps(parse_spec(doc) | {"triggers": doc["triggers"]}, ensure_ascii=False, indent=2) + "\n"
+    db.q("UPDATE flow_defs SET draft = ?, agent_name = 'bot', agent_at = 1", (old,))
+    db.q("UPDATE flow_versions SET spec = ?", (old,))
+    assert flow_review.review(db, "gaid", lambda found: found)["same"] is True
+    # A repeated request with a revision of long ago is harmless, and the live content needs nobody's look.
+    saved = save_flow(db, doc, create=False, now=120.0, revision="0" * 32)
+    assert saved["agent"] is None
+
+
+def with_reply(reply, *, greeting="Hi", triggers=("comment_keyword",), **greet):
+    """A greeting with one button, and a reply under the comment which goes out at once."""
+    doc = make_doc(text=greeting)
+    doc["triggers"] = [{"id": f"t{n}", "type": kind, "match": {"whole_word": ["guide"]}}
+                       for n, kind in enumerate(triggers)]
+    doc["nodes"]["greet"].update(next="reply", **greet)
+    doc["nodes"]["reply"] = {"type": "message", "delivery": "comment_reply", "next": "end",
+                             "blocks": [{"type": "text", "text": reply}]}
+    return doc
+
+
+def public_only(*, triggers, **reply):
+    doc = make_doc()
+    doc["triggers"] = [{"id": f"t{n}", "type": kind, "match": {"whole_word": ["guide"]}}
+                       for n, kind in enumerate(triggers)]
+    doc["nodes"]["greet"] = {"type": "message", "delivery": "comment_reply", "next": "end",
+                             "blocks": [{"type": "text", "text": "Sent"}], **reply}
+    return doc
+
+
+def variants(doc, node, *texts):
+    doc["nodes"][node]["blocks"][0]["variants"] = list(texts)
+    return doc
+
+
+LINK = "See https://shop.example"
+
+
+def some_run_fails(doc):
+    """The variant of a text depends on the seed of the run."""
+    inputs = {"event": {"type": "comment", "text": "guide"}, "contact": {"username": "maya.bakes"}}
+    return any(simulate(doc, {**inputs, "seed": seed})["state"] == "failed" for seed in range(20))
+
+
+def refused(db, doc, node):
+    """Draft issues, /check and publication name the same one problem; the draft itself is saved."""
+    issues = [issue for issue in create(db, doc)["issues"] if issue["blocking"]]
+    assert [issue["path"] for issue in issues] == [f"/nodes/{node}/blocks"]
+    assert checked(db) == [{"level": "error", "rule": "unfinished",
+                            "text": f"{issues[0]['path']}: {issues[0]['message']}"}]
+    err = expect_error(publish, db, "gaid", now=110.0, code="invalid_flow")
+    assert err.details == [{"path": issues[0]["path"], "message": issues[0]["message"]}]
+    assert versions(db, "gaid") == []
+    return issues[0]["message"]
+
+
+@pytest.mark.parametrize("doc, node", [
+    (make_doc(text=LINK), "greet"),
+    (variants(make_doc(), "greet", "Hi", "Go to shop.example"), "greet"),
+    (with_reply(LINK), "reply"),
+    (variants(with_reply("Sent"), "reply", "Look: www.shop.example"), "reply"),
+    (public_only(triggers=["comment_keyword"], blocks=[{"type": "text", "text": LINK}]), "greet"),
+    (make_doc(text="{{contact.username}} https://shop.example/{{trigger.media_id}}"), "greet"),
+])
+def test_a_link_where_instagram_takes_none_is_a_blocking_issue(db, doc, node):
+    assert "link" in refused(db, doc, node)
+    assert some_run_fails(doc)
+
+
+def link_after_the_tap():
+    doc = make_doc()
+    doc["nodes"]["greet"]["blocks"][1]["buttons"][0]["next"] = "material"
+    doc["nodes"]["material"] = {"type": "message", "next": "end", "blocks": [{"type": "text", "text": LINK}]}
+    return doc
+
+
+@pytest.mark.parametrize("doc", [
+    make_doc(text="Hi @studio.ai and {{contact.username}}"),
+    with_reply("Sent to @maya.bakes, {{ contact.username }}"),
+    link_after_the_tap(),
+    make_doc(text=LINK) | {"triggers": [{"id": "dm", "type": "dm_keyword", "match": {"whole_word": ["guide"]}}]},
+    with_reply(LINK, triggers=["live_comment"]),          # a live video has no replies under it
+])
+def test_a_link_which_can_be_sent_is_no_issue(db, doc):
+    assert create(db, doc)["issues"] == []
+    assert publish(db, "gaid", now=110.0)["version"] == 1
+
+
+@pytest.mark.parametrize("doc", [
+    public_only(triggers=["dm_keyword"]),
+    public_only(triggers=["comment_keyword", "dm_keyword"]),
+    public_only(triggers=["comment_keyword", "story_reply"]),
+    public_only(triggers=["welcome"], when={"source": "dm"}),
+])
+def test_a_reply_under_a_comment_in_a_run_without_a_comment_is_a_blocking_issue(db, doc):
+    assert "needs a comment" in refused(db, doc, "greet")
+
+
+def test_the_run_of_a_direct_message_has_nothing_to_reply_under(env):
+    """What the issue above prevents, with a version published before it."""
+    publish_spec(env, graph_spec({"first": {"type": "message", "blocks": [{"type": "text", "text": "Sent"}]}}))
+    env.store.q("UPDATE flow_versions SET spec = json_set(spec, '$.nodes.first.delivery', 'comment_reply')")
+    say(env, "go", "m1")
+    assert sent(env) == [] and run_row(env)["state"] == "failed"
+
+
+def guarded_by_the_post():
+    doc = public_only(triggers=["comment_keyword", "dm_keyword"])
+    doc["nodes"]["start"]["next"] = "from"
+    doc["nodes"]["from"] = {"type": "condition", "else": "end",
+                            "branches": [{"when": {"field": "trigger.media_id", "op": "is_true"}, "next": "greet"}]}
+    return doc
+
+
+def asks_the_post(op, value=None, *, then="greet", otherwise="end", triggers=("comment_keyword", "dm_keyword")):
+    doc = public_only(triggers=list(triggers))
+    doc["nodes"]["start"]["next"] = "from"
+    when = {"field": "trigger.media_id", "op": op, **({} if value is None else {"value": value})}
+    doc["nodes"]["from"] = {"type": "condition", "else": otherwise, "branches": [{"when": when, "next": then}]}
+    return doc
+
+
+def second_branch(doc, field, op, value, then):
+    doc["nodes"]["from"]["branches"].append({"when": {"field": field, "op": op, "value": value}, "next": then})
+    return doc
+
+
+def dm_run_replies_in_public(doc):
+    """The send which has nothing to reply under: the simulator shows it, the engine fails on it."""
+    sent = simulate(doc, {"event": {"type": "dm", "text": "guide"}})["messages"]
+    return [message["delivery"] for message in sent] == ["comment_reply"]
+
+
+@pytest.mark.parametrize("doc", [
+    asks_the_post("eq", "123", then="end", otherwise="greet"),
+    asks_the_post("eq", "123", then="end", otherwise="greet", triggers=["dm_keyword"]),
+    asks_the_post("neq", "123"),
+    asks_the_post("not_in", ["123"]),
+    asks_the_post("exists"),                              # a run without a post has an empty one, which exists
+    asks_the_post("eq", ""),
+    second_branch(asks_the_post("eq", "123", then="end"), "trigger.media_id", "neq", "5", "greet"),
+    second_branch(asks_the_post("eq", "123", then="end"), "message.text", "eq", "guide", "greet"),
+])
+def test_a_condition_on_the_post_is_decided_for_a_run_which_has_none(db, doc):
+    assert "needs a comment" in refused(db, doc, "greet")
+    assert dm_run_replies_in_public(doc)
+
+
+@pytest.mark.parametrize("doc", [
+    asks_the_post("eq", "123"),
+    asks_the_post("in", ["123"]),
+    asks_the_post("neq", "123", then="end", otherwise="greet"),       # "else" is not reached past a true branch
+    asks_the_post("exists", then="end", otherwise="greet"),
+    second_branch(asks_the_post("neq", "123", then="end"), "message.text", "eq", "guide", "greet"),
+    asks_the_post("eq", "123", then="end", otherwise="greet", triggers=["story_reply"]),      # a story has an id,
+    asks_the_post("eq", "123", then="end", otherwise="greet", triggers=["story_mention"]),    # or may have one
+])
+def test_a_condition_on_the_post_which_keeps_such_a_run_away_is_no_issue(db, doc):
+    assert create(db, doc)["issues"] == []
+    assert publish(db, "gaid", now=110.0)["version"] == 1
+
+
+@pytest.mark.parametrize("doc", [
+    public_only(triggers=["comment_keyword", "dm_keyword"], when={"source": "comment"}),
+    public_only(triggers=["comment_keyword"]),
+    public_only(triggers=[]),                             # nobody knows who will start it
+    public_only(triggers=["dm_keyword"], when={"source": "comment"}),
+    with_reply("Sent"),
+    with_reply("Sent", triggers=["comment_keyword", "dm_keyword"]),   # a DM waits for the tap and never goes there
+    with_reply("Sent", triggers=["dm_keyword"]),
+    guarded_by_the_post(),
+])
+def test_a_reply_under_a_comment_which_has_its_comment_is_published(db, doc):
+    assert [issue for issue in create(db, doc)["issues"] if issue["blocking"]] == []
+    assert publish(db, "gaid", now=110.0)["version"] == 1

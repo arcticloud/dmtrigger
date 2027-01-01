@@ -21,6 +21,7 @@ ENTRY_TRIGGERS = ("comment_keyword", "live_comment", "story_reply", "story_menti
 def describe(acc: Account, graph) -> dict:
     who = acc.username or None
     window = getattr(graph, "dm_window", None)
+    step = acc.limits.follow_step
     return {
         "channel": graph.name,
         "title": graph.title,
@@ -37,6 +38,7 @@ def describe(acc: Account, graph) -> dict:
         "digital_goods": graph.digital_goods,
         "post_link": graph.post_link.format(acc.ig_user_id) if graph.post_link else None,
         "site_chat": graph.site_chat,
+        "delivery": {"follow": step, "buttons": list(acc.limits.soft_ask) if step == "soft_ask" else []},
     }
 
 
@@ -66,14 +68,14 @@ def status(acc: Account, graph, store) -> dict:
 
 def channel_routes(acc: Account, graph, *, connection: bool) -> tuple[Route, ...]:
     """``connection``: also answer for the connection, when the account has no login of its own."""
-    def route(path: str, answer) -> Route:
+    def route(path: str, answer, agent: bool = False) -> Route:
         def handler(req: Request) -> Response:
             if req.query:
                 raise APIError(422, "invalid_query", "unknown query parameter")
             return json_ok(answer(req), headers={"Cache-Control": "no-store"})
-        return Route("GET", path, "read", handler)
+        return Route("GET", path, "read", handler, agent)
 
-    routes = (route(CHANNEL_PATH, lambda req: describe(acc, graph)),)
+    routes = (route(CHANNEL_PATH, lambda req: describe(acc, graph), agent=True),)
     if connection:
         routes += (route(CONNECTION_PATH, lambda req: status(acc, graph, req.store)),)
     return routes

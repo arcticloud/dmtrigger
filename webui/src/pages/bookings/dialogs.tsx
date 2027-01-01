@@ -133,7 +133,7 @@ function Visit({ onClose, services, chosen, onDone, person, onBack }: Props & { 
   }
   return (
     <form className="visit-form" onSubmit={(event) => void submit(event)}>
-      <div className="verdict__who"><div className="person"><Avatar name={name} size={40} /><span className="person__name truncate">{name}</span></div><Button size="s" variant="ghost" icon={ArrowLeft} onClick={onBack}>{t.other}</Button></div>
+      <div className="verdict__who"><div className="person"><Avatar name={name} size={40} face={{ person: person.id }} /><span className="person__name truncate">{name}</span></div><Button size="s" variant="ghost" icon={ArrowLeft} onClick={onBack}>{t.other}</Button></div>
       {services.length > 1 && <Field label={t.service}>{(props) => <Select {...props} value={service} onChange={(event) => { setService(event.target.value); setProblem(null) }}>{services.map(({ id, title }) => <option key={id} value={id}>{title}</option>)}</Select>}</Field>}
       <Field label={t.at} error={problem} hint={picked?.timezone && t.zone(zoneName(picked.timezone))}>{(props) => <Input {...props} type="datetime-local" className="num" value={at} onChange={(event) => { setAt(event.target.value); setProblem(null) }} />}</Field>
       <Field label={t.note}>{(props) => <Input {...props} value={note} maxLength={500} onChange={(event) => setNote(event.target.value)} />}</Field>

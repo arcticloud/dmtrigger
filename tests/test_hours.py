@@ -319,11 +319,11 @@ def test_the_agent_walks_both_ways_and_hears_the_warning(env):
     publish(env, flow())
     with running(env) as call:
         agent = mcp.Tools(mcp.Api(call.url, call.token))
-        assert "hours" in {item["rule"] for item in agent.check_flow("flow")}
+        assert "hours" in {item["rule"] for item in agent.check_flow("flow")["result"]}
         call("PUT", payload={"timezone": "UTC", "days": {}})
-        assert "hours" not in {item["rule"] for item in agent.check_flow("flow")}
-        assert agent.simulate_flow("flow", event="dm")["last_step"] == "yes"
-        assert agent.simulate_flow("flow", event="dm", is_open=False)["last_step"] == "no"
+        assert "hours" not in {item["rule"] for item in agent.check_flow("flow")["result"]}
+        assert agent.simulate_flow("flow", event="dm")["result"]["last_step"] == "yes"
+        assert agent.simulate_flow("flow", event="dm", is_open=False)["result"]["last_step"] == "no"
 
 
 def test_the_hours_stay_when_another_account_is_connected(env):

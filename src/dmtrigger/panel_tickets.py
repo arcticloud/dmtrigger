@@ -5,7 +5,7 @@ it, and the browser carries it over; the second one checks it without asking the
 closed, and goes from server to server.
 
 ``<purpose>.<payload>.<signature>``: the payload is base64url JSON, the signature is HMAC-SHA256 over
-``<purpose>.<payload>`` as sent, so neither of the two passes as the other.
+``<purpose>.<payload>`` as sent, so none of them passes as another. The third kind asks for the photo of the account.
 """
 from __future__ import annotations
 
@@ -17,9 +17,10 @@ import secrets
 
 TICKET_S = 60
 CLOCK_SKEW_S = 30       # accounts may run on different computers, and the clock of the one that signs may be ahead
-MAX_LEN = 4096
-TICKET, NOTICE = "v1", "closed1"
-_TEXTS = {TICKET: ("issuer", "audience", "name", "role", "nonce"), NOTICE: ("issuer", "audience")}
+MAX_LEN = 24 * 1024     # 51 addresses of config.PANEL_ADDRESS_MAX and the longest name need about 19,000
+TICKET, NOTICE, PHOTO = "v1", "closed1", "photo1"
+_TEXTS = {TICKET: ("issuer", "audience", "name", "role", "nonce"), NOTICE: ("issuer", "audience"),
+          PHOTO: ("issuer", "audience")}
 
 
 def _encode(raw: bytes) -> str:
@@ -35,14 +36,16 @@ def _sign(secret: str, purpose: str, said: dict) -> str:
     return f"{signed}.{_signature(secret, signed)}"
 
 
-def issue(secret: str, *, issuer: str, key: int, audience: str, name: str, role: str, now: float) -> str:
-    """``issuer`` and ``audience``: the addresses of the two panels. ``key``: the id of the key in the first one."""
+def issue(secret: str, *, issuer: str, key: int, audience: str, name: str, role: str, now: float,
+          accounts: list[str] | None = None) -> str:
+    """``issuer`` and ``audience``: the addresses of the two panels. ``key``: the id of the key in the first one.
+    ``accounts``: the panel addresses the key is limited to, None for all."""
     return _sign(secret, TICKET, {"issuer": issuer, "key": key, "audience": audience, "name": name, "role": role,
-                                  "exp": now + TICKET_S, "nonce": secrets.token_urlsafe(16)})
+                                  "accounts": accounts, "exp": now + TICKET_S, "nonce": secrets.token_urlsafe(16)})
 
 
-def notice(secret: str, *, issuer: str, key: int, audience: str, now: float) -> str:
-    return _sign(secret, NOTICE, {"issuer": issuer, "key": key, "audience": audience, "exp": now + TICKET_S})
+def notice(secret: str, *, issuer: str, key: int, audience: str, now: float, purpose: str = NOTICE) -> str:
+    return _sign(secret, purpose, {"issuer": issuer, "key": key, "audience": audience, "exp": now + TICKET_S})
 
 
 def check(secret: str, ticket: object, *, audience: str, now: float, purpose: str = TICKET) -> tuple[dict | None, str]:
@@ -61,10 +64,13 @@ def check(secret: str, ticket: object, *, audience: str, now: float, purpose: st
         said = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
         texts = [said[key] for key in _TEXTS[purpose]]
         exp, key = said["exp"], said["key"]
+        accounts = said.get("accounts")         # absent from a panel of an older version: all
     except (ValueError, KeyError, TypeError):
         return None, "unreadable"
     if not all(isinstance(text, str) and text for text in texts) or type(exp) not in (int, float) \
             or type(key) is not int or not 0 < key < 1 << 63:
+        return None, "unreadable"
+    if accounts is not None and not (isinstance(accounts, list) and all(isinstance(a, str) for a in accounts)):
         return None, "unreadable"
     if said["audience"] != audience:
         return None, "it is for another address, compare panel_url with the lists of the other accounts"
@@ -72,4 +78,4 @@ def check(secret: str, ticket: object, *, audience: str, now: float, purpose: st
         return None, "expired"
     if exp > now + TICKET_S + CLOCK_SKEW_S:
         return None, "the clocks of the two panels differ"
-    return said, ""
+    return {**said, "accounts": accounts}, ""

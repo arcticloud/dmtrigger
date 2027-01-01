@@ -5,6 +5,7 @@ import { ApiError, request } from '../../client'
 import { messages, useCommon, useFormat, useMessages } from '../../i18n'
 import { useErrorText, useResource, type Resource } from '../../lib/data'
 import { useRole } from '../../lib/role'
+import { useKeptDraft } from '../../ui/hooks'
 import { Badge, Button, Dialog, Field, IconButton, Input, Notice, Skeleton, Switch, Textarea, useFeedback } from '../../ui'
 import { loadAI, loadTexts, type AIState, type AITest, type KnowledgeText } from './aimodel'
 import { SOURCE_URL } from './source'
@@ -214,8 +215,7 @@ function BotLine({ state: { notice }, onSaved }: { state: AIState; onSaved: (not
   const common = useCommon()
   const errorText = useErrorText()
   const { toast } = useFeedback()
-  const [on, setOn] = useState(notice.on)
-  const [text, setText] = useState(notice.text ?? '')
+  const { draft: { on, text }, setDraft } = useKeptDraft('ai:notice', { on: notice.on, text: notice.text ?? '' })
   const [busy, setBusy] = useState(false)
   const long = chars(text.trim()) > LINE
   const changed = on !== notice.on || text.trim() !== (notice.text ?? '')
@@ -224,15 +224,15 @@ function BotLine({ state: { notice }, onSaved }: { state: AIState; onSaved: (not
     try {
       const next = await request<AIState['notice']>('PUT', '/ai/notice', { body: { on, text: text.trim() || null } })
       onSaved(next)
-      setText(next.text ?? '')
+      setDraft({ on: next.on, text: next.text ?? '' })
       toast(common.saved)
     } catch (error) { toast(errorText(error), 'danger') }
     setBusy(false)
   }
   return (
     <form className="ai__part" onSubmit={(event) => { event.preventDefault(); if (changed && !long) void save() }}>
-      <div className="ai__switch"><Switch checked={on} label={t.bot} onChange={setOn} /><p>{t.botHint}</p></div>
-      {on && <Field label={t.botText} hint={t.botTextHint} error={long ? t.botLong : null}>{(props) => <Input {...props} value={text} autoComplete="off" placeholder={t.botPlaceholder} onChange={(event) => setText(event.target.value)} />}</Field>}
+      <div className="ai__switch"><Switch checked={on} label={t.bot} onChange={(on) => setDraft((now) => ({ ...now, on }))} /><p>{t.botHint}</p></div>
+      {on && <Field label={t.botText} hint={t.botTextHint} error={long ? t.botLong : null}>{(props) => <Input {...props} value={text} autoComplete="off" placeholder={t.botPlaceholder} onChange={(event) => setDraft((now) => ({ ...now, text: event.target.value }))} />}</Field>}
       <div><Button variant="primary" type="submit" busy={busy} disabled={!changed || long}>{common.save}</Button></div>
     </form>
   )

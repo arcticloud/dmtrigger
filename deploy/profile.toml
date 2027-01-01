@@ -1,0 +1,20 @@
+# Example for /etc/dmtrigger-profile/profile.toml (chmod 644, it holds no secrets), used by dmtrigger-profile.service.
+# Secrets are files in /etc/dmtrigger-profile/secrets/ (chmod 600): panel_secret, the same as in the accounts, and mail_key.
+# Every account names the profile in its account.toml:
+#   [panel]
+#   profile = "https://panel.example.com"
+name = "profile"
+listen = "127.0.0.1:8745"
+# where browsers open the profile, the HTTPS server passes it on to "listen"
+url = "https://panel.example.com"
+# in the StateDirectory of the service
+db = "profile.db"
+static_dir = "/opt/dmtrigger/webui"
+# gets POST {"to", "code", "lang"} with "Authorization: Bearer <mail_key>" and sends the letter.
+# Empty: the codes are written to the log of the service, only for a test server.
+mail_url = ""
+
+# the accounts that exist here, one table for each
+[[accounts]]
+name = "@shop"
+url = "https://panel.example.com/shop"

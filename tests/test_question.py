@@ -302,7 +302,9 @@ def test_fields_use_their_own_validator(env, kind, options, fmt, text, stored):
 
 
 def test_missing_field_fails_the_run_instead_of_nagging(env):
+    contact_attributes.save_field(env.store, "gone", "Gone", "text", [], create=True)    # publication needs it
     ask(env, save_to="field.gone", format="text")
+    contact_attributes.delete_field(env.store, "gone")
     say(env, "anything", "a1")
     assert (run_row(env)["state"], run_row(env)["error"]) == ("failed", "not_found")
     assert texts(env) == ["Your email?"]

@@ -50,7 +50,7 @@ def knowledge_routes() -> tuple[Route, ...]:
     item = KNOWLEDGE_PATH + "/{id}"
     return (
         Route("GET", KNOWLEDGE_PATH, "read", _handler(_list)),
-        Route("POST", KNOWLEDGE_PATH, "write", _handler(_create)),
-        Route("PATCH", item, "write", _handler(_update)),
-        Route("DELETE", item, "write", _handler(_delete)),
+        Route("POST", KNOWLEDGE_PATH, "write", _handler(_create), log="settings"),
+        Route("PATCH", item, "write", _handler(_update), log="settings"),
+        Route("DELETE", item, "write", _handler(_delete), log="settings"),
     )

@@ -19,7 +19,8 @@ export class Storage {
   clear() { this.kept.clear() }
 }
 
-/** Opens `path` in a tab. `server` answers `METHOD /path` with [status, body]; `asked` lists what it was asked for. */
+/** Opens `path` in a tab. `server` answers `METHOD /path` with [status, body], or a promise of it that may never settle;
+ *  `asked` lists what it was asked for. */
 export function open(path, { session = {}, local = {}, language = 'en-US', server = {} } = {}) {
   const location = { url: new URL(path, 'https://panel.example'), reloads: 0, reload() { this.reloads += 1 } }
   for (const part of ['href', 'origin', 'pathname', 'search', 'hash']) Object.defineProperty(location, part, { get: () => location.url[part] })
@@ -36,7 +37,7 @@ export function open(path, { session = {}, local = {}, language = 'en-US', serve
     fetch: async (url, init = {}) => {
       const name = `${init.method ?? 'GET'} ${new URL(url, location.href).pathname}`
       asked.push({ name, key: new Headers(init.headers).get('Authorization'), body: init.body && JSON.parse(init.body) })
-      const [status, body] = server[name] ?? [404, { ok: false, error: { code: 'not_found', message: '', details: [] } }]
+      const [status, body] = await server[name] ?? [404, { ok: false, error: { code: 'not_found', message: '', details: [] } }]
       return new Response(JSON.stringify(body), { status })
     },
   }

@@ -402,7 +402,8 @@ def test_which_comments_count(e):
 
 
 def test_a_flow_that_waits_for_the_next_post_loses_no_comment(e):
-    spec = graph_spec({"first": text("Hi")}, trigger="comment_keyword", word=WORD, flow_id="next")
+    first = asks("Hi", {"id": "ok", "type": "postback", "title": "OK", "next": "end"})
+    spec = graph_spec({"first": first}, trigger="comment_keyword", word=WORD, flow_id="next")
     spec["triggers"][0]["match"]["next_media"] = True
     publish(e, spec)
     comment_flow(e)

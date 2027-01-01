@@ -18,7 +18,7 @@ from dmtrigger.api_events import (
     event_routes,
     events_stream_route,
 )
-from dmtrigger.api_tokens import create_token, revoke_token
+from dmtrigger.api_tokens import create_session, create_token, revoke_token
 from dmtrigger.store import Store
 from test_worker_manual_reply import queue_reply
 
@@ -948,6 +948,25 @@ def test_one_key_cannot_take_every_stream(db):
             for client in clients:
                 client.close()
         assert wait_stream_available(port, viewer, timeout=4.0)
+
+
+def test_one_person_cannot_take_every_stream_with_new_keys(db):
+    def walk(key, nonce):
+        return create_session(db, name="Ann", role="viewer", issuer="profile", issuer_url="https://panel.example",
+                              issuer_key=key, nonce=nonce, ticket_expires_at=time.time() + 60, now=time.time())["token"]
+
+    ann, bob = [walk(1, f"a{n}") for n in range(4)], walk(2, "b")
+    routes = (events_stream_route(idle_wait=0.02, heartbeat_interval=0.05, max_lifetime=30.0),)
+    with running(db, routes=routes) as (_, port, _, _):
+        clients = [SSEClient(port, key) for key in ann for _ in range(2)]
+        try:
+            assert [client.status for client in clients] == [200] * 4 + [429] * 4
+            with open_stream(port, bob) as other:
+                assert other.status == 200
+        finally:
+            for client in clients:
+                client.close()
+        assert wait_stream_available(port, ann[3], timeout=4.0)
 
 
 def test_a_page_that_is_loaded_again_gets_its_stream(db):

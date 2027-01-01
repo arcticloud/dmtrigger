@@ -52,7 +52,7 @@ export function ConditionForm(form: FormProps & { step: StepOf<'condition'> }) {
 function HoursNote() {
   const t = useMessages(M)
   const { data } = useResource('hours', loadHours)
-  return data === null ? <Notice tone="warn" action={<a className="btn btn--secondary btn--s" href={href('settings')}>{t.toHours}</a>}>{t.noHours}</Notice> : null
+  return data === null ? <Notice tone="warn" action={<a className="btn btn--secondary btn--s" href={href('settings', 'hours')}>{t.toHours}</a>}>{t.noHours}</Notice> : null
 }
 
 function LinkCheck({ spec, when, onChange }: { spec: FormProps['spec']; when: Predicate; onChange: (next: Predicate) => void }) {

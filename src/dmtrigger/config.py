@@ -33,6 +33,7 @@ class Limits:
     dms_per_hour: int = 600                 # answers, manual replies and API sends; Meta documents no hourly DM limit
     campaign_dms_per_hour: int = 200        # broadcasts and sequences, counted apart so that answers never wait for them
     sends_min_gap_s: float = 1.5            # between any two Graph sends of this account
+    messages_per_hour: int = 0              # greetings and DMs together, see Worker.blocked_kinds; 0 = off
     comment_replies_per_hour: int = 120
     hide_comments_per_hour: int = 60        # spam under posts; Meta documents no limit of its own for hiding
     rate_limit_pause_s: int = 15 * 60       # after a Meta rate-limit refusal
@@ -54,6 +55,11 @@ class Limits:
     reconcile_comment_pages: int = 4         # per post; 4 pages of 50 = 200 newest comments by default
     reconcile_comment_page_size: int = 50
 
+    @property
+    def follow_step(self) -> str:
+        """What stands between the greeting button and the material: "gate", "soft_ask" or "none"."""
+        return "gate" if self.follow_gate else "soft_ask" if self.soft_ask else "none"
+
     def __post_init__(self) -> None:
         titles = self.soft_ask
         if (not isinstance(titles, (list, tuple)) or len(titles) > 3
@@ -66,6 +72,8 @@ class Limits:
         top = self.private_replies_max_per_hour
         if type(top) is not int or not 0 <= top <= 750:
             raise ValueError("private_replies_max_per_hour must be a whole number in 0..750, 0 to keep the cap fixed")
+        if type(self.messages_per_hour) is not int or not 0 <= self.messages_per_hour <= 10_000:
+            raise ValueError("messages_per_hour must be a whole number in 0..10000, 0 for no limit")
         if type(self.reconcile_comment_pages) is not int or not 1 <= self.reconcile_comment_pages <= 20:
             raise ValueError("reconcile_comment_pages must be an integer in 1..20")
         if type(self.reconcile_comment_page_size) is not int or not 1 <= self.reconcile_comment_page_size <= 50:
@@ -176,6 +184,8 @@ class Account:
     options: dict = field(default_factory=dict)      # the table named after the channel, checked by its class
     ai: AI | None = None         # the model behind AI answers, off without the table [ai]
     panel_accounts: tuple[PanelAccount, ...] = ()    # panels between which one key may switch; may name this one too
+    panel_add: bool = False      # the owner may ask for another account in the panel: somebody here sets it up
+    panel_profile: str = ""      # where people sign in with an e-mail and open their accounts (profile.py)
     router_name: str = ""        # the name of this instance in router.toml, when it runs behind router.py
 
     @property
@@ -273,6 +283,9 @@ def check_base_url(value: object, name: str, *, schemes: tuple[str, ...] = ("htt
     return value
 
 
+PANEL_ADDRESS_MAX = 256     # a ticket carries a list of these and has to stay within panel_tickets.MAX_LEN
+
+
 def panel_address(value: object, name: str) -> str:
     """One spelling per panel, because a ticket names it as text. No ticket goes over plain http to another computer."""
     value = check_base_url(value, name, schemes=("https", "http"))
@@ -280,7 +293,10 @@ def panel_address(value: object, name: str) -> str:
     if parsed.scheme == "http" and parsed.hostname not in ("127.0.0.1", "::1", "localhost"):
         raise ValueError(f"{name} must start with https://, only an address on this computer may start with http://")
     host = parsed.netloc.lower().removesuffix(":443" if parsed.scheme == "https" else ":80")
-    return f"{parsed.scheme}://{host}{parsed.path}"
+    address = f"{parsed.scheme}://{host}{parsed.path}"
+    if len(address) > PANEL_ADDRESS_MAX:
+        raise ValueError(f"{name} must have at most {PANEL_ADDRESS_MAX} characters")
+    return address
 
 
 def _load_panel_accounts(raw: object, *, panel_url: object) -> tuple[PanelAccount, ...]:
@@ -288,8 +304,10 @@ def _load_panel_accounts(raw: object, *, panel_url: object) -> tuple[PanelAccoun
         return ()
     if not isinstance(raw, dict):
         raise ValueError("panel must be a table")
-    if unknown := set(raw) - {"accounts"}:
+    if unknown := set(raw) - {"accounts", "add_accounts", "profile"}:
         raise ValueError(f"unknown panel keys: {', '.join(sorted(unknown))}")
+    if type(raw.get("add_accounts", False)) is not bool:
+        raise ValueError("panel.add_accounts must be true or false")
     entries = raw.get("accounts", [])
     if not isinstance(entries, list):
         raise ValueError("panel.accounts must be an array of tables")
@@ -306,8 +324,24 @@ def _load_panel_accounts(raw: object, *, panel_url: object) -> tuple[PanelAccoun
     if found:
         if not panel_url:
             raise ValueError("panel.accounts needs panel_url, the address under which the browser opens this panel")
-        panel_address(panel_url, "panel_url")
+        # Programs name an account by its address without the scheme (api_accounts.py), so that has to be unique too.
+        urls = {panel_address(panel_url, "panel_url"), *(account.url for account in found)}
+        if len({url.split("://", 1)[1] for url in urls}) != len(urls):
+            raise ValueError("panel.accounts names the same address with http and with https")
     return tuple(found)
+
+
+def _load_panel_profile(raw: object, *, panel_url: object, accounts: tuple[PanelAccount, ...]) -> str:
+    """The profile signs people in here like a listed account, so it must not be mistaken for one."""
+    if not raw or "profile" not in raw:
+        return ""
+    profile = panel_address(raw["profile"], "panel.profile")
+    if not panel_url:
+        raise ValueError("panel.profile needs panel_url, the address under which the browser opens this panel")
+    taken = {panel_address(panel_url, "panel_url"), *(account.url for account in accounts)}
+    if profile.split("://", 1)[1] in {url.split("://", 1)[1] for url in taken}:
+        raise ValueError("panel.profile must differ from panel_url and from every url in panel.accounts")
+    return profile
 
 
 def _load_control(raw: object, *, listen_port: int, account_dir: Path) -> Control | None:
@@ -404,6 +438,7 @@ def load_account(path: Path, *, state_dir: str | None = None, runtime_dir: str |
     http_hosts = raw.get("http_hosts", [])
     if not isinstance(http_hosts, list):
         raise ValueError("http_hosts must be an array of HTTPS hostnames")
+    panel_accounts = _load_panel_accounts(raw.get("panel"), panel_url=raw.get("panel_url"))
     return Account(
         name=name,
         username=username,
@@ -430,7 +465,9 @@ def load_account(path: Path, *, state_dir: str | None = None, runtime_dir: str |
         channel=channel,
         options=options,
         ai=_load_ai(raw.get("ai")),
-        panel_accounts=_load_panel_accounts(raw.get("panel"), panel_url=raw.get("panel_url")),
+        panel_accounts=panel_accounts,
+        panel_add=(raw.get("panel") or {}).get("add_accounts", False),
+        panel_profile=_load_panel_profile(raw.get("panel"), panel_url=raw.get("panel_url"), accounts=panel_accounts),
         router_name=router_name,
     )
 

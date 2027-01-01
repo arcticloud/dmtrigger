@@ -9,3 +9,6 @@ export const FLOW_DRAFT = 'dmtrigger-draft:'
 
 /** What people type on the server, and the name of its folders there. */
 export const COMMAND = 'dmtrigger'
+
+/** An address from a link, from the storage or from a server, only if it is a web page: never `javascript:`. */
+export const webPage = (address: string | null | undefined): string | undefined => address && /^https?:\/\//i.test(address) ? address : undefined

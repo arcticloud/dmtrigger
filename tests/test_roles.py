@@ -2,7 +2,9 @@
 import contextlib
 import http.client
 import json
+import re
 import threading
+from types import SimpleNamespace
 
 import pytest
 import test_moderation as spam
@@ -10,8 +12,10 @@ from conftest import USER, dm_env, feed, graph_spec, publish
 
 from dmtrigger import cli, contacts, moderation, sequences
 from dmtrigger.api import make_server
+from dmtrigger.api_faces import Faces
 from dmtrigger.api_accounts import account_routes
 from dmtrigger.api_channel import channel_routes
+from dmtrigger.api_events import _hidden_type
 from dmtrigger.api_tokens import SCOPES, authenticate, create_token, identify, revoke_token
 from dmtrigger.contact_attributes import save_field, save_tag
 from dmtrigger.flow_share import without_requests
@@ -51,19 +55,35 @@ ASKS = {
     ("POST", "/api/v1/flow-templates/{template_id}"),
     ("POST", "/api/v1/sequences/{sequence_key}/dry-run"),
     ("POST", "/api/v1/accounts/ticket"),
+    ("POST", "/api/v1/mcp"),                                     # its tools go through the other routes
+}
+# Everything the key of an AI agent may call. A route is added here on purpose or not at all.
+AGENT_ROUTES = {
+    *(("GET", "/api/v1" + path) for path in (
+        "/me", "/accounts", "/channel", "/flows", "/flows/{flow_id}", "/flows/{flow_id}/versions",
+        "/flows/{flow_id}/stats", "/flows/{flow_id}/review", "/flows/{flow_id}/check", "/flow-templates", "/tags", "/fields",
+        "/words", "/words/{key}")),
+    *(("POST", "/api/v1" + path) for path in (
+        "/flow-templates/{template_id}", "/flows/simulate", "/flows/{flow_id}/simulate", "/accounts/ticket", "/flows",
+        "/tags", "/fields", "/mcp")),
+    ("PUT", "/api/v1/flows/{flow_id}"), ("PUT", "/api/v1/words/{key}/draft"),
+    # the same routes under the two reserved ids, for flows an earlier version made (api_flows.reserved_id_routes)
+    *((method, "/api/v1/flows/" + flow_id) for method in ("GET", "PUT") for flow_id in ("import", "simulate")),
 }
 ADMIN = {
+    ("POST", "/api/v1/accounts/wanted"), ("POST", "/api/v1/accounts/wanted/cancel"),
     ("GET", "/api/v1/tokens"), ("POST", "/api/v1/tokens"), ("DELETE", "/api/v1/tokens/{token_id}"),
     ("POST", "/api/v1/connection/start"), ("POST", "/api/v1/connection/refresh"), ("DELETE", "/api/v1/connection"),
     ("POST", "/api/v1/event-hooks"), ("PATCH", "/api/v1/event-hooks/{id}"), ("DELETE", "/api/v1/event-hooks/{id}"),
-    ("POST", "/api/v1/event-hooks/{id}/rotate-secret"),
+    ("POST", "/api/v1/event-hooks/{id}/rotate-secret"), ("GET", "/api/v1/audit"),
 }
 
 
 def mounted(env):
     graph, shop = env.engine.graph, Payments(env.store, {}, "", lambda: None)
     return cli._control_routes(object(), object(), channel_routes(env.acc, graph, connection=False),
-                               payments=shop, accounts=account_routes(lambda: env.acc, graph, ""))
+                               payments=shop, accounts=account_routes(lambda: env.acc, graph, ""),
+                               control=("127.0.0.1", 9), faces=Faces(graph, env.store))
 
 
 @contextlib.contextmanager
@@ -77,7 +97,8 @@ def serving(env):
         connection = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
         try:
             token = key or keys.get(scope)
-            connection.request(method, "/api/v1" + path, None if payload is None else json.dumps(payload).encode(), {
+            target = path if path == "/metrics" else "/api/v1" + path          # one route is mounted outside the API
+            connection.request(method, target, None if payload is None else json.dumps(payload).encode(), {
                 **({"Authorization": f"Bearer {token}"} if token else {}), "Content-Type": "application/json",
                 **dict(headers)})
             answer = connection.getresponse()
@@ -117,8 +138,44 @@ def test_every_mounted_route_has_the_expected_scope(env):
     assert {key for key, scope in scopes.items() if scope == "admin"} == ADMIN
     assert {key for key, scope in scopes.items() if scope == "read" and key[0] != "GET"} == ASKS
     assert {key for key, scope in scopes.items() if scope == "none"} == {
-        ("POST", "/api/v1/accounts/enter"), ("POST", "/api/v1/accounts/closed")}
+        ("GET", "/api/v1/accounts/door"), ("POST", "/api/v1/accounts/enter"), ("POST", "/api/v1/accounts/closed"), ("POST", "/api/v1/accounts/face"),
+        ("POST", "/api/v1/accounts/key")}
     assert set(scopes.values()) == {*SCOPES, "none"}
+
+
+def test_the_routes_open_to_agents_are_the_expected_ones(env):
+    assert {(route.method, route.path) for route in mounted(env) if route.agent} == AGENT_ROUTES
+
+
+def test_an_agent_key_opens_its_routes_and_nothing_else(account):
+    publish(account, graph_spec({"first": {"type": "end"}}))
+    key = create_token(account.store, "bot", ["draft"], now=1, shared=True)["token"]
+    values = {"flow_id": "flow", "contact_id": USER}
+    with serving(account) as ask:
+        for route in mounted(account):
+            if route.scope == "none":                                  # these read no key at all
+                continue
+            path = re.sub(r"\{(\w+)\}", lambda m: values.get(m[1], "1"), route.path.removeprefix("/api/v1"))
+            status, body = ask(None, route.method, path, key=key)
+            if (route.method, route.path) in AGENT_ROUTES:
+                assert status not in (401, 403), (route.method, path, body)
+            else:
+                assert (status, body["error"]["code"]) == (403, "forbidden"), (route.method, path, body)
+
+
+def test_an_agent_sees_no_addresses_and_keys_of_requests(account):
+    save_field(account.store, "answer_field", "Answer", "text", None, create=True)
+    publish(account, asking_flow())
+    key = create_token(account.store, "bot", ["draft"], now=1)["token"]
+    with serving(account) as ask:
+        for path in ("/flows", "/flows/flow", "/flows/flow/versions"):
+            status, body = ask(None, "GET", path, key=key)
+            assert status == 200 and not [secret for secret in KEYS if secret in json.dumps(body)], path
+
+
+def test_payments_are_hidden_from_agents_as_from_viewers():
+    for role, hidden in (("agent", True), ("viewer", True), ("operator", False), ("owner", False)):
+        assert bool(_hidden_type(SimpleNamespace(caller={"role": role}))) is hidden, role
 
 
 def test_operator_answers_people_and_a_viewer_does_not(account):
@@ -212,6 +269,8 @@ def test_cli_offers_the_scope(monkeypatch, capsys):
     monkeypatch.setattr(cli.admin, "call", lambda path, req, *a, **kw: asked.append(req) or {"ok": True})
     cli.main(["--socket", "x.sock", "token", "create", "Ann", "--scope", "operator"])
     assert asked == [{"cmd": "token.create", "name": "Ann", "scopes": ["operator"]}]
+    cli.main(["--socket", "x.sock", "token", "create", "bot", "--scope", "draft"])
+    assert asked[-1] == {"cmd": "token.create", "name": "bot", "scopes": ["draft"]}
 
 
 KEYS = ("PATHKEY", "QUERYKEY", "BODYKEY", "VARKEY", "OLDKEY", "answer_field", "USERINFO")

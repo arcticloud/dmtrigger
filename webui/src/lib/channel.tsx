@@ -3,6 +3,7 @@ import { createContext, useContext, type ReactNode } from 'react'
 import { ApiError, call } from '../client'
 import type { TriggerType } from '../types'
 import { useResource } from './data'
+import { within } from './deadline'
 
 /** The chat on the owner's own site: what to paste there and where it may stand. */
 export interface SiteChat {
@@ -35,6 +36,8 @@ export interface Channel {
   post_link: string | null
   /** Only for the chat on a site. */
   site_chat?: SiteChat | null
+  /** What this account sends after the button of the first message of a code word; an older server does not tell. */
+  delivery?: { follow: 'gate' | 'soft_ask' | 'none'; buttons: string[] }
 }
 
 const INSTAGRAM: Channel = {
@@ -48,7 +51,7 @@ export const useChannel = () => useContext(ChannelContext)
 /** `children` wait for the answer, so that nobody sees the words of another messenger. An older server
  *  has no such route or leaves out the newer fields: what it does not say is as in Instagram. */
 export function ChannelProvider({ waiting, children }: { waiting: ReactNode; children: ReactNode }) {
-  const { data, error } = useResource('channel', (signal) => call<Partial<Channel>>('/channel', { signal }).then((known): Channel => ({ ...INSTAGRAM, ...known }), (reason: unknown) => {
+  const { data, error } = useResource('channel', (signal) => within((own) => call<Partial<Channel>>('/channel', { signal: own }), signal).then((known): Channel => ({ ...INSTAGRAM, ...known }), (reason: unknown) => {
     if (reason instanceof ApiError && reason.status === 404) return INSTAGRAM
     throw reason
   }))

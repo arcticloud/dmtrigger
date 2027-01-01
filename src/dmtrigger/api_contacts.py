@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from typing import Any
 
 from . import mailings
@@ -176,12 +177,13 @@ def _update_contact(req: Request) -> Response:
         raise _api_error(exc) from None
 
 
-def _delete_contact(req: Request) -> Response:
+def _delete_contact(req: Request, forget: Callable[[str], None]) -> Response:
     try:
         _reject_unknown_query(req.query, _DELETE_QUERY_KEYS)
         erase = _parse_bool_param(req.query.get("erase", "false"), name="erase")
         remove = erase_contact if erase else delete_contact
         deleted = remove(req.store, req.params["contact_id"], now=req.now)
+        forget(req.params["contact_id"])
         return json_ok({"deleted": bool(deleted)})
     except ContactError as exc:
         raise _api_error(exc) from None
@@ -332,16 +334,17 @@ def _import_contacts(req: Request) -> Response:
         raise _api_error(exc) from None
 
 
-def contact_routes() -> tuple[Route, ...]:
-    """Return the authenticated contacts, CSV and assignment routes."""
+def contact_routes(forget: Callable[[str], None] = lambda contact_id: None) -> tuple[Route, ...]:
+    """Return the authenticated contacts, CSV and assignment routes. ``forget`` drops what is kept outside the database."""
     return (
         Route("GET", "/api/v1/contacts", "read", _list_contacts),
-        Route("POST", "/api/v1/contacts", "write", _create_contact),
+        Route("POST", "/api/v1/contacts", "write", _create_contact, log="contacts"),
         Route("GET", "/api/v1/contacts/export", "read", _export_contacts),
-        Route("POST", "/api/v1/contacts/import", "write", _import_contacts),
+        Route("POST", "/api/v1/contacts/import", "write", _import_contacts, log="contacts"),
         Route("GET", "/api/v1/contacts/{contact_id}", "read", _get_contact),
         Route("PATCH", "/api/v1/contacts/{contact_id}", "operator", _update_contact),
-        Route("DELETE", "/api/v1/contacts/{contact_id}", "write", _delete_contact),
+        Route("DELETE", "/api/v1/contacts/{contact_id}", "write",
+              lambda req: _delete_contact(req, forget), log="contacts"),
         Route("POST", "/api/v1/contacts/{contact_id}/tags", "operator", _add_contact_tag),
         Route(
             "DELETE",

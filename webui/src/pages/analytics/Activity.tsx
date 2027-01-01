@@ -13,16 +13,14 @@ import './activity.css'
 const M = messages({
   en: {
     runs: 'Flows started', delivered: 'Messages delivered', clicks: 'Button taps', new_contacts: 'New contacts',
-    prior: (n: number) => n === 1 ? 'the day before' : `the ${n} days before`,
-    more: (share: string, prior: string) => `${share} more than ${prior}`, less: (share: string, prior: string) => `${share} less than ${prior}`,
-    same: (prior: string) => `the same as ${prior}`, first: (prior: string) => `nothing in ${prior}`,
+    compared: (n: number) => `We compare these numbers with ${n === 1 ? 'the day before' : `the ${n} days before`}.`,
+    more: (share: string) => `${share} more`, less: (share: string) => `${share} less`, same: 'the same as before', first: 'it was 0 before',
     choose: 'What to show on the chart',
   },
   ru: {
     runs: 'Запуски сценариев', delivered: 'Доставленные сообщения', clicks: 'Нажатия на кнопки', new_contacts: 'Новые контакты',
-    prior: (n: number) => n === 1 ? 'днём раньше' : `за ${n} ${plural(n, 'день', 'дня', 'дней')} до этого`,
-    more: (share: string, prior: string) => `на ${share} больше, чем ${prior}`, less: (share: string, prior: string) => `на ${share} меньше, чем ${prior}`,
-    same: (prior: string) => `столько же, сколько ${prior}`, first: (prior: string) => `${prior} ничего не было`,
+    compared: (n: number) => `Эти числа мы сравниваем с ${n === 1 ? 'предыдущим днём' : `${n} ${plural(n, 'днём', 'днями', 'днями')} до этого`}.`,
+    more: (share: string) => `на ${share} больше`, less: (share: string) => `на ${share} меньше`, same: 'столько же, сколько раньше', first: 'раньше было 0',
     choose: 'Что показать на графике',
   },
 })
@@ -43,10 +41,15 @@ export function useActivity(range: Range, key: string) {
   }
 }
 
+/** Says once, for all four numbers, what they are compared with. */
+export function Compared({ range }: { range: Range }) {
+  return <p className="activity__compared">{useMessages(M).compared(daysIn(range))}</p>
+}
+
 const sum = (points: TimePoint[], metric: Metric) => points.reduce((total, point) => total + point[metric], 0)
 
-export function Activity({ range, overview, past, series, error }: {
-  range: Range; overview?: Overview; past?: Overview; series?: { points: TimePoint[]; earlier: TimePoint[] }; error?: unknown
+export function Activity({ overview, past, series, error }: {
+  overview?: Overview; past?: Overview; series?: { points: TimePoint[]; earlier: TimePoint[] }; error?: unknown
 }) {
   const t = useMessages(M)
   const format = useFormat()
@@ -58,12 +61,11 @@ export function Activity({ range, overview, past, series, error }: {
     ...(['runs', 'delivered', 'clicks'] as const).map((id) => ({ id, value: shown[id], prior: past?.[id] })),
     ...(drawn ? [{ id: 'new_contacts' as const, value: sum(drawn.points, 'new_contacts'), prior: sum(drawn.earlier, 'new_contacts') }] : []),
   ]
-  const priorName = t.prior(daysIn(range))
   const compare = (value: number, prior: number) => {
-    if (value === prior) return t.same(priorName)
-    if (!prior) return t.first(priorName)
+    if (value === prior) return t.same
+    if (!prior) return t.first
     const share = format.percent(Math.abs(value - prior) / prior)
-    return value > prior ? t.more(share, priorName) : t.less(share, priorName)
+    return value > prior ? t.more(share) : t.less(share)
   }
   return (
     <div className="activity" data-stale={(error === undefined && !(overview && series)) || undefined}>

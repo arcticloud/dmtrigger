@@ -210,16 +210,16 @@ def _delete_segment(req: Request) -> Response:
 def registry_routes() -> tuple[Route, ...]:
     """Return authenticated CRUD routes for tags, fields and saved segments."""
     return (
-        Route("GET", "/api/v1/tags", "read", _list_tags),
-        Route("POST", "/api/v1/tags", "write", _create_tag),
-        Route("PUT", "/api/v1/tags/{tag_key}", "write", _update_tag),
-        Route("DELETE", "/api/v1/tags/{tag_key}", "write", _delete_tag),
-        Route("GET", "/api/v1/fields", "read", _list_fields),
-        Route("POST", "/api/v1/fields", "write", _create_field),
-        Route("PUT", "/api/v1/fields/{field_key}", "write", _update_field),
-        Route("DELETE", "/api/v1/fields/{field_key}", "write", _delete_field),
+        Route("GET", "/api/v1/tags", "read", _list_tags, agent=True),
+        Route("POST", "/api/v1/tags", "write", _create_tag, agent=True, log="settings"),
+        Route("PUT", "/api/v1/tags/{tag_key}", "write", _update_tag, log="settings"),
+        Route("DELETE", "/api/v1/tags/{tag_key}", "write", _delete_tag, log="settings"),
+        Route("GET", "/api/v1/fields", "read", _list_fields, agent=True),
+        Route("POST", "/api/v1/fields", "write", _create_field, agent=True, log="settings"),
+        Route("PUT", "/api/v1/fields/{field_key}", "write", _update_field, log="settings"),
+        Route("DELETE", "/api/v1/fields/{field_key}", "write", _delete_field, log="settings"),
         Route("GET", "/api/v1/segments", "read", _list_segments),
-        Route("POST", "/api/v1/segments", "write", _create_segment),
-        Route("PUT", "/api/v1/segments/{segment_key}", "write", _update_segment),
-        Route("DELETE", "/api/v1/segments/{segment_key}", "write", _delete_segment),
+        Route("POST", "/api/v1/segments", "write", _create_segment, log="settings"),
+        Route("PUT", "/api/v1/segments/{segment_key}", "write", _update_segment, log="settings"),
+        Route("DELETE", "/api/v1/segments/{segment_key}", "write", _delete_segment, log="settings"),
     )

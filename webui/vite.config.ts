@@ -16,5 +16,7 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    // The panel of an account and the profile in front of several accounts.
+    rollupOptions: { input: { index: fileURLToPath(new URL('./index.html', import.meta.url)), profile: fileURLToPath(new URL('./profile.html', import.meta.url)) } },
   },
 })

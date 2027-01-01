@@ -257,7 +257,8 @@ def test_publishing_needs_the_products(shop):
 
 def test_no_link_in_the_first_answer_to_a_comment():
     spec = graph_spec({"first": sale()["nodes"]["first"] | {"next": "end"}}, trigger="comment_keyword")
-    assert simulate(spec, {"event": {"type": "comment"}})["state"] == "failed"
+    with pytest.raises(ValidationError, match="first_reply"):
+        simulate(spec, {"event": {"type": "comment"}})
 
 
 # ------------------------------------------------------------------------------------------------ the agent
@@ -267,15 +268,16 @@ def test_the_advice_and_the_agent(shop):
     payments.save_product(shop.store, product(id="book", provider="generic"), create=True, now=1)
     flow_defs.save_flow(shop.store, card_sale(), create=True, now=1)
     service = payments.Payments(shop.store, {"stripe": SECRETS["stripe"]}, BASE, lambda: None)
-    srv = make_server("127.0.0.1", 0, store=shop.store, wake=lambda: None, routes=(*flow_routes(), *payment_routes(service)))
+    srv = make_server("127.0.0.1", 0, store=shop.store, wake=lambda: None,
+                      routes=(*flow_routes(service.view), *payment_routes(service)))
     threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
     try:
         token = create_token(shop.store, "agent", ["write"], now=1.0)["token"]
         agent = mcp.Tools(mcp.Api(f"http://127.0.0.1:{srv.server_port}", token))
-        (found,) = [item for item in agent.check_flow("sale") if item["rule"] == "payments"]
+        (found,) = [item for item in agent.check_flow("sale")["result"] if item["rule"] == "payments"]
         assert "book" in found["text"]
-        assert agent.simulate_flow("sale", event="dm", paid=["course"])["conversation"][-1]["text"] == "yes"
-        shown = agent.api("POST", "/api/v1/flows/sale/simulate", {"payments": {"course": True}})
+        assert agent.simulate_flow("sale", event="dm", paid=["course"])["result"]["conversation"][-1]["text"] == "yes"
+        shown = agent.hub.api("POST", "/api/v1/flows/sale/simulate", {"payments": {"course": True}})
         assert shown["messages"][0]["cards"][0]["buttons"][0]["url"] == LINK + "0" * 22
         assert shown["messages"][-1]["text"] == "yes" and rows(shop) == []
     finally:

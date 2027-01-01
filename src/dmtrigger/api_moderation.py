@@ -52,7 +52,7 @@ def _decide(req: Request) -> Response:
 def moderation_routes() -> tuple[Route, ...]:
     return (
         Route("GET", MODERATION_PATH, "read", _handler(_get)),
-        Route("PUT", MODERATION_PATH, "write", _handler(_put)),
+        Route("PUT", MODERATION_PATH, "write", _handler(_put), log="settings"),
         Route("GET", COMMENTS_PATH, "read", _handler(_list, frozenset(("state", "limit", "offset")))),
         Route("POST", COMMENTS_PATH + "/{comment_id}", "operator", _handler(_decide)),
     )

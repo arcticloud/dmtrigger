@@ -278,14 +278,14 @@ def test_the_api_and_the_agent(tracked):
         api = mcp.Api(f"http://127.0.0.1:{srv.server_address[1]}", token)
         agent = mcp.Tools(api)
         publish(tracked, flow())
-        assert agent.simulate_flow("flow", event="dm")["last_step"] == "branch"
-        assert agent.simulate_flow("flow", event="dm", opened=["first.b1"])["last_step"] == "else"
+        assert agent.simulate_flow("flow", event="dm")["result"]["last_step"] == "branch"
+        assert agent.simulate_flow("flow", event="dm", opened=["first.b1"])["result"]["last_step"] == "else"
         answer = mcp.handle(agent, {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
             "name": "simulate_flow", "arguments": {"id": "flow", "opened": ["nope"]}}})["result"]
         assert answer["isError"] and "/links" in answer["content"][0]["text"]
         for counted, expected in ((True, "branch"), (False, "else")):
             restart(tracked, track_links=counted)
-            assert ("links" in {item["rule"] for item in agent.check_flow("flow")}) is not counted
+            assert ("links" in {item["rule"] for item in agent.check_flow("flow")["result"]}) is not counted
             for path, body in (("/api/v1/flows/flow/simulate", {}), ("/api/v1/flows/simulate", {"spec": flow(), "inputs": {}})):
                 assert api("POST", path, body)["messages"][-1]["text"] == expected
     finally:

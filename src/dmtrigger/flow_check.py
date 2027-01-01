@@ -7,9 +7,11 @@ hint that a message is waiting, and nothing arrives later than 24 hours after th
 from __future__ import annotations
 
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 
-from .flow_spec import AI_EXITS, asked_links, asks_hours, product_buttons
+from .flow_defs import _reached_messages
+from .flow_runs import MAX_STEPS
+from .flow_spec import AI_EXITS, asked_links, asks_hours, message_postbacks, product_buttons
 from .texts import _HANDLE, _URLISH
 
 MIN_GREETINGS = MIN_REPLIES = 10
@@ -17,6 +19,8 @@ FIRST_MESSAGE_MAX = 160
 WINDOW_S = 23 * 3600                    # an hour below Meta's 24, for the queue
 _TEMPLATE = re.compile(r"\{\{.*?\}\}")
 _WORD_TRIGGERS = ("comment_keyword", "live_comment", "dm_keyword", "story_reply")
+_COMMENT_TRIGGERS = ("comment_keyword", "live_comment")      # only these can be held to some posts
+_NEXT_POST = object()                                       # the post a trigger waits for, not out yet
 
 _TEXT = {
     "placeholder": ("error", "Link {0} is an example. Put your own link there before publishing.",
@@ -111,10 +115,36 @@ def _plain(word: str) -> str:
     return word.casefold().replace("ё", "е")
 
 
-def _words(spec: dict) -> set[str]:
-    return {_plain(word) for trigger in spec["triggers"] if trigger["type"] in _WORD_TRIGGERS
-            for group in ("whole_word", "equals", "contains", "starts_with")
+def _trigger_words(trigger: dict) -> set[str]:
+    return {_plain(word) for group in ("whole_word", "equals", "contains", "starts_with")
             for word in (trigger.get("match") or {}).get(group, [])}
+
+
+def _words(spec: dict) -> set[str]:
+    return set().union(*(_trigger_words(trigger) for trigger in spec["triggers"] if trigger["type"] in _WORD_TRIGGERS))
+
+
+def _posts(spec: dict, trigger: dict, bound: Mapping[tuple[str, str], str]) -> set | None:
+    """The posts a trigger answers under; None when the post does not matter."""
+    match = trigger.get("match") or {}
+    if trigger["type"] not in _COMMENT_TRIGGERS:
+        return None
+    if match.get("next_media"):
+        return {bound.get((spec["id"], trigger.get("id")), _NEXT_POST)}
+    return set(match.get("media_ids") or ()) or None
+
+
+def _clashing(spec: dict, other: dict, bound: Mapping[tuple[str, str], str]) -> set[str]:
+    """The words of `spec` that `other` answers too: for the same kind of event and under a post both take."""
+    found: set[str] = set()
+    for mine in spec["triggers"]:
+        for theirs in other["triggers"]:
+            if mine["type"] != theirs["type"] or mine["type"] not in _WORD_TRIGGERS:
+                continue
+            a, b = _posts(spec, mine, bound), _posts(other, theirs, bound)
+            if a is None or b is None or a & b:
+                found |= _trigger_words(mine) & _trigger_words(theirs)
+    return found
 
 
 def _links(spec: dict) -> set[str]:
@@ -123,6 +153,11 @@ def _links(spec: dict) -> set[str]:
         out |= {block["url"] for block in node.get("blocks", []) if "url" in block}
         out |= {card["image_url"] for block in node.get("blocks", []) for card in block.get("cards", []) if "image_url" in card}
     return out
+
+
+def _commented(node: dict) -> bool:
+    """Whether a message step speaks to somebody who came by a comment."""
+    return (node.get("when") or {}).get("source") in (None, "comment")
 
 
 def _before_first_tap(spec: dict) -> tuple[list[str], list[str], list[str]]:
@@ -135,11 +170,16 @@ def _before_first_tap(spec: dict) -> tuple[list[str], list[str], list[str]]:
             continue
         seen.add(node_id)
         node = nodes[node_id]
-        if node["type"] == "message":
+        if node["type"] == "message" and _commented(node):
             if node.get("delivery") == "comment_reply":
                 replies += _variants(node)
-            elif (node.get("when") or {}).get("source") != "dm":
+            else:
                 first += _variants(node)
+                if message_postbacks(node):          # the run waits for the tap; only a public reply leaves with it
+                    public = nodes.get(node.get("next"), {})
+                    if public.get("delivery") == "comment_reply" and _commented(public):
+                        replies += _variants(public)
+                    continue
         elif any(b["when"]["field"] == "contact.is_follower" for b in node.get("branches", [])):
             early.append(node_id)
         todo += [target for target, _, acted in _steps(node) if not acted]
@@ -149,19 +189,22 @@ def _before_first_tap(spec: dict) -> tuple[list[str], list[str], list[str]]:
 def _late(spec: dict) -> list[str]:
     """Messages that can leave after the 24-hour window; a tap or an answer opens a new one."""
     nodes, late = spec["nodes"], set()
-    silence, todo = {spec["entry"]: 0}, [spec["entry"]]
-    while todo:
-        node_id = todo.pop()
-        node, waited = nodes[node_id], silence[node_id]
-        if waited > WINDOW_S and node["type"] in ("message", "question", "ai_answer", "booking") \
-                and node.get("delivery") != "comment_reply":
-            late.add(node_id)
-            continue
-        for target, seconds, acted in _steps(node):
-            after = 0 if acted else min(waited + seconds, 8 * 86400)      # a loop over a delay stops growing here
-            if after > silence.get(target, -1):
-                silence[target] = after
-                todo.append(target)
+    longest: dict[str, int] = {}            # the longest silence a step was reached with, in as many steps or fewer
+    reached = {spec["entry"]: 0}            # the steps a run can be at after as many moves, with the silence before them
+    for _ in range(MAX_STEPS):              # a run makes no more, whatever it loops over
+        following: dict[str, int] = {}
+        for node_id, waited in reached.items():
+            if waited <= longest.get(node_id, -1):
+                continue
+            longest[node_id] = waited
+            node = nodes[node_id]
+            if waited > WINDOW_S and node["type"] in ("message", "question", "ai_answer", "booking") \
+                    and node.get("delivery") != "comment_reply":
+                late.add(node_id)
+                continue
+            for target, seconds, acted in _steps(node):
+                following[target] = max(0 if acted else waited + seconds, following.get(target, 0))
+        reached = following
     return sorted(late)
 
 
@@ -184,9 +227,12 @@ def _asked_at_once(spec: dict) -> list[str]:
 
 
 def check(spec: dict, others: list[dict] = (), *, lang: str = "en", hours_set: bool = True,
-          links_counted: bool = True, unpaid: Collection[str] = ()) -> list[dict]:
+          links_counted: bool = True, unpaid: Collection[str] = (), live: list[dict] | None = None,
+          bound: Mapping[tuple[str, str], str] | None = None) -> list[dict]:
     """Findings `{level, rule, text}` for a parsed spec; `others` are the other flows of the same account and `unpaid`
-    the payment products whose service has no secret here."""
+    the payment products whose service has no secret here. `live` are the published versions of the running flows,
+    None when the caller does not know them and `others` stand in. `bound` names the post of each `next_media` trigger
+    that has one, by flow and trigger."""
     found: list[dict] = []
 
     def add(rule: str, *values) -> None:
@@ -196,8 +242,10 @@ def check(spec: dict, others: list[dict] = (), *, lang: str = "en", hours_set: b
     kinds, words = {trigger["type"] for trigger in spec["triggers"]}, _words(spec)
     for link in sorted(link for link in _links(spec) if link.startswith("https://example.com")):
         add("placeholder", link)
+    # Only a comment under a post gets a public reply: a live video has none, so a link there stops nothing.
+    public = {node_id for node_id, source, live, _ in _reached_messages(spec) if source == "comment" and not live}
     for node_id, node in sorted(spec["nodes"].items()):
-        if node.get("delivery") == "comment_reply" \
+        if node_id in public and node.get("delivery") == "comment_reply" \
                 and any(_URLISH.search(_HANDLE.sub(" ", _TEMPLATE.sub(" ", text))) for text in _variants(node)):
             add("reply_link", node_id)
     first, replies, early = _before_first_tap(spec)
@@ -228,12 +276,15 @@ def check(spec: dict, others: list[dict] = (), *, lang: str = "en", hours_set: b
         add("payments", product)
     for node_id in _asked_at_once(spec):
         add("at_once", node_id)
-    for other in others:
-        if other["id"] == spec["id"]:
+    drafts = {other["id"]: other for other in others}
+    answering = drafts if live is None else {other["id"]: other for other in live}
+    for other_id in sorted(drafts.keys() | answering.keys()):
+        if other_id == spec["id"]:
             continue
-        for word in sorted(words & _words(other)):
-            add("same_word", word, other["id"])
-        if repeated := len(_texts(spec) & _texts(other)):
-            add("same_text", repeated, other["id"])
+        if other_id in answering:
+            for word in sorted(_clashing(spec, answering[other_id], bound or {})):
+                add("same_word", word, other_id)
+        if other_id in drafts and (repeated := len(_texts(spec) & _texts(drafts[other_id]))):
+            add("same_text", repeated, other_id)
     order = {"error": 0, "warn": 1, "tip": 2}
     return sorted(found, key=lambda item: order[item["level"]])

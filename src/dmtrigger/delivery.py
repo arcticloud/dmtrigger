@@ -35,6 +35,14 @@ READ_PRIORITY: dict[str, int] = {"read_follower": 0, "ai_answer": 5}
 CAMPAIGN_PRIORITY = 6
 CAMPAIGN_KEYS = ("broadcast:", "sequence:")
 
+# A message a flow sends after a pause this long: nobody sits and waits for it, so what people have just asked for goes
+# first. A short pause before the material is a part of the answer.
+FOLLOW_UP_AFTER_S = 900
+FOLLOW_UP_PRIORITY = 5
+# It is not worth much later: after this long in the queue it is dropped.
+FOLLOW_UP_WAIT_S = 3600.0
+FOLLOW_UP_DROPPED = "follow_up_dropped"
+
 # These account-level jobs may be enqueued without a contact.
 ACCOUNT_LEVEL_KINDS = frozenset({"broadcast_fanout", "owner_alert", "meta_request"})
 
@@ -167,6 +175,15 @@ def _same_intent(
     )
 
 
+def is_follow_up(c: sqlite3.Connection, run_id: int | None, contact_id: str | None, now: float) -> bool:
+    """The run went on after a long pause, and the person has done nothing since the pause began."""
+    return run_id is not None and c.execute(
+        "SELECT 1 FROM jobs WHERE run_id=? AND kind='run_step' AND status<>'cancelled' AND due_at<=? "
+        "AND due_at-created_at>=? "
+        "AND created_at>=COALESCE((SELECT last_user_action_at FROM contacts WHERE igsid=?), 0) LIMIT 1",
+        (run_id, now, FOLLOW_UP_AFTER_S, contact_id)).fetchone() is not None
+
+
 def enqueue(
     c: sqlite3.Connection,
     kind: str,
@@ -195,6 +212,12 @@ def enqueue(
     contact_id = _validate_contact(c, kind, contact_id)
     run_id = _validate_run(c, run_id, contact_id)
 
+    if kind == "send_dm" and dedupe_key.startswith(CAMPAIGN_KEYS):
+        priority = CAMPAIGN_PRIORITY
+    elif kind == "send_dm" and is_follow_up(c, run_id, contact_id, now):
+        priority = FOLLOW_UP_PRIORITY
+    else:
+        priority = KIND_PRIORITY[kind] if kind in KIND_PRIORITY else READ_PRIORITY[kind]
     insert = c.execute(
         "INSERT INTO jobs ("
         "flow_id, run_id, contact_id, kind, due_at, deadline_at, status, attempts,"
@@ -208,8 +231,7 @@ def enqueue(
             due_at,
             deadline_at,
             dedupe_key,
-            CAMPAIGN_PRIORITY if kind == "send_dm" and dedupe_key.startswith(CAMPAIGN_KEYS)
-            else KIND_PRIORITY[kind] if kind in KIND_PRIORITY else READ_PRIORITY[kind],
+            priority,
             params_text,
             now,
             now,
@@ -240,6 +262,8 @@ def enqueue(
 
 __all__ = [
     "ACCOUNT_LEVEL_KINDS",
+    "FOLLOW_UP_DROPPED",
+    "FOLLOW_UP_PRIORITY",
     "KIND_PRIORITY",
     "READ_PRIORITY",
     "EnqueueConflict",

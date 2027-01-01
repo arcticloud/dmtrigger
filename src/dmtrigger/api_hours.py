@@ -33,5 +33,5 @@ def _delete(req: Request) -> Response:
 
 
 def hours_routes() -> tuple[Route, ...]:
-    return (Route("GET", HOURS_PATH, "read", _get), Route("PUT", HOURS_PATH, "write", _put),
-            Route("DELETE", HOURS_PATH, "write", _delete))
+    return (Route("GET", HOURS_PATH, "read", _get), Route("PUT", HOURS_PATH, "write", _put, log="settings"),
+            Route("DELETE", HOURS_PATH, "write", _delete, log="settings"))

@@ -154,7 +154,8 @@ def test_code_word_bound_to_another_post_is_not_spam(env):
     assert hides(env) == [] and state(env) is None and env.store.q("SELECT 1 FROM flows") == []
 
 
-NODES = {"first": {"type": "message", "blocks": [{"type": "text", "text": "Hi"}], "next": "end"}}
+NODES = {"first": {"type": "message", "next": "end", "blocks": [{"type": "text", "text": "Hi"}, {"type": "buttons", "buttons": [
+    {"id": "ok", "type": "postback", "title": "OK", "next": "end"}]}]}}
 
 
 def test_flow_trigger_is_answered_and_not_hidden(env):

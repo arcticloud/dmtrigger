@@ -31,6 +31,7 @@ SESSION_EXPIRED = 102                   # next to 190 in Meta's list for the Pag
 class Messenger(Graph):
     name = "messenger"
     knows_followers = False
+    has_photos = False
     title = "Messenger"
     entry_triggers = ("comment_keyword", "ref_link", "ad_click")
     chat_link = "https://m.me/{}?ref="

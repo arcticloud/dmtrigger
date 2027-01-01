@@ -2,7 +2,7 @@
 import pytest
 
 from conftest import graph_spec
-from dmtrigger.flow_spec import ValidationError, parse_spec
+from dmtrigger.flow_spec import ValidationError, parse_draft, parse_spec
 
 TEXT = {"type": "text", "text": "x"}
 RICH = {
@@ -50,3 +50,18 @@ def test_allowed_after_a_press_or_only_for_dms():
     assert first_reply_paths({"first": GREET, "rich": rich()}) == []
     assert first_reply_paths({"first": rich(when={"source": "dm"})}) == []
     assert first_reply_paths({"first": {**GREET, "next": "rich"}, "rich": rich()}) == []
+
+
+POST = {"id": "p", "type": "postback", "title": "P", "next": "end"}
+LINK = {"id": "u", "type": "url", "title": "U", "url": "https://e.com"}
+
+
+@pytest.mark.parametrize("buttons, refused", [
+    ([], True), ([LINK], True), ([POST, {**POST, "id": "q"}], True), ([LINK, POST], True), ([POST], False)])
+def test_the_private_reply_has_exactly_one_postback_button(buttons, refused):
+    blocks = [TEXT, {"type": "buttons", "buttons": buttons}] if buttons else [TEXT]
+    spec = graph_spec({"first": {"type": "message", "blocks": blocks, "next": "end"}}, trigger="comment_keyword")
+    found = [(i["path"], i["message"]) for i in parse_draft(spec)[1] if i["blocking"]]
+    expected = ("/nodes/first/blocks", "first_reply: the first answer to a comment must be text with one postback button")
+    assert found == ([expected] if refused else [])
+    assert bool(errors := first_reply_paths({"first": spec["nodes"]["first"]})) is refused, errors

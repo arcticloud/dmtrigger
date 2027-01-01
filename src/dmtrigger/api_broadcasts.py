@@ -221,13 +221,13 @@ def broadcast_routes() -> tuple[Route, ...]:
     """Return authenticated broadcast draft and control routes."""
     return (
         Route("GET", BROADCASTS_PATH, "read", _list_broadcast),
-        Route("POST", BROADCASTS_PATH, "write", _create_broadcast),
+        Route("POST", BROADCASTS_PATH, "write", _create_broadcast, log="broadcast"),
         Route("GET", BROADCAST_PATH, "read", _get_broadcast),
-        Route("PUT", BROADCAST_PATH, "write", _update_broadcast),
-        Route("DELETE", BROADCAST_PATH, "write", _delete_broadcast),
+        Route("PUT", BROADCAST_PATH, "write", _update_broadcast, log="broadcast"),
+        Route("DELETE", BROADCAST_PATH, "write", _delete_broadcast, log="broadcast"),
         Route("POST", DRY_RUN_PATH, "read", _dry_run_broadcast),
-        Route("POST", SCHEDULE_PATH, "write", _schedule_broadcast),
-        Route("POST", PAUSE_PATH, "write", _pause_broadcast),
-        Route("POST", RESUME_PATH, "write", _resume_broadcast),
-        Route("POST", CANCEL_PATH, "write", _cancel_broadcast),
+        Route("POST", SCHEDULE_PATH, "write", _schedule_broadcast, log="broadcast"),
+        Route("POST", PAUSE_PATH, "write", _pause_broadcast, log="broadcast"),
+        Route("POST", RESUME_PATH, "write", _resume_broadcast, log="broadcast"),
+        Route("POST", CANCEL_PATH, "write", _cancel_broadcast, log="broadcast"),
     )

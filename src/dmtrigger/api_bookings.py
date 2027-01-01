@@ -91,14 +91,14 @@ def booking_routes(public_url: str = "") -> tuple[Route, ...]:
 
     return (
         Route("GET", SERVICES_PATH, "read", _handler(_services)),
-        Route("POST", SERVICES_PATH, "write", _handler(_create_service)),
-        Route("PUT", SERVICES_PATH + "/{service_id}", "write", _handler(_update_service)),
-        Route("DELETE", SERVICES_PATH + "/{service_id}", "write", _handler(_delete_service)),
+        Route("POST", SERVICES_PATH, "write", _handler(_create_service), log="settings"),
+        Route("PUT", SERVICES_PATH + "/{service_id}", "write", _handler(_update_service), log="settings"),
+        Route("DELETE", SERVICES_PATH + "/{service_id}", "write", _handler(_delete_service), log="settings"),
         Route("GET", BOOKINGS_PATH, "read", _handler(_list, _LIST_QUERY)),
         Route("POST", BOOKINGS_PATH, "operator", _handler(_create)),
         Route("POST", BOOKINGS_PATH + "/{booking_id}/confirm", "operator", _handler(_decide("confirmed"))),
         Route("POST", BOOKINGS_PATH + "/{booking_id}/cancel", "operator", _handler(_decide("cancelled"))),
         Route("GET", FEED_PATH, "write", feed()),         # the address opens the calendar to whoever has it
-        Route("POST", FEED_PATH, "write", feed(booking_feed.replace)),
-        Route("DELETE", FEED_PATH, "write", feed(booking_feed.turn_off)),
+        Route("POST", FEED_PATH, "write", feed(booking_feed.replace), log="settings"),
+        Route("DELETE", FEED_PATH, "write", feed(booking_feed.turn_off), log="settings"),
     )

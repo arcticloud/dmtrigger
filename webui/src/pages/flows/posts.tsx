@@ -110,7 +110,7 @@ function Trouble({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   const errorText = useErrorText()
   const code = error instanceof ApiError ? error.code : ''
   if (code === 'not_connected' || code === 'token_rejected') return (
-    <Notice tone="warn" action={<a className="btn btn--secondary btn--s" href={href('settings')}>{t.toSettings}</a>}>{code === 'not_connected' ? t.postsNotConnected : t.postsRejected}</Notice>)
+    <Notice tone="warn" action={<a className="btn btn--secondary btn--s" href={href('settings', 'account')}>{t.toSettings}</a>}>{code === 'not_connected' ? t.postsNotConnected : t.postsRejected}</Notice>)
   return (
     <Notice tone="danger" action={<Button size="s" onClick={onRetry}>{common.retry}</Button>}>
       {code === 'meta_rate_limited' ? t.postsWait : code === 'meta_error' || code === 'meta_unavailable' ? t.postsNoAnswer : errorText(error)}

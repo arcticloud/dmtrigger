@@ -282,10 +282,10 @@ def sequence_routes() -> tuple[Route, ...]:
     """Return authenticated sequence and subscription routes."""
     return (
         Route("GET", SEQUENCES_PATH, "read", _list_sequences),
-        Route("POST", SEQUENCES_PATH, "write", _create_sequence),
+        Route("POST", SEQUENCES_PATH, "write", _create_sequence, log="sequence"),
         Route("GET", SEQUENCE_PATH, "read", _get_sequence),
-        Route("PUT", SEQUENCE_PATH, "write", _update_sequence),
-        Route("DELETE", SEQUENCE_PATH, "write", _delete_sequence),
+        Route("PUT", SEQUENCE_PATH, "write", _update_sequence, log="sequence"),
+        Route("DELETE", SEQUENCE_PATH, "write", _delete_sequence, log="sequence"),
         Route("POST", DRY_RUN_PATH, "read", _dry_run_sequence),
         Route("GET", CONTACT_SEQUENCES_PATH, "read", _list_contact_sequences),
         Route("POST", CONTACT_SEQUENCE_PATH, "operator", _subscribe_sequence),

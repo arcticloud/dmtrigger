@@ -1,11 +1,14 @@
 """What the panel learns about the messenger."""
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 from channel_env import channel_env
+from conftest import USER, comment_env, feed, make_spec, postback_env
 
-from dmtrigger.api_channel import CHANNEL_PATH, CONNECTION_PATH, ENTRY_TRIGGERS, channel_routes
+from dmtrigger import admin
+from dmtrigger.api_channel import CHANNEL_PATH, CONNECTION_PATH, ENTRY_TRIGGERS, channel_routes, describe
 from dmtrigger.channels import channel_class
 from dmtrigger.config import CHANNELS
 from dmtrigger.meta import Graph
@@ -57,3 +60,32 @@ def test_instagram_keeps_its_own_connection_route(env):
     routes = channel_routes(env.engine.acc, env.engine.graph, connection=False)
     assert [r.path for r in routes] == [CHANNEL_PATH]
     assert Graph.entry_triggers == ENTRY_TRIGGERS and all(channel_class(n).title for n in CHANNELS if n != "instagram")
+
+
+TITLES = ("Done, send it", "Send it anyway")
+MODES = {"gate": {"follow_gate": True, "soft_ask": TITLES},   # the gate wins over titles left in the configuration
+         "none": {"follow_gate": False, "soft_ask": ()},
+         "soft_ask": {"follow_gate": False, "soft_ask": TITLES}}
+
+
+@pytest.mark.parametrize("mode", sorted(MODES))
+def test_the_panel_is_told_what_this_account_sends_after_the_button(env, mode):
+    acc = replace(env.engine.acc, limits=replace(env.engine.lim, **MODES[mode]))
+    env.engine.acc, env.engine.lim, env.worker.lim = acc, acc.limits, acc.limits
+    told = describe(acc, env.engine.graph)["delivery"]
+    assert told == {"follow": mode, "buttons": list(TITLES) if mode == "soft_ask" else []}
+    spec = make_spec()
+    admin.word_add(env.store, spec, now=env.clock())
+    env.meta.follow = False
+    feed(env, comment_env("гайд"))
+    env.run_for(10)
+    greeting = env.meta.posts()[0][1]["message"]["attachment"]["payload"]["buttons"][0]["payload"]
+    env.meta.calls.clear()
+    feed(env, postback_env(greeting))
+    env.run_for(120)
+    sent = [d["message"]["attachment"]["payload"] for _, d in env.meta.posts() if d.get("recipient") == {"id": USER}]
+    buttons = [(b["type"], b["title"]) for b in sent[0]["buttons"]]
+    material = [("web_url", b["title"]) for b in spec["material_buttons"]]
+    asked = {"gate": [spec["recheck_button"]], "soft_ask": told["buttons"], "none": None}[told["follow"]]
+    assert len(sent) == 1
+    assert buttons == (material if asked is None else [("postback", title) for title in asked])

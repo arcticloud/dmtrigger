@@ -16,8 +16,8 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Callable
 
-from . import (api, api_tokens, broadcasts, contact_attributes, contacts, demo_media, flow_defs, inbox, messaging_profile,
-               moderation, payments, segments, sequences)
+from . import (api, api_tokens, audit, broadcasts, contact_attributes, contacts, demo_media, flow_defs, inbox, messaging_profile,
+               moderation, payments, segments, sequences, words)
 from .config import Account, Limits, Secrets
 from .event_hooks import EventSender
 from .flow import Engine
@@ -81,6 +81,7 @@ TEXT = {
         "badmail": "maya at mail",
         "starters": ("How do I get the free guide?", "How much does it cost?"),
         "menu": ("Free guide", "Prices", "My website"),
+        "editor": "Anna", "helper": "AI assistant",
     },
     "ru": {
         "word": "гайд", "price": "цена", "guide_flow": "Гайд из комментария", "price_flow": "Запрос цены",
@@ -124,6 +125,63 @@ TEXT = {
         "badmail": "майя собака мейл",
         "starters": ("Как получить бесплатный гайд?", "Сколько стоит работа с тобой?"),
         "menu": ("Бесплатный гайд", "Цены", "Мой сайт"),
+        "editor": "Аня", "helper": "ИИ-помощник",
+    },
+}
+
+
+WORDS = {
+    "en": {
+        "openers": (
+            "Hi {name}!", "Hey {name}!", "Hello {name}!", "{name}, hi!", "{name}, hello!", "Good to see you, {name}!",
+            "Thanks for the comment, {name}!", "Glad you asked, {name}!", "Nice to meet you, {name}!",
+            "{name}, thanks for writing!", "Hi there, {name}!", "Hey there, {name}!", "{name}, you are quick!",
+            "Great to hear from you, {name}!", "Welcome, {name}!", "{name}, good timing!", "Happy to help, {name}!",
+            "{name}, here I am!", "Oh, hi {name}!", "Thank you, {name}!"),
+        "leads": ("Done!", "Sent!", "Check your Direct!", "It is on its way!", "Just sent it!", "Look in your messages!",
+                  "All yours!", "I wrote to you!", "You have got mail!", "It is waiting for you!", "Delivered!",
+                  "Answered in private!"),
+        "greeting": "{opener} The {thing} is ready. Tap the button and I will send it right here.",
+        "reply": "{lead} If you do not see it, write “{word}” to me in Direct.",
+        "follow": "I do not see you among my followers yet. Follow me and tap the button, and the {thing} is yours.",
+        "material": "Here is the {thing}. Save it so that you do not lose it.",
+        "button": "Send it to me", "recheck": "I follow you now",
+        "words": {
+            "checklist": ("checklist", ("checklist", "check list"), "checklist", (("Open the checklist", "checklist"),)),
+            "template": ("template", ("template", "templates"), "template",
+                         (("Get the template", "template"), ("How to use it", "template-video"))),
+            "preset": ("preset", ("preset", "presets"), "preset", (("Download the preset", "preset"),)),
+        },
+        "new_greeting": "Hi {name}! I have updated the checklist. Tap the button and take the new one.",
+        "new_material": "Here is the new checklist. Now it has a page about covers.",
+        "new_buttons": (("Open the checklist", "checklist-2"), ("Watch the lesson", "lesson")),
+        "unfinished": ("webinar", "webinar", "Hi {name}! The webinar starts soon. Tap the button to save your seat."),
+    },
+    "ru": {
+        "openers": (
+            "Привет, {name}!", "{name}, привет!", "Приветствую, {name}!", "{name}, приветствую!", "Добрый день, {name}!",
+            "{name}, добрый день!", "Спасибо за комментарий, {name}!", "{name}, спасибо за комментарий!", "Хей, {name}!",
+            "{name}, хей!", "Привет-привет, {name}!", "{name}, рад тебе!", "Отлично, {name}!", "{name}, отличный выбор!",
+            "Здравствуй, {name}!", "{name}, здравствуй!", "{name}, я уже здесь!", "О, {name}, привет!",
+            "{name}, как хорошо, что ты здесь!", "Ура, {name}!"),
+        "leads": ("Отправил в директ.", "Готово, загляни в директ.", "Написал тебе в директ.", "Проверь директ.",
+                  "Всё уже в директе.", "Лови сообщение в директе.", "Ответил тебе лично.", "Прислал в личные сообщения.",
+                  "Загляни в сообщения.", "Отправил, смотри директ.", "Сделано, письмо в директе.", "Уже у тебя в директе."),
+        "greeting": "{opener} Твой {thing} уже готов. Нажми на кнопку, и я пришлю его прямо сюда.",
+        "reply": "{lead} Если сообщения нет, напиши мне в директ слово «{word}».",
+        "follow": "Пока не вижу тебя среди подписчиков. Подпишись, нажми на кнопку, и {thing} будет у тебя.",
+        "material": "Держи {thing}. Сохрани, чтобы не потерять.",
+        "button": "Получить", "recheck": "Подписка есть",
+        "words": {
+            "checklist": ("cheklist", ("чеклист", "чек лист"), "чек-лист", (("Открыть чек-лист", "checklist"),)),
+            "template": ("shablon", ("шаблон", "шаблоны"), "шаблон",
+                         (("Забрать шаблон", "template"), ("Как пользоваться", "template-video"))),
+            "preset": ("preset", ("пресет", "пресеты"), "пресет", (("Скачать пресет", "preset"),)),
+        },
+        "new_greeting": "Привет, {name}! Я обновил чек-лист. Нажми на кнопку и забери новый.",
+        "new_material": "Держи новый чек-лист. В нём появилась страница про обложки.",
+        "new_buttons": (("Открыть чек-лист", "checklist-2"), ("Посмотреть урок", "lesson")),
+        "unfinished": ("vebinar", "вебинар", "Привет, {name}! Скоро вебинар. Нажми на кнопку, и я запишу тебя."),
     },
 }
 
@@ -266,11 +324,59 @@ def demo_profile(lang: str) -> dict[str, Any]:
                      {"type": "url", "title": site, "url": "https://example.com/"}]}
 
 
-def _comment(contact: str, username: str, text: str, n: int, at: float) -> dict:
+def demo_word(lang: str, name: str) -> dict[str, Any]:
+    """A code word that passes the strict rules: every text is its own and names the thing of this word."""
+    t = WORDS[lang]
+    key, spellings, thing, buttons = t["words"][name]
+    return {
+        "key": key, "aliases": list(spellings),
+        "greetings": [t["greeting"].format(opener=opener, thing=thing) for opener in t["openers"]],
+        "greeting_button": t["button"], "not_subscribed": t["follow"].format(thing=thing), "recheck_button": t["recheck"],
+        "material": t["material"].format(thing=thing),
+        "material_buttons": [{"title": title, "url": f"https://example.com/{path}"} for title, path in buttons],
+        "comment_replies": [t["reply"].format(lead=lead, word=spellings[0]) for lead in t["leads"]],
+    }
+
+
+def _code_words(store: Store, feed: Callable[[dict], None], settle: Callable[[float], None], clock: _Clock,
+                *, lang: str, end: float) -> None:
+    """Three published code words people have used, a change to one prepared by an agent, and a word not finished."""
+    number = 0
+    for age, (name, people) in enumerate((("checklist", 17), ("template", 11), ("preset", 6))):
+        spec = demo_word(lang, name)
+        words.add(store, spec, now=end - (2 * age + 1) * DAY)
+        for n in range(people):
+            number += 1
+            person = (n + 5 * age) % len(PEOPLE)
+            contact = str(20000000000000000 + person)
+            feed(_comment(contact, PEOPLE[person][0], spec["aliases"][0], 5000 + number, clock(),
+                          media=f"demo-word-{number}"))
+            settle(20)
+            flow = store.q1("SELECT f.id, f.nonce FROM flows f JOIN words w ON w.id=f.word_id "
+                            "WHERE f.igsid=? AND w.key=?", (contact, spec["key"]))
+            if flow is not None and n % 4 != 3:
+                feed(_direct(contact, number, clock(), postback={
+                    "mid": f"demo-word-press-{number}", "title": spec["greeting_button"],
+                    "payload": f"dmtrigger:{flow['id']}:g:{flow['nonce']}"}))
+                settle(30)
+    words.set_active(store, demo_word(lang, "preset")["key"], False)
+    changed = demo_word(lang, "checklist")
+    live = words.get(store, changed["key"])["revision"]
+    changed["greetings"][0] = WORDS[lang]["new_greeting"]
+    changed["material"] = WORDS[lang]["new_material"]
+    changed["material_buttons"] = [{"title": title, "url": f"https://example.com/{path}"}
+                                   for title, path in WORDS[lang]["new_buttons"]]
+    words.save_draft(store, changed["key"], changed, None, live, agent="Claude", now=end - 2 * 3600)
+    key, word, hello = WORDS[lang]["unfinished"]
+    words.save_draft(store, key, {"key": key, "aliases": [word], "greetings": [hello],
+                                  "greeting_button": WORDS[lang]["button"]}, None, None, agent=None, now=end - 5 * 3600)
+
+
+def _comment(contact: str, username: str, text: str, n: int, at: float, *, media: str | None = None) -> dict:
     return {"object": "instagram", "entry": [{"id": IG_USER_ID, "time": int(at), "changes": [
         {"field": "comments", "value": {
             "from": {"id": contact, "username": username}, "id": f"demo-comment-{n}", "text": text,
-            "media": {"id": f"demo-media-{n % 4}", "media_product_type": "REELS"}}}]}]}
+            "media": {"id": media or f"demo-media-{n % 4}", "media_product_type": "REELS"}}}]}]}
 
 
 def _direct(contact: str, n: int, at: float, **content: Any) -> dict:
@@ -366,6 +472,7 @@ def seed(store: Store, engine: Engine, worker: Worker, clock: _Clock, *, lang: s
                 "mid": f"demo-tap-{counter}", "title": title, "payload": entries[title]}))
         settle(20)
 
+    _code_words(store, feed, settle, clock, lang=lang, end=end)
     visits = sorted((end - 6.9 * DAY + 6.88 * DAY * rng.random() ** 0.75, i) for i in range(len(PEOPLE) * 2))
     for n, (at, i) in enumerate(visits):
         person = i % len(PEOPLE)
@@ -422,6 +529,43 @@ def seed(store: Store, engine: Engine, worker: Worker, clock: _Clock, *, lang: s
         "message": {"text": t["cast_text"], "buttons": [
             {"title": t["cast_button"], "url": "https://example.com/lesson"}]}}, now=clock())
     _sell(store, t, now=clock())
+    _agent_draft(store, lang, now=clock())
+    _journal(store, t, now=clock())
+
+
+def _journal(store: Store, t: dict, *, now: float) -> None:
+    """Who changed what lately. The demo saves past the routes and the admin socket, which write the journal."""
+    owner, server = ("demo", "owner", None), ("server", "server", None)
+    editor, helper = ((name, role, api_tokens.create_token(store, name, [scope], now=now - 6 * DAY)["record"]["id"])
+                      for name, role, scope in ((t["editor"], "editor", "write"), (t["helper"], "agent", "draft")))
+    # ago, who, action, object, how many saves in a row
+    for ago, (name, role, key_id), action, changed, times in (
+            (6 * DAY, server, "key.create", editor[2], 1), (6 * DAY - 300, owner, "key.create", helper[2], 1),
+            (3 * DAY, editor, "contacts", None, 1), (DAY + 7200, editor, "broadcast", None, 1),
+            (DAY + 3600, editor, "flow.save", "price", 4), (DAY + 900, owner, "flow.publish", "price", 1),
+            (5400, helper, "flow.save", "welcome", 2), (1200, owner, "settings", None, 1)):
+        for n in range(times):
+            audit.record(store, key_id=key_id, name=name, role=role, issuer=None, action=action,
+                         object=None if changed is None else str(changed), now=now - ago + 60 * n)
+
+
+def _agent_draft(store: Store, lang: str, *, now: float) -> None:
+    """A change of the live price flow that an AI agent has prepared and a person has not published yet."""
+    word, text, button, done = {
+        "en": ("cost", "Prices start at $90. Here is the full list, or we can talk it through on a call.", "Price list",
+               "Great, I will write to you within an hour to agree on a time."),
+        "ru": ("стоимость", "Работа стоит от 9 000 ₽. Вот все цены, а если хотите, обсудим их на созвоне.", "Все цены",
+               "Отлично, я напишу вам в течение часа, и мы выберем время."),
+    }[lang]
+    flow = flow_defs.get_flow(store, "price")
+    spec = flow["draft"]
+    spec["triggers"][0]["match"]["whole_word"].append(word)
+    spec["nodes"]["offer"]["blocks"] = _text(
+        text, {"id": "book", "type": "postback", "title": TEXT[lang]["book"], "next": "lead"},
+        {"id": "site", "type": "url", "title": button, "url": "https://example.com/prices"})
+    spec["nodes"]["booked"]["blocks"] = _text(done)
+    spec["nodes"]["lead"]["actions"].append({"type": "add_tag", "tag": "guide"})
+    flow_defs.save_flow(store, spec, create=False, now=now - 2400, revision=flow["revision"], agent="Claude Code")
 
 
 def _sell(store: Store, t: dict, *, now: float) -> None:
@@ -470,19 +614,23 @@ def run(*, host: str = "127.0.0.1", port: int = 8702, lang: str = "en", static_d
             clock.at = None
             from .api_accounts import account_routes, closing
             from .api_channel import channel_routes, describe
+            from .api_faces import Faces
             from .api_media import MediaFeed
             from .cli import _control_routes
             from .connection import Connection
             connection = Connection(account, secrets, store, clock=clock)
             # An address of the examples: nobody can pay in the demo.
             shop = payments.Payments(store, {"stripe": "demo"}, "https://bot.example.com", worker.wake.set)
+            faces = Faces(graph, store)
             server = api.make_server(host, port, store=store, wake=worker.wake.set, static_dir=static_dir,
                                      routes=_control_routes(connection, MediaFeed(graph, store),
                                                             channel_routes(account, graph, connection=False),
                                                             lambda: describe(account, graph), payments=shop,
                                                             accounts=account_routes(lambda: account, graph,
-                                                                                    secrets.panel_secret),
-                                                            tell=closing(lambda: account, secrets.panel_secret)))
+                                                                                    secrets.panel_secret, faces.account),
+                                                            tell=closing(lambda: account, secrets.panel_secret),
+                                                            control=lambda: server.server_address,
+                                                            faces=faces))
             server.demo = True          # the panel takes the key out of the link below only from a demo
             token = api_tokens.create_token(store, "demo", ["admin"], now=time.time())["token"]
             sender = EventSender(store, lambda: account, dry_run=True, connect=lambda url: _DemoReceiver())

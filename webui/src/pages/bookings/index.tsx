@@ -131,7 +131,7 @@ function Schedule({ services }: { services: BookingService[] }) {
       <div className="visits-bar__views"><Segmented<View> label={t.filter} value={view} onChange={(next) => { setView(next); setCount(PAGE) }} options={[
         { value: 'ahead', label: t.ahead }, { value: 'waiting', label: <>{t.waiting}{!!waiting.data && <span className="visits-bar__count num">{waiting.data}</span>}</> }, { value: 'past', label: t.past }, { value: 'cancelled', label: t.cancelled }]} /></div>
       {services.length > 1 && <Select aria-label={t.service} value={chosen} onChange={(event) => { setService(event.target.value); setCount(PAGE) }}><option value="">{t.allServices}</option>{services.map(({ id, title }) => <option key={id} value={id}>{title}</option>)}</Select>}
-      {canEdit && <a className="btn btn--ghost visits-bar__settings" href={href('settings')}><Settings size={16} aria-hidden />{t.services}</a>}
+      {canEdit && <a className="btn btn--ghost visits-bar__settings" href={href('settings', 'bookings')}><Settings size={16} aria-hidden />{t.services}</a>}
     </div>
     {said && <div className="visits-said"><Notice tone="warn" action={<IconButton size="s" label={t.dismiss} icon={X} onClick={() => setSaid(null)} />}>{said}</Notice></div>}
     {list.error !== undefined && <Notice tone="danger" action={<Button size="s" onClick={list.reload}>{common.retry}</Button>}>{errorText(list.error)}</Notice>}
@@ -190,7 +190,7 @@ function Row({ row, day, services, zone, onDone }: { row: Booking; day: string; 
         <span>{first === last || row.ends_at - row.starts_at < DAY && time(row.ends_at) === time(0) ? `– ${time(row.ends_at)}` : t.until(`${shortDay(row.ends_at, timezone, lang)}, ${time(row.ends_at)}`)}</span>
       </div>
       <div className="visit__who">
-        {!contact ? <span className="visit__sign" aria-hidden>{block ? <Ban size={17} /> : <UserRound size={17} />}</span> : <Avatar name={name} />}
+        {!contact ? <span className="visit__sign" aria-hidden>{block ? <Ban size={17} /> : <UserRound size={17} />}</span> : <Avatar name={name} face={{ person: contact.id }} />}
         <div>
           {contact ? <a className="visit__name truncate" href={href('contacts', contact.id)}>{name}</a> : <span className="visit__name truncate">{name}</span>}
           <span className="visit__what">{row.title}{zone && <span className="faint">, {zoneName(timezone)}</span>}</span>

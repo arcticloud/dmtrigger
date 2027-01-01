@@ -28,4 +28,5 @@ def _put(req: Request) -> Response:
 
 
 def messaging_profile_routes() -> tuple[Route, ...]:
-    return (Route("GET", MESSAGING_PROFILE_PATH, "read", _get), Route("PUT", MESSAGING_PROFILE_PATH, "write", _put))
+    return (Route("GET", MESSAGING_PROFILE_PATH, "read", _get),
+            Route("PUT", MESSAGING_PROFILE_PATH, "write", _put, log="settings"))

@@ -19,9 +19,18 @@ import { M } from './text'
 type Group = typeof WORD_GROUPS[number]
 const clean = (match: TriggerMatch): TriggerMatch => Object.fromEntries(Object.entries(match).filter(([, value]) => value !== undefined))
 
+/** A tag or a field chosen for a trigger. A new one is made by the server first, and its answer may come after other edits:
+ *  it goes into the trigger of that id as it is now, and only if that still has the choice it had when the person asked.
+ *  Otherwise the list comes back as it is. */
+export const picked = (asked: Trigger, key: 'tag' | 'field', value: string) => (all: Trigger[]): Trigger[] => {
+  const still = (item: Trigger) => item.id === asked.id && item.type === asked.type && (item.match?.[key] ?? '') === (asked.match?.[key] ?? '')
+  return all.some(still) ? all.map((item) => still(item) ? { ...item, match: clean({ ...item.match, [key]: value }) } : item) : all
+}
+
 export function TriggersForm({ nextPosts, triggers, opened, onOpen, onChange, onAdd }: {
   nextPosts: NextPosts; triggers: Trigger[]; opened: string | null; onOpen: (id: string | null) => void
-  onChange: (next: Trigger[], key?: string) => void; onAdd: (type: Trigger['type']) => void
+  /** A change of the list as it is at that moment, not as it was drawn. */
+  onChange: (change: (current: Trigger[]) => Trigger[], key?: string) => void; onAdd: (type: Trigger['type']) => void
 }) {
   const t = useMessages(M)
   const { describe } = useRegistry()
@@ -42,8 +51,8 @@ export function TriggersForm({ nextPosts, triggers, opened, onOpen, onChange, on
                 <span className="fold__text"><b>{about.name}</b>{!active && words.length > 0 && !words.includes('…') && <small className="truncate">{words.join(', ')}</small>}</span><ChevronDown size={16} aria-hidden />
               </button>
               {active && <div className="fold__body">
-                <TriggerForm nextPosts={nextPosts} trigger={trigger} onChange={(next, key) => { onChange(triggers.map((item) => item.id === trigger.id ? next : item), key && `${trigger.id}:${key}`); if (next.id !== trigger.id) onOpen(next.id) }} />
-                <Button size="s" variant="ghost" icon={Trash2} onClick={() => { onChange(triggers.filter((item) => item.id !== trigger.id)); onOpen(null) }}>{t.removeTrigger}</Button>
+                <TriggerForm nextPosts={nextPosts} trigger={trigger} onPick={(key, value) => onChange(picked(trigger, key, value))} onChange={(next, key) => { onChange((all) => all.map((item) => item.id === trigger.id ? next : item), key && `${trigger.id}:${key}`); if (next.id !== trigger.id) onOpen(next.id) }} />
+                <Button size="s" variant="ghost" icon={Trash2} onClick={() => { onChange((all) => all.filter((item) => item.id !== trigger.id)); onOpen(null) }}>{t.removeTrigger}</Button>
               </div>}
             </section>)
         })}
@@ -59,7 +68,7 @@ export function TriggersForm({ nextPosts, triggers, opened, onOpen, onChange, on
   )
 }
 
-function TriggerForm({ nextPosts, trigger, onChange }: { nextPosts: NextPosts; trigger: Trigger; onChange: (next: Trigger, key?: string) => void }) {
+function TriggerForm({ nextPosts, trigger, onChange, onPick }: { nextPosts: NextPosts; trigger: Trigger; onChange: (next: Trigger, key?: string) => void; onPick: (key: 'tag' | 'field', value: string) => void }) {
   const t = useMessages(M)
   const { names, createTag, createField, describe } = useRegistry()
   const [kind, setKind] = useState<'text' | 'number' | 'bool' | 'date' | 'enum'>('text')
@@ -77,8 +86,8 @@ function TriggerForm({ nextPosts, trigger, onChange }: { nextPosts: NextPosts; t
   return (
     <div className="form">
       <p className="field__hint">{describe.trigger(trigger).hint}</p>
-      {trigger.type === 'tag_added' && <Combo label={t.tag} value={match.tag ?? ''} options={names.tags.map(({ key, name }) => ({ value: key, label: name }))} onChange={(tag) => set({ tag })} onCreate={createTag} placeholder={t.pTriggerTag} />}
-      {trigger.type === 'field_changed' && <Combo label={t.field} value={match.field ?? ''} options={names.fields.map(({ key, name }) => ({ value: key, label: name }))} onChange={(field) => set({ field })} onCreate={(name) => createField(name, kind)} createExtra={<FieldKind value={kind} onChange={setKind} />} placeholder={t.pTriggerField} />}
+      {trigger.type === 'tag_added' && <Combo label={t.tag} value={match.tag ?? ''} options={names.tags.map(({ key, name }) => ({ value: key, label: name }))} onChange={(tag) => onPick('tag', tag)} onCreate={createTag} placeholder={t.pTriggerTag} />}
+      {trigger.type === 'field_changed' && <Combo label={t.field} value={match.field ?? ''} options={names.fields.map(({ key, name }) => ({ value: key, label: name }))} onChange={(field) => onPick('field', field)} onCreate={(name) => createField(name, kind)} createExtra={<FieldKind value={kind} onChange={setKind} />} placeholder={t.pTriggerField} />}
       {trigger.type === 'external_event' && <Field label={t.eventName} hint={t.eventHint}>{(props) => <Input {...props} value={match.name ?? ''} placeholder="order_paid" onChange={(event) => set({ name: event.target.value }, 'name')} />}</Field>}
       {trigger.type === 'postback' && <Field label={t.payload} hint={t.payloadHint}>{(props) => <Input {...props} value={match.payload ?? ''} placeholder="MENU_PRICES" onChange={(event) => set({ payload: event.target.value }, 'payload')} />}</Field>}
       {trigger.type === 'ref_link' && <LinkForm match={match} set={set} />}

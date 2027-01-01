@@ -81,7 +81,8 @@ def erase_account(db: Store, *, now: float) -> None:
         c.execute("UPDATE broadcasts SET status = 'cancelled', finished_at = ? "
                   "WHERE status IN ('scheduled', 'running', 'paused')", (now,))
         c.execute("DELETE FROM account_state WHERE key IN "
-                  "('refusals', 'pause_private_until', 'private_ramp', 'catchup_next_due', 'connection_former_ids', 'data_account', "
+                  "('refusals', 'pause_private_until', 'pause_messages_until', 'private_ramp', 'catchup_next_due', "
+                  "'connection_former_ids', 'data_account', "
                   "'payment_notifications', 'booking_feed')")
     db.q("PRAGMA wal_checkpoint(TRUNCATE)")
 
@@ -123,6 +124,8 @@ def forget_older(db: Store, before: float, *, igsid: str | None = None) -> None:
         ("flow_runs", "updated_at < :before AND state = 'waiting' AND run_group IS NOT NULL" + person,
          "UPDATE flow_runs SET run_group = NULL"),
         ("event_hook_deliveries", "created_at < :before" + person, "DELETE FROM event_hook_deliveries"),
+        # the journal names no contacts, so cleaning one person leaves it alone
+        ("audit", "at < :before AND :igsid IS NULL", "DELETE FROM audit"),
     ):
         done = 0
         while True:                                  # short transactions: webhooks are stored in between

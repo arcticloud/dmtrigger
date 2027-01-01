@@ -70,7 +70,7 @@ export function Picker({ onPick }: { onPick: (person: Contact) => void }) {
           : people.length === 0 ? <Empty icon={Search} title={t.none} text={t.noneText} />
             : people.map((person) => (
               <button key={person.id} type="button" className="person people__item" onClick={() => onPick(person)}>
-                <Avatar name={nameOf(person)} /><span className="truncate"><span className="person__name">{nameOf(person)}</span>{person.first_name && person.username && <span className="muted"> @{person.username}</span>}</span>
+                <Avatar name={nameOf(person)} face={{ person: person.id }} /><span className="truncate"><span className="person__name">{nameOf(person)}</span>{person.first_name && person.username && <span className="muted"> @{person.username}</span>}</span>
               </button>
             ))}
     </div>
@@ -103,7 +103,7 @@ function Verdict({ person, sequence, onBack, onDone }: { person: Contact; sequen
   }
   let at = now
   return <>
-    <div className="verdict__who"><div className="person"><Avatar name={name} size={40} /><span className="person__name">{name}</span></div>
+    <div className="verdict__who"><div className="person"><Avatar name={name} size={40} face={{ person: person.id }} /><span className="person__name">{name}</span></div>
       <Button size="s" variant="ghost" icon={ArrowLeft} onClick={onBack}>{t.someoneElse}</Button></div>
     {verdict.error !== undefined ? <Notice tone="danger" action={<Button size="s" onClick={verdict.reload}>{common.retry}</Button>}>{errorText(verdict.error)}</Notice>
       : !verdict.data ? <Skeleton height={120} />

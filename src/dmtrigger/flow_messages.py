@@ -6,7 +6,8 @@ from uuid import uuid4
 
 from . import analytics, booking, links, payments, variants
 from .contacts import ContactError
-from .delivery import enqueue
+from .delivery import (
+    FOLLOW_UP_DROPPED, FOLLOW_UP_PRIORITY, FOLLOW_UP_WAIT_S, enqueue, is_follow_up)
 from .flow_runs import MAX_STEPS, _STEP_LIMIT_ERROR
 from .flow_spec import TEXT_BUTTONS_CHARS, TEXT_PLAIN_BYTES
 from .inbox import _TAKEOVER_KEY, _dump_run_data, _load_run_data
@@ -69,6 +70,8 @@ def queue_message(c, run_id, flow_id, contact_id, node_id, steps, data,
                      (contact_id, now - 3600)).fetchone()[0] + needed > MAX_PER_HOUR:
             raise ContactError("contact_hourly_cap")
         deadline = last_action + dm_window(c)
+        if is_follow_up(c, run_id, contact_id, now):
+            deadline = min(deadline, now + FOLLOW_UP_WAIT_S)
     else:
         comment_id, media_id = event.get("comment_id"), event.get("media_id")
         if not comment_id or not media_id or not isinstance(event.get("at"), (int, float)):
@@ -161,7 +164,8 @@ def complete(c, job_id, status):
     from .ai_answers import DROPPED, _cancel
 
     row = c.execute(
-        "SELECT r.*, j.updated_at AS finished, j.result AS job_result, j.params, "
+        "SELECT r.*, j.updated_at AS finished, j.result AS job_result, j.params, j.priority, "
+        "j.deadline_at>j.created_at AS had_time, "
         "CASE WHEN json_valid(j.result) THEN json_extract(j.result, '$.outcome') END AS outcome FROM jobs j "
         "JOIN flow_runs r ON r.id=j.run_id WHERE j.id=? AND j.kind IN ('send_dm','send_private','send_comment')",
         (job_id,),
@@ -193,6 +197,11 @@ def complete(c, job_id, status):
     if status == "cancelled" and row["job_result"] == DROPPED:
         data.pop("_wait")
         return _cancel(c, run_id, data, DROPPED, now=now)
+    # Not a failure: fresher answers took its turn. One that came after the window had closed is a mistake of the flow.
+    if status == "expired" and row["priority"] == FOLLOW_UP_PRIORITY and row["had_time"]:
+        c.executemany("DELETE FROM run_buttons WHERE nonce=?", [(button["nonce"],) for button in wait["buttons"]])
+        data.pop("_wait")
+        return _cancel(c, run_id, data, FOLLOW_UP_DROPPED, now=now)
     now_is = booking.changed(c, row) if status == "cancelled" else None
     if now_is == "confirmed":                       # the owner was faster: the step says so instead
         wait["next"], status = row["current_node"], "done"

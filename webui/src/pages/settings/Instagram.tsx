@@ -126,7 +126,7 @@ export function Instagram({ link, reload, foreign = false }: { link: Link; reloa
       {owner && <div className="notice__more"><Button size="s" variant="danger" busy={busy === 'start'} onClick={() => void switchAccount()}>{t.erase}</Button></div>}</Notice>)
   const days = connection.token_expires_at ? Math.max(0, Math.floor((connection.token_expires_at - Date.now() / 1000) / 86400)) : null
   const account = name && <div className="account">
-    <Avatar name={name} size={44} />
+    <Avatar name={name} size={44} face="own" />
     <div className="account__name"><strong>@{name}</strong>{days !== null && connection.connected && <span>{t.access(days)}{renews && !troubles.length && ` ${t.renews}`}</span>}</div>
     <Badge tone={connection.connected ? 'ok' : 'danger'}>{connection.connected ? t.connected : t.notConnected}</Badge>
   </div>

@@ -5,7 +5,7 @@
  * JSON pointers are translated into the same list.
  */
 import type { BookingNodeSpec, ErrorDetail, FlowSpec, Trigger } from '../../types'
-import { triggerWords } from './describe'
+import { triggerWords, WORD_GROUPS } from './describe'
 import {
   buttonsOf, cardsOf, circles, firstAnswers, isPublicReply, pieces, pressesOf, repliesOf, setPresses, setStep, sideReplies, textOf, textsOf, blockOf,
   waitsForPress, freshId, isBooked, LINK, linkButtons, PAYMENT, type MessageStep, type Step,
@@ -63,9 +63,10 @@ export function triggerProblem(trigger: Trigger, t: T): { text: string; level: P
     case 'postback': return match.payload?.trim() ? null : { text: t.pTriggerPayload, level: 'run' }
     case 'ref_link': return match.ref && !match.ref.length ? { text: t.pLabel, level: 'publish' } : null
     case 'ad_click': return (match.ref || match.ad_ids) && !match.ref?.length && !match.ad_ids?.length ? { text: t.pAd, level: 'publish' } : null
-    // An empty word list would silently mean "answer everyone", so it has to be a deliberate choice.
+    // Empty word lists would silently mean "answer everyone", so that has to be a deliberate choice: no list at all.
+    // The server takes a hit in any one list and does not count blank words (triggers.py).
     case 'comment_keyword': case 'live_comment': case 'dm_keyword': case 'story_reply': case 'story_mention': case 'welcome': case 'default_reply':
-      return match.whole_word && !triggerWords(trigger).length ? { text: t.pWord, level: 'publish' } : match.media_ids && (!match.media_ids.length || match.next_media) ? { text: trigger.type === 'live_comment' ? t.pLives : t.pPosts, level: 'publish' } : null
+      return WORD_GROUPS.some((group) => match[group]) && !triggerWords(trigger).some((word) => word.trim()) ? { text: t.pWord, level: 'publish' } : match.media_ids && (!match.media_ids.length || match.next_media) ? { text: trigger.type === 'live_comment' ? t.pLives : t.pPosts, level: 'publish' } : null
     default: return null
   }
 }
@@ -203,10 +204,14 @@ export function serverProblems(details: ErrorDetail[], spec: FlowSpec, local: Pr
           : /longer than \d+ characters/.test(message) ? t.pLabelLong(Number(/than (\d+)/.exec(message)![1]))
           : /sequence does not exist/.test(message) ? t.pSequenceGone : /flow does not exist/.test(message) ? t.pFlowGone : /service does not exist/.test(message) ? t.pServiceGone : /choose the service/.test(message) ? t.pService
           : /links do not fit/.test(message) ? t.pLinksLong
+          : /a tag key is at most/.test(message) ? t.pTagKey : /field does not exist/.test(message) ? t.pFieldGone : /answers of this question do not fit/.test(message) ? t.pAnswerType
+          : last === 'value' && parts.includes('actions') ? t.pFieldWrong
+          : /a link cannot be sent in the first answer/.test(message) ? t.pLinkFirst : /a reply under a comment needs/.test(message) ? t.pNoComment
           : last === 'text' ? t.pText : last === 'title' ? parts.includes('buttons') || parts.includes('replies') ? t.pButtonTitle : t.pCardTitle : last === 'url' ? t.pButtonUrl : last === 'name' && !step ? t.pName
             : step ? t.pOther : t.pOtherFlow
     const known = local.some((problem) => problem.step === step && problem.trigger === trigger && text !== t.pUnsupported) || out.some((problem) => problem.step === step && problem.text === text)
-    if (!known) out.push({ step, trigger, text, level: /longer than \d+ characters/.test(message) || [t.pSequenceGone, t.pFlowGone, t.pProductGone, t.pLinksLong, t.pMailings, t.pNoModel, t.pServiceGone].includes(text) ? 'publish' : 'run', detail: `${path || '/'}: ${message}` })
+    if (!known) out.push({ step, trigger, text, level: /longer than \d+ characters/.test(message) || [t.pSequenceGone, t.pFlowGone, t.pProductGone, t.pLinksLong, t.pMailings, t.pNoModel, t.pServiceGone,
+      t.pTagKey, t.pFieldGone, t.pAnswerType, t.pFieldWrong, t.pLinkFirst, t.pNoComment].includes(text) ? 'publish' : 'run', detail: `${path || '/'}: ${message}` })
   }
   return out
 }

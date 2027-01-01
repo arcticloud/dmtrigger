@@ -46,7 +46,7 @@ from .flow_messages import SIGNATURE_KEY
 from .flow_spec import TEXT_BUTTONS_CHARS
 from .inbox import _check_reply_text, clean_inbound, is_paused, mark_taken, record_inbound
 from .matching import find, find_home, normalize
-from .meta import POLICY_BLOCK, RATE_CODES, Graph, Result
+from .meta import POLICY_BLOCK, RATE_CODES, USAGE_KEY, Graph, Result, usage_percent
 from .store import Store
 from .texts import WordSpec, press_delay_s, render_greeting, spec_from_json
 from .window import DM_WINDOW, STATE_KEY as WINDOW_KEY
@@ -91,6 +91,8 @@ PRIO = {"check": 0, "material": 0, "not_subscribed": 0, "send_dm": 0, "greet_dm"
         "send_private": 2, "send_comment": 3, "comment_reply": 3, "greet_catchup": 4, "sequence_step": 5}
 PRODUCT_SEND_KINDS = frozenset({"send_dm", "send_private", "send_comment"})
 PRIVATE_KINDS = ("greet_comment", "greet_catchup", "send_private")
+DM_KINDS = ("send_dm", "material", "not_subscribed", "greet_dm")       # messages into an open conversation
+MESSAGE_KINDS = PRIVATE_KINDS + DM_KINDS                               # every job that sends a private message
 PRESSABLE = ("new", "greeted", "greet_unconfirmed", "stale")
 # a DM keyword is not a new start while one of these is in progress or just happened
 DM_BUSY = ("new", "greeted", "pressed", "checking", "not_subscribed", "delivered")
@@ -104,6 +106,37 @@ class Word:
 
 def _is_recheck(kind: str, newest: int) -> bool:
     return kind[:1] == "r" and kind[1:].isdecimal() and kind[1:].isascii() and int(kind[1:]) <= newest
+
+
+# Which code word answers. `query(sql, args)` returns the rows: the review of a draft asks the same questions.
+def live_aliases(query: Callable[..., list]) -> dict[str, int]:
+    rows = query("SELECT a.alias, a.word_id FROM aliases a JOIN words w ON w.id=a.word_id WHERE w.active=1")
+    return {r["alias"]: r["word_id"] for r in rows}
+
+
+def media_ok(query: Callable[..., list], word_id: int, media_id: str | None) -> bool:
+    """Whether the word answers under this post."""
+    rows = query("SELECT media_id FROM word_media WHERE word_id=?", (word_id,))
+    return not rows or any(r["media_id"] == media_id for r in rows)
+
+
+def known_home(query: Callable[..., list], media_id: str | None) -> tuple[bool, int | None, float | None]:
+    """The home word of a post as far as the database alone knows it: (settled, word, when the caption was read
+    and named none). Not settled: only the caption can tell."""
+    bound = query("SELECT wm.word_id FROM word_media wm JOIN words w ON w.id=wm.word_id "
+                  "WHERE wm.media_id=? AND w.active=1", (media_id,))
+    if len(bound) == 1:
+        return True, bound[0]["word_id"], None
+    rows = query("SELECT word_id, checked_at FROM media_home WHERE media_id=?", (media_id,))
+    if rows and rows[0]["word_id"] is not None:
+        active = query("SELECT 1 FROM words WHERE id=? AND active=1", (rows[0]["word_id"],))
+        return True, rows[0]["word_id"] if active else None, None
+    return False, None, rows[0]["checked_at"] if rows else None
+
+
+def home_hit(text: str, aliases: dict[str, int], home: int) -> tuple[int, str] | None:
+    """The generous matching under the post of `home`."""
+    return find_home(text, {a: w for a, w in aliases.items() if w == home})
 
 
 class Engine:
@@ -318,8 +351,7 @@ class Engine:
 
     # ------------------------------------------------------------------ words
     def aliases(self) -> dict[str, int]:
-        rows = self.db.q("SELECT a.alias, a.word_id FROM aliases a JOIN words w ON w.id=a.word_id WHERE w.active=1")
-        return {r["alias"]: r["word_id"] for r in rows}
+        return live_aliases(self.db.q)
 
     def word(self, word_id: int) -> Word:
         row = self.db.q1("SELECT id, spec FROM words WHERE id=?", (word_id,))
@@ -328,24 +360,17 @@ class Engine:
         return Word(row["id"], spec_from_json(json.loads(row["spec"])))
 
     def _media_ok(self, word_id: int, media_id: str) -> bool:
-        rows = self.db.q("SELECT media_id FROM word_media WHERE word_id=?", (word_id,))
-        return not rows or any(r["media_id"] == media_id for r in rows)
+        return media_ok(self.db.q, word_id, media_id)
 
     def _home_word(self, media_id: str, account: tuple | None = None) -> int | None:
         """The word this reel advertises in its caption; the generous matching applies only under it.
         A media-bound word answers without an API call, the caption lookup is cached per media."""
-        bound = self.db.q("SELECT wm.word_id FROM word_media wm JOIN words w ON w.id=wm.word_id "
-                          "WHERE wm.media_id=? AND w.active=1", (media_id,))
-        if len(bound) == 1:
-            return bound[0]["word_id"]
+        settled, known, checked_at = known_home(self.db.q, media_id)
+        if settled:
+            return known
         now = self.clock()
-        row = self.db.q1("SELECT word_id, checked_at FROM media_home WHERE media_id=?", (media_id,))
-        if row is not None:
-            if row["word_id"] is not None:
-                active = self.db.q1("SELECT 1 FROM words WHERE id=? AND active=1", (row["word_id"],))
-                return row["word_id"] if active else None
-            if now - row["checked_at"] < HOME_RECHECK_S:
-                return None
+        if checked_at is not None and now - checked_at < HOME_RECHECK_S:
+            return None
         if now < self._caption_retry_at or self._quiet():
             return None                    # reconcile brings the comment back once Meta answers again
         res = self.graph.caption(media_id)
@@ -572,7 +597,7 @@ class Engine:
             # Under the reel advertising the word, a viewer's typos still match.
             home = self._home_word(e.media_id, account)
             if home:
-                hit = find_home(e.text, {a: w for a, w in self.aliases().items() if w == home})
+                hit = home_hit(e.text, self.aliases(), home)
                 if hit:
                     log.info("home match media %s word %s", e.media_id, hit[0])
         has_word = bool(hit)                     # also the word of another post: never spam
@@ -814,8 +839,8 @@ class Engine:
                 if flow["state"] not in PRESSABLE:
                     return                   # one-time greeting button
                 self._set(c, flow["id"], "pressed", pressed_at=now)
-                if not self.lim.follow_gate:
-                    if self.lim.soft_ask:
+                if self.lim.follow_step != "gate":
+                    if self.lim.follow_step == "soft_ask":
                         self._job(c, flow["id"], "check", now, params={"soft": True}, seq=f"s{int(now * 1000)}")
                         return
                     # no follow check: the material goes right away to everyone who pressed
@@ -830,7 +855,7 @@ class Engine:
                 # "check again": reusable, but each prompt generation starts at most one chain
                 c.execute("UPDATE flows SET prompt_gen=prompt_gen+1 WHERE id=?", (flow["id"],))
                 self._set(c, flow["id"], "checking")
-                if not self.lim.follow_gate:
+                if self.lim.follow_step != "gate":
                     # the soft ask was the only one: whoever pressed any of its buttons gets the material
                     self._job(c, flow["id"], "material", now, seq=f"r{flow['prompt_gen']}")
                     return
@@ -1077,7 +1102,7 @@ class Engine:
             return self._commit(job, r, after=after)
         if kind == "not_subscribed":
             payload = f"dmtrigger:{flow['id']}:r{flow['prompt_gen']}:{flow['nonce']}"
-            titles = not self.lim.follow_gate and self.lim.soft_ask or (word.spec.recheck_button,)
+            titles = self.lim.soft_ask if self.lim.follow_step == "soft_ask" else (word.spec.recheck_button,)
             r = self.graph.dm_buttons(flow["igsid"], word.spec.not_subscribed,
                                       [{"type": "postback", "title": t, "payload": payload} for t in titles])
             # Refused or lost, the person still holds only the previous button: stale accepts both of them.
@@ -1340,14 +1365,25 @@ class Engine:
             c.execute("INSERT INTO sends (job_id, at, kind, ok, http_status, error_code, error_subcode, igsid)"
                       " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                       (job["id"], now, job["kind"], int(r.ok), r.status, r.code, r.subcode, igsid))
+        # With an hourly ceiling a refused message stops the messages only: public replies are not refused with them.
+        messages_only = bool(self.lim.messages_per_hour) and job["kind"] in MESSAGE_KINDS
+        pause_key = "pause_messages_until" if messages_only else "pause_all_until"
+        if self.lim.messages_per_hour:
+            usage = getattr(self.graph, "usage", "")
+            if usage:
+                log.info("usage after %s: %s", job["kind"], usage)
+                percent = usage_percent(usage)
+                if percent is not None:
+                    self.db.set_state(c, USAGE_KEY, [now, percent])
         if r.pause_s:
-            pause(c, "pause_all_until", now + r.pause_s)
+            pause(c, pause_key, now + r.pause_s)
         meta = self.graph.meta_codes
         if r.outcome == "rate_limit" or meta and (r.code in RATE_CODES or r.subcode == 2534040):
-            pause(c, "pause_all_until", now + self._rate_limit_wait(r))
+            pause(c, pause_key, now + self._rate_limit_wait(r))
             if not 0 < r.retry_after < 60:       # a short exact wait is everyday flow control, not a problem
                 alerts.emit(c, "rate_limit", now=now)
-            log.warning("rate limited (code %s/%s): account paused", r.code, r.subcode)
+            log.warning("rate limited (code %s/%s): %s paused", r.code, r.subcode,
+                        "messages" if messages_only else "account")
             if job["kind"] in PRIVATE_KINDS:
                 self._slow_down(c, now)
         if r.outcome == "blocked" or meta and r.code == POLICY_BLOCK:

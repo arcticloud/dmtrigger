@@ -3,6 +3,7 @@ import { ArrowLeft, MessagesSquare, Search, SearchX, WifiOff } from 'lucide-reac
 import { ApiError, call, request } from '../../client'
 import { useCommon, useMessages } from '../../i18n'
 import { useDebounced, useResource } from '../../lib/data'
+import { useNames } from '../../lib/faces'
 import { announce, useLive } from '../../lib/live'
 import { useRole } from '../../lib/role'
 import { go, href, useRoute } from '../../lib/router'
@@ -56,6 +57,7 @@ export default function InboxPage() {
     return rows
   })
   const { reload, setData } = threads
+  useNames(reload)
   const items = threads.data
 
   // One counter per open conversation: a change makes it fetch only what is new.
@@ -131,7 +133,7 @@ function ThreadList({ filter, setFilter, q, setQ, searching, items, error, activ
               return (
                 <li key={thread.id}>
                   <a className="thread" href={href('inbox', thread.id)} aria-current={thread.id === active ? 'true' : undefined} data-needs={thread.needs_reply || undefined}>
-                    <Avatar name={name} size={42} />
+                    <Avatar name={name} size={42} face={thread.contact ? { person: thread.contact.id } : undefined} />
                     <span className="thread__text">
                       <span className="thread__top"><b className="truncate">{name}</b><time>{when.short(last?.created_at ?? thread.updated_at ?? 0)}</time></span>
                       <span className="thread__bottom">
@@ -169,6 +171,7 @@ function Opened({ id, known, registry, news, refresh, personOpen, onTogglePerson
   const [newField, setNewField] = useState(false)
   const { reload: reloadThread, setData: setThread } = loaded
   const { reload: reloadPerson } = person
+  useNames(() => { reloadThread(); reloadPerson() })
   useEffect(() => { onContactId(contactId); return () => onContactId(null) }, [contactId])  // eslint-disable-line react-hooks/exhaustive-deps
   const seen = useRef(refresh)
   useEffect(() => { if (seen.current !== refresh) { seen.current = refresh; reloadThread(); reloadPerson() } }, [refresh, reloadThread, reloadPerson])

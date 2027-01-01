@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import re
 import socket
 import ssl
 import urllib.error
@@ -51,6 +52,49 @@ def quota_pause_s(headers: dict) -> int:
     return pause or (30 if hot else 0)
 
 
+USAGE_KEY = "meta_usage"         # account_state: [time, percent] of the last answer of Meta, with messages_per_hour
+
+
+def usage_text(headers: dict) -> str:
+    """How much of Meta's quotas is used, as one line for the log. Numbers and product names only, no ids."""
+    try:
+        h = {k.lower(): v for k, v in headers.items()}
+    except (AttributeError, TypeError):
+        return ""
+    found = []
+
+    def add(name: str, usage: object, *extra: tuple[str, str]) -> None:
+        if not isinstance(usage, dict):
+            return
+        fields = (("calls", "call_count"), ("cpu", "total_cputime"), ("time", "total_time"), *extra)
+        numbers = [f"{short}={int(usage[key])}" for short, key in fields
+                   if type(usage.get(key)) in (int, float) and 0 <= usage[key] <= 1e9]
+        if numbers:
+            found.append(f"{name} {' '.join(numbers)}")
+
+    def read(name: str) -> object:
+        try:
+            return json.loads(h[name])
+        except (KeyError, ValueError, TypeError, RecursionError):
+            return None
+
+    add("app", read("x-app-usage"))
+    business = read("x-business-use-case-usage")
+    for entries in business.values() if isinstance(business, dict) else ():
+        for entry in entries if isinstance(entries, list) else ():
+            if isinstance(entry, dict):
+                kind = entry.get("type")
+                if not isinstance(kind, str) or not re.fullmatch(r"[a-z_]{1,32}", kind):
+                    kind = "business"
+                add(kind, entry, ("regain", "estimated_time_to_regain_access"))
+    return "; ".join(found[:8])
+
+
+def usage_percent(text: str) -> int | None:
+    """The fullest quota in a usage_text() line. Meta counts the whole app, so other accounts of it are included."""
+    return max((int(n) for n in re.findall(r"\b(?:calls|cpu|time)=(\d+)", text)), default=None)
+
+
 def _date(headers: dict) -> float:
     value = next((v for k, v in headers.items() if k.lower() == "date"), "")
     try:
@@ -93,6 +137,7 @@ class Graph(Channel):
     knows_followers = True
     title = "Instagram"
     entry_triggers = ("comment_keyword", "live_comment", "story_reply", "story_mention", "ref_link", "ad_click")
+    has_photos = True
     profile_link = "https://www.instagram.com/"
     post_link = None
 
@@ -101,6 +146,7 @@ class Graph(Channel):
         # the two hosts document a different key for a single image (docs/meta-protocol.md)
         self._image_key = "attachments" if "graph.instagram.com" in account.graph_host else "attachment"
         self.login = account.login
+        self.usage = ""                         # usage_text() of the last answer
         super().__init__(account, secrets, transport or urllib_transport)
 
     def parse(self, envelope: object, account_id: str) -> list[events.Event]:
@@ -138,6 +184,7 @@ class Graph(Channel):
             data = json.dumps(body, ensure_ascii=False).encode("utf-8")
             headers["Content-Type"] = "application/json"
         self.called = True                       # see channels/base.py
+        self.usage = ""
         try:
             status, rh, raw = self.transport(method, url, headers, data)
         except NotSent:
@@ -151,6 +198,7 @@ class Graph(Channel):
             payload = {}
         res = classify(status, payload if isinstance(payload, dict) else {}, post=method == "POST")
         pause, date = quota_pause_s(rh), _date(rh)
+        self.usage = usage_text(rh)
         return replace(res, pause_s=pause, date=date, token_fp=token_fp)
 
     # ---- sends ----

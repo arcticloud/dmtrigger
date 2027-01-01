@@ -106,6 +106,8 @@ export function useFormat() {
       date: (at: number) => new Date(at * 1000).toLocaleDateString(lang, { day: 'numeric', month: 'short' }),
       time: (at: number) => new Date(at * 1000).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' }),
       dateTime: (at: number) => new Date(at * 1000).toLocaleString(lang, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }),
+      /** Without the year, for a row of days next to each other. */
+      day: (at: number) => new Date(at * 1000).toLocaleDateString(lang, { day: 'numeric', month: 'short' }),
       ago: (at: number) => {
         const seconds = at - Date.now() / 1000
         const size = Math.abs(seconds)

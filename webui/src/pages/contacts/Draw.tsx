@@ -209,7 +209,7 @@ function WinnerRow({ winner }: { winner: Winner }) {
   return (
     <li>
       <span className="draw__place num">{winner.place}</span>
-      <Avatar name={name} />
+      <Avatar name={name} face={winner.id ? { person: winner.id } : undefined} />
       <div className="draw__who">
         <div className="truncate">{name}</div>
         {winner.id && winner.first_name && winner.username && <div className="faint truncate">@{winner.username}</div>}

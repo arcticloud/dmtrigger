@@ -282,9 +282,9 @@ function Phone({ draft, shown, account }: { draft: Draft; shown: Part; account?:
   const list = draft[shown]
   return (
     <figure className="chat chat-phone" aria-label={starters ? t.newChat : t.openMenu}>
-      <figcaption className="chat__head"><Avatar name={name} size={30} /><span className="truncate">{name}</span></figcaption>
+      <figcaption className="chat__head"><Avatar name={name} size={30} face={account ? 'own' : undefined} /><span className="truncate">{name}</span></figcaption>
       <div className="chat-phone__screen">
-        <div className="chat-phone__who"><Avatar name={name} size={64} /><strong className="truncate">{name}</strong></div>
+        <div className="chat-phone__who"><Avatar name={name} size={64} face={account ? 'own' : undefined} /><strong className="truncate">{name}</strong></div>
         {list.length === 0 ? <p className="chat-phone__none">{starters ? t.previewNoStarters : t.previewNoMenu}</p>
           : <ul className={starters ? 'chat-phone__questions' : 'chat-phone__menu'}>
             {list.map((line) => <li key={line.key} data-blank={!line.text.trim() || undefined}><span>{line.text.trim() || (starters ? t.blankStarter : t.blankItem)}</span>{line.type === 'url' && <Link2 size={15} aria-hidden />}</li>)}

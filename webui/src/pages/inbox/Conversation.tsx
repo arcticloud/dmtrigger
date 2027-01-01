@@ -114,7 +114,7 @@ export function Conversation({ thread, contact, news, onThread, onSent, onBack, 
       <header className="talk__head">
         <IconButton label={t.toInbox} icon={ArrowLeft} className="talk__back" onClick={onBack} />
         <button type="button" className="person talk__person" onClick={onTogglePerson} aria-expanded={personOpen} title={personOpen ? t.hidePerson : t.showPerson}>
-          <Avatar name={name} size={38} />
+          <Avatar name={name} size={38} face={person ? { person: person.id } : undefined} />
           <span className="truncate">
             <span className="person__name truncate">{name}</span>
             {person?.username && person.first_name && <small className="faint truncate">@{person.username}</small>}
@@ -162,7 +162,7 @@ export function Conversation({ thread, contact, news, onThread, onSent, onBack, 
                       {problemText ? (
                         <div className="msg__problem" data-tone={entry.kind === 'message' && entry.message.status === 'cancelled' ? 'quiet' : undefined} role={entry.kind === 'out' ? 'alert' : undefined}>
                           <span>{problemText}</span>
-                          {(reason === 'no_permission' || reason === 'not_connected') && <a href={href('settings')}>{t.toSettings}</a>}
+                          {(reason === 'no_permission' || reason === 'not_connected') && <a href={href('settings', 'account')}>{t.toSettings}</a>}
                           {canAnswer && entry.kind === 'out' && (entry.item.final
                             ? <><button type="button" onClick={() => { setToEdit({ text: entry.item.text }); outbox.drop(entry.item.key) }}>{t.editText}</button>
                               <button type="button" onClick={() => outbox.drop(entry.item.key)}>{t.remove}</button></>

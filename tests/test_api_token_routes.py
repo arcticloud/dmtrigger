@@ -29,6 +29,7 @@ _RECORD_KEYS = {
     "shared",
     "expires_at",
     "signed_in_from",
+    "accounts",
 }
 
 
@@ -248,6 +249,7 @@ def test_list_and_post_create_exact_shape_and_no_store(db):
                 "shared": False,
                 "expires_at": None,
                 "signed_in_from": None,
+                "accounts": None,
             }
         ]
 
@@ -275,6 +277,7 @@ def test_list_and_post_create_exact_shape_and_no_store(db):
             "shared",
             "expires_at",
             "signed_in_from",
+            "accounts",
         ]
         assert record == {
             "id": admin["record"]["id"] + 1,
@@ -286,6 +289,7 @@ def test_list_and_post_create_exact_shape_and_no_store(db):
             "shared": False,
             "expires_at": None,
             "signed_in_from": None,
+            "accounts": None,
         }
         digest = hashlib.sha256(plaintext.encode("utf-8")).hexdigest()
         assert digest not in data.decode("utf-8")
@@ -523,3 +527,33 @@ def test_delete_token_id_validation_bound_and_idempotency(db):
             port, "GET", TOKENS_PATH, headers=auth(created)
         )
         assert_error(status, headers, data, 401, "unauthorized")
+
+
+def test_an_agent_key_asks_who_it_is_and_touches_no_keys(db):
+    bot = token(db, "bot", ("draft",))
+    with running(db) as (port, clock):
+        status, headers, data = request(port, "GET", "/api/v1/me", headers=auth(bot))
+        assert api_ok(status, headers, data) == {"name": "bot", "role": "agent"}
+        assert list_tokens(db)[0]["last_used_at"] == clock.now
+        # Live but not let in: 403, not the 401 of a key that is gone.
+        status, headers, data = json_request(port, "POST", TOKENS_PATH, tok=bot, payload={"name": "x", "scopes": ["admin"]})
+        assert_error(status, headers, data, 403, "forbidden")
+    assert [item["name"] for item in list_tokens(db)] == ["bot"]
+
+
+def test_an_owner_makes_agent_keys_and_no_mixtures(db):
+    owner = token(db)
+    with running(db) as (port, _):
+        status, headers, data = json_request(
+            port, "POST", TOKENS_PATH, tok=owner, payload={"name": "bot", "scopes": ["draft"]})
+        assert api_ok(status, headers, data, 201)["record"]["scopes"] == ["draft"]
+        status, headers, data = json_request(
+            port, "POST", TOKENS_PATH, tok=owner, payload={"name": "x", "scopes": ["draft", "read"]})
+        assert_error(status, headers, data, 422)
+
+
+@pytest.mark.parametrize("flags", [{"agent": 1}, {"log": None}, {"agent": True, "scope": "none"}])
+def test_a_route_with_broken_marks_is_not_mounted(db, flags):
+    route = {"method": "POST", "path": "/api/v1/accounts/enter", "scope": "read", "handler": lambda req: None, **flags}
+    with pytest.raises(ValueError):
+        make_server("127.0.0.1", 0, store=db, wake=lambda: None, routes=(Route(**route),))

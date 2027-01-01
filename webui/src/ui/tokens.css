@@ -6,6 +6,7 @@
   --surface: #1b1c20;
   --surface-2: #232529;
   --surface-3: #2d2f35;
+  --selected: #3b3e45;
   --line: #2a2c31;
   --line-strong: #3b3e45;
   --text: #f1f0ec;
@@ -40,6 +41,7 @@
   --surface: #ffffff;
   --surface-2: #f1f2f4;
   --surface-3: #e4e6ea;
+  --selected: #ffffff;
   --line: #e0e2e6;
   --line-strong: #c6c9d0;
   --text: #17181b;
@@ -59,7 +61,7 @@
   --end: #696c75;
 
   --ok: #24803a;
-  --warn: #a86a00;
+  --warn: #8f5a00;
   --danger: #c93a30;
 
   --shadow-1: 0 1px 2px rgb(20 22 28 / .08);

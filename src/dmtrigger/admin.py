@@ -1,27 +1,29 @@
 """Admin commands (word registry, status). Served on a Unix socket: root, the service user and, when
-DMTRIGGER_ADMIN_GROUP is set, that group (mode 0660) for another program on the server.
+DMTRIGGER_ADMIN_GROUP is set, that group (mode 0660) for another program on the server, which may only run
+GROUP_COMMANDS: root and the service user keep every command.
 
 Protocol: one JSON object per connection, one JSON answer. No network listener, no auth tokens to leak.
 """
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import os
 import re
 import socket
 import socketserver
+import struct
 import threading
 from pathlib import Path
 
+from . import audit, words
 from .api_tokens import TokenError, create_token, list_tokens, revoke_token
 from .api_runs import list_runs
 from .flow_defs import FlowError, get_flow, publish, save_flow
 from .inbox import list_threads
-from .matching import expand_aliases, normalize
 from .segments import list_contacts
 from .store import Store
-from .texts import SpecError, parse_spec
 
 log = logging.getLogger("dmtrigger.admin")
 MAX_REQ = 256 * 1024
@@ -30,6 +32,8 @@ _ASCII_DECIMAL = re.compile(r"[0-9]+")
 _TOKEN_CREATE_KEYS = frozenset(("cmd", "name", "scopes"))
 _TOKEN_LIST_KEYS = frozenset(("cmd",))
 _TOKEN_REVOKE_KEYS = frozenset(("cmd", "token_id"))
+# What another program in the admin group needs. Everything else, new commands included, is for the owner.
+GROUP_COMMANDS = frozenset(("status", "word.add", "word.list", "word.set_active", "flows.recent"))
 
 
 class AdminError(Exception):
@@ -38,59 +42,20 @@ class AdminError(Exception):
 
 def word_add(db: Store, raw_spec: dict, *, replace: bool = False, now: float = 0.0) -> dict:
     try:
-        spec = parse_spec(raw_spec)
-    except SpecError as e:
-        raise AdminError(str(e)) from None
-    aliases = expand_aliases(list(spec.aliases))
-    with db.tx() as c:
-        existing = c.execute("SELECT id FROM words WHERE key=?", (spec.key,)).fetchone()
-        if existing and not replace:
-            raise AdminError(f"word {spec.key!r} exists (use replace)")
-        own_id = existing["id"] if existing else None
-        for a in sorted(aliases):
-            row = c.execute("SELECT w.key FROM aliases a JOIN words w ON w.id=a.word_id WHERE a.alias=? AND a.word_id IS NOT ?",
-                            (a, own_id)).fetchone()
-            if row:
-                raise AdminError(f"alias {a!r} already belongs to word {row['key']!r}")
-        mine = {normalize(t) for t in spec.all_texts()}
-        if spec.profile != "relaxed":
-            for row in c.execute("SELECT key, spec FROM words WHERE id IS NOT ?", (own_id,)).fetchall():
-                other = json.loads(row["spec"])
-                theirs = {normalize(t) for t in [*other["greetings"], other["not_subscribed"], other["material"],
-                                                 *other["comment_replies"]]}
-                dup = mine & theirs
-                if dup:
-                    raise AdminError(f"text repeats word {row['key']!r}: {sorted(dup)[0][:60]!r} (anti-spam rule)")
-        body = json.dumps(spec.to_json(), ensure_ascii=False)
-        if own_id:
-            c.execute("UPDATE words SET spec=?, updated_at=? WHERE id=?", (body, now, own_id))
-            c.execute("DELETE FROM aliases WHERE word_id=?", (own_id,))
-            c.execute("DELETE FROM word_media WHERE word_id=?", (own_id,))
-            wid = own_id
-        else:
-            wid = c.execute("INSERT INTO words (key, spec, active, created_at, updated_at) VALUES (?, ?, 1, ?, ?)",
-                            (spec.key, body, now, now)).lastrowid
-        c.executemany("INSERT INTO aliases (alias, word_id) VALUES (?, ?)", [(a, wid) for a in sorted(aliases)])
-        c.executemany("INSERT INTO word_media (word_id, media_id) VALUES (?, ?)", [(wid, m) for m in spec.media_ids])
-    return {"word_id": wid, "key": spec.key, "aliases": sorted(aliases), "replaced": bool(own_id)}
+        return words.add(db, raw_spec, replace=replace, now=now)
+    except words.WordError as exc:
+        raise AdminError(exc.message) from None
 
 
 def word_list(db: Store) -> list[dict]:
-    out = []
-    for w in db.q("SELECT id, key, active, created_at FROM words ORDER BY id"):
-        stats = {r["state"]: r["n"] for r in db.q("SELECT state, COUNT(*) n FROM flows WHERE word_id=? GROUP BY state",
-                                                   (w["id"],))}
-        aliases = [r["alias"] for r in db.q("SELECT alias FROM aliases WHERE word_id=? ORDER BY alias", (w["id"],))]
-        out.append({"key": w["key"], "active": bool(w["active"]), "aliases": aliases, "flows": stats})
-    return out
+    return words.list_words(db)
 
 
 def word_set_active(db: Store, key: str, active: bool) -> dict:
-    with db.tx() as c:
-        n = c.execute("UPDATE words SET active=? WHERE key=?", (int(active), key)).rowcount
-    if not n:
-        raise AdminError(f"no word {key!r}")
-    return {"key": key, "active": active}
+    try:
+        return words.set_active(db, key, active)
+    except words.WordError as exc:
+        raise AdminError(exc.message) from None
 
 
 def _check_exact_fields(req: dict, allowed: frozenset[str]) -> None:
@@ -149,6 +114,7 @@ def status(db: Store, now: float) -> dict:
     return {
         "pause_all_until": db.get_state("pause_all_until", 0),
         "pause_private_until": db.get_state("pause_private_until", 0),
+        "pause_messages_until": db.get_state("pause_messages_until", 0),
         "private_ramp": db.get_state("private_ramp"),
         "token_blocked": bool(db.get_state("token_blocked")),
         "now": now,
@@ -192,6 +158,31 @@ def inbox_recent(db: Store, limit: int = 20) -> list[dict]:
     return out
 
 
+# What the journal calls the commands that change something, and what each of them changed.
+_JOURNAL = {
+    "word.add": ("word.publish", lambda req, out: out["key"]),
+    "word.set_active": ("word.switch", lambda req, out: out["key"]),
+    "flow.save": ("flow.save", lambda req, out: out["id"]),
+    "flow.publish": ("flow.publish", lambda req, out: req["id"]),
+    "token.create": ("key.create", lambda req, out: out["record"]["id"]),
+    "token.revoke": ("key.close", lambda req, out: parse_token_id(req["token_id"])),
+}
+_SERVER = {"name": "server", "role": "server"}
+
+
+def _journalled(run):
+    """Write down what the command changed, once it has succeeded."""
+    @functools.wraps(run)
+    def dispatch(db: Store, req: dict, now: float, *, tell=None) -> object:
+        result = run(db, req, now, tell=tell)
+        if req["cmd"] in _JOURNAL:
+            action, object_of = _JOURNAL[req["cmd"]]
+            audit.note(db, _SERVER, action, lambda: object_of(req, result), now)
+        return result
+    return dispatch
+
+
+@_journalled
 def dispatch(db: Store, req: dict, now: float, *, tell=None) -> object:
     """``tell``: api_accounts.closing()."""
     if not isinstance(req, dict):
@@ -203,6 +194,9 @@ def dispatch(db: Store, req: dict, now: float, *, tell=None) -> object:
         return word_add(db, req.get("spec") or {}, replace=bool(req.get("replace")), now=now)
     if cmd == "word.list":
         return word_list(db)
+    if cmd == "word.export":
+        _check_exact_fields(req, frozenset({"cmd"}))
+        return words.export(db)
     if cmd == "word.set_active":
         return word_set_active(db, str(req.get("key")), bool(req.get("active")))
     if cmd == "inbox.recent":
@@ -259,6 +253,35 @@ def _share_socket(path: Path) -> None:
         os.chmod(path, 0o660)
     except Exception:
         log.exception("admin socket: cannot share with group %r, keeping 0600", name)
+
+
+def _trusted(connection, seen: list | None = None) -> bool:
+    """May the peer run every command? ``seen`` receives its uid for the log.
+
+    Without DMTRIGGER_ADMIN_GROUP the socket is 0600, so only its owner and root get here. With it, whatever cannot
+    be read means no. Only the two exact uids count: a peer from another user namespace shows up as 65534.
+    """
+    if not os.environ.get("DMTRIGGER_ADMIN_GROUP"):
+        return True
+    try:
+        creds = connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+        uid = struct.unpack("3i", creds)[1]  # pid, uid, gid
+        if seen is not None:
+            seen.append(uid)
+        return uid in (0, os.getuid())
+    except Exception:
+        return False
+
+
+def _authorize(req: object, trusted: bool, uid: int | None = None) -> None:
+    if trusted:
+        return
+    cmd = req.get("cmd") if isinstance(req, dict) else None
+    if isinstance(cmd, str) and cmd in GROUP_COMMANDS:  # a list or a dict is unhashable
+        return
+    log.warning("admin socket: refused command %s for uid %s",
+                repr(cmd[:40]) if isinstance(cmd, str) else "(none)", uid)
+    raise AdminError("not allowed for this user")
 
 
 class AdminServer:
@@ -318,9 +341,12 @@ def serve(path: Path, db: Store, clock, on_change, *, tell=None) -> AdminServer:
     class H(socketserver.StreamRequestHandler):
         def handle(self) -> None:
             self.request.settimeout(10)
+            seen: list[int] = []
+            trusted = _trusted(self.request, seen)
             raw = self.rfile.readline(MAX_REQ)
             try:
                 req = json.loads(raw.decode("utf-8"))
+                _authorize(req, trusted, seen[0] if seen else None)
                 out = {"ok": True, "result": dispatch(db, req, clock(), tell=tell)}
                 if str(req.get("cmd", "")).startswith("word."):
                     on_change()

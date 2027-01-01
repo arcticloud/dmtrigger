@@ -45,10 +45,10 @@ def payment_routes(service: payments.Payments) -> tuple[Route, ...]:
     return (
         Route("GET", PAYMENTS_PATH, "read", _handler(lambda req: service.view())),
         Route("GET", PAYMENTS_PATH + "/recent", "operator", _handler(lambda req: service.recent())),
-        Route("POST", PAYMENTS_PATH + "/{payment_id}/sorted", "write", _handler(_sort_out)),
+        Route("POST", PAYMENTS_PATH + "/{payment_id}/sorted", "write", _handler(_sort_out), log="settings"),
         Route("GET", PRODUCTS_PATH, "read", _handler(lambda req: payments.list_products(req.store))),
         Route("POST", PRODUCTS_PATH, "write", _handler(
-            lambda req: payments.save_product(req.store, req.json(), create=True, now=req.now), 201)),
-        Route("PUT", one, "write", _handler(_update)),
-        Route("DELETE", one, "write", _handler(_delete)),
+            lambda req: payments.save_product(req.store, req.json(), create=True, now=req.now), 201), log="settings"),
+        Route("PUT", one, "write", _handler(_update), log="settings"),
+        Route("DELETE", one, "write", _handler(_delete), log="settings"),
     )

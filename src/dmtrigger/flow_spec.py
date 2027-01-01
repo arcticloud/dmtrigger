@@ -603,14 +603,14 @@ def _validate_action(errs: list, path: str, a: object) -> None:
     keys = set(a) - {"type"}
     for k in sorted(keys - set(required) - set(optional)):
         errs.append((f"{path}/{_esc(k)}", f"unknown field {k!r}"))
-    for k in sorted(set(required) - keys):
+    for k in sorted(set(required) - keys - {"flow_id"}):
         errs.append((path, f"missing field {k!r}"))
     if kind in ("add_tag", "remove_tag"):
         _check_text(errs, f"{path}/tag", a.get("tag"), "tag key required")
     if kind in ("set_field", "unset_field") and not _ok_str(a.get("field")):
         errs.append((f"{path}/field", "field key required"))
-    if kind == "start_flow" and not _ok_str(a.get("flow_id")):
-        errs.append((f"{path}/flow_id", "flow id required"))
+    if kind == "start_flow":                    # not chosen yet is a gap, like an empty sequence
+        _check_text(errs, f"{path}/flow_id", a.get("flow_id", ""), "flow id required")
     if kind in ("subscribe_sequence", "unsubscribe_sequence"):
         _check_text(errs, f"{path}/sequence", a.get("sequence"), "sequence key required")
     if kind == "http_request":
@@ -768,7 +768,9 @@ def _validate_first_reply(errs: list, spec: dict) -> None:
         node = nodes[nid]
         if node["type"] == "message" and node.get("delivery") != "comment_reply" \
                 and (node.get("when") or {}).get("source") != "dm":
-            if any(b["type"] in _RICH_BLOCKS for b in node["blocks"]):
+            buttons = [btn for b in node["blocks"] if b["type"] == "buttons" for btn in b["buttons"]]
+            if any(b["type"] in _RICH_BLOCKS for b in node["blocks"]) \
+                    or [btn["type"] for btn in buttons] != ["postback"]:           # as runtime's private_reply does
                 _gap(errs, f"/nodes/{_esc(nid)}/blocks",
                          "first_reply: the first answer to a comment must be text with one postback button")
             continue
@@ -1034,12 +1036,25 @@ def _validate_doc(raw: dict, *, draft: bool = False) -> tuple[dict, list[tuple[s
     return spec, errs.gaps
 
 
+def fill_link_matches(doc: dict) -> dict:
+    """A link trigger without a match gets an empty one, in place: an older release reads `match` of a stored draft as
+    an object."""
+    for trigger in _entries(doc, "triggers"):
+        if isinstance(trigger, dict) and trigger.get("type") == "ref_link" and trigger.get("match") is None:
+            trigger["match"] = {}
+    return doc
+
+
 def _normalized(raw: dict) -> dict:
     """Fill defaults the runtime relies on: triggers/variables always present."""
     out = deepcopy(raw)
     out.setdefault("triggers", [])
     out.setdefault("variables", {})
-    return out
+    for node in out["nodes"].values():
+        for action in node.get("actions", ()):
+            if action["type"] == "start_flow":
+                action.setdefault("flow_id", "")    # readers of a draft take the key for granted
+    return fill_link_matches(out)
 
 
 def _reject_constant(name: str):

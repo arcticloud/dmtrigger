@@ -140,8 +140,9 @@ def test_a_flow_that_adds_to_a_sequence_is_not_published(start):
     assert caught.value.status == 422 and mailings.MESSAGE in str(caught.value)
     assert get_flow(e.store, "flow")["issues"] == [
         {"path": "/nodes/first/actions/0", "message": mailings.MESSAGE, "blocking": True}]
+    seen = {"id": "flow", "revision": e.api("GET", "/api/v1/flows/flow")["revision"]}
     answer = mcp.handle(mcp.Tools(e.api), {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                                           "params": {"name": "publish_flow", "arguments": {"id": "flow"}}})["result"]
+                                           "params": {"name": "publish_flow", "arguments": seen}})["result"]
     assert answer["isError"] and mailings.MESSAGE in answer["content"][0]["text"]
     spec["nodes"]["first"]["actions"][0]["type"] = "unsubscribe_sequence"           # taking somebody out is no mailing
     e.api("PUT", "/api/v1/flows/flow", spec)

@@ -4,6 +4,9 @@ Only the SHA-256 hex digest of a token is stored. The clear token is returned on
 ``create_token`` and is never logged or persisted. Scopes are explicit and hierarchical:
 ``admin`` implies ``write``, ``write`` implies ``operator`` and ``operator`` implies ``read``.
 ``operator`` is for a person who only answers people: conversations and one contact at a time.
+
+``draft`` is the key of an AI agent and no level: it stands alone, implies nothing and opens only the routes that are
+marked for agents, also where a level would be enough.
 """
 from __future__ import annotations
 
@@ -26,6 +29,8 @@ _SCOPE_IMPLIES = {
 }
 # What the strongest scope of a key makes of the person who holds it.
 ROLES = {"read": "viewer", "operator": "operator", "write": "editor", "admin": "owner"}
+AGENT = "draft"             # not in the tables above: code reads them as an ordered hierarchy
+AGENT_ROLE = "agent"
 
 SESSION_S = 12 * 3600       # how long a key lives that came from the panel of another account
 KEEP_EXPIRED_S = 3600       # an id is free again when its row is gone, and a started Meta login remembers the id
@@ -66,6 +71,10 @@ def _validate_scopes(scopes: object) -> list[str]:
         raise TokenError("scopes: must be a list")
     if not scopes:
         raise TokenError("scopes: must not be empty")
+    if AGENT in scopes:
+        if any(scope != AGENT for scope in scopes):
+            raise TokenError(f"scopes: {AGENT} cannot be combined with other scopes")
+        return [AGENT]
     seen: set[str] = set()
     for scope in scopes:
         if not isinstance(scope, str) or scope not in _SCOPE_IMPLIES:
@@ -84,9 +93,24 @@ def _load_scopes(raw: object) -> list[str]:
         return []
     if not isinstance(parsed, list):
         return []
+    if parsed == [AGENT]:
+        return [AGENT]
     if any(not isinstance(s, str) or s not in _SCOPE_IMPLIES for s in parsed):
         return []
     return [scope for scope in SCOPES if scope in set(parsed)]
+
+
+def _load_accounts(raw: object) -> list[str] | None:
+    """The panel addresses a key is limited to, None for all. What cannot be read means no other account, never all."""
+    if raw is None:
+        return None
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(parsed, list) or any(not isinstance(a, str) or not a for a in parsed):
+        return []
+    return parsed
 
 
 def _record(row: sqlite3.Row) -> dict[str, Any]:
@@ -100,41 +124,44 @@ def _record(row: sqlite3.Row) -> dict[str, Any]:
         "shared": bool(row["shared"]),
         "expires_at": row["expires_at"],
         "signed_in_from": row["issuer"],
+        "accounts": _load_accounts(row["only_accounts"]),
     }
 
 
 def _insert(c: sqlite3.Connection, name: str, scopes: list[str], *, now: float, shared: bool = False,
             expires_at: float | None = None, issuer: str | None = None, issuer_url: str | None = None,
-            issuer_key: int | None = None) -> dict:
+            issuer_key: int | None = None, accounts: list[str] | None = None) -> dict:
     token = secrets.token_urlsafe(32)
     cur = c.execute(
         "INSERT INTO api_tokens (name, token_hash, scopes, created_at, last_used_at, revoked_at, shared, expires_at, "
-        "issuer, issuer_url, issuer_key) VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?)",
+        "issuer, issuer_url, issuer_key, only_accounts) VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?)",
         (name, _token_hash(token), json.dumps(scopes, separators=(",", ":")), now, int(shared), expires_at, issuer,
-         issuer_url, issuer_key),
+         issuer_url, issuer_key, None if accounts is None else json.dumps(accounts, separators=(",", ":"))),
     )
     row = c.execute("SELECT * FROM api_tokens WHERE id=?", (cur.lastrowid,)).fetchone()
     return {"token": token, "record": _record(row)}
 
 
-def create_token(db: Store, name: str, scopes: list[str], *, now: float, shared: bool = False) -> dict:
-    """``shared``: the key also opens the other accounts that account.toml lists."""
+def create_token(db: Store, name: str, scopes: list[str], *, now: float, shared: bool = False,
+                 accounts: list[str] | None = None) -> dict:
+    """``shared``: the key also opens the other accounts that account.toml lists, or only those in ``accounts``."""
     clean_name = _validate_name(name)
     clean_scopes = _validate_scopes(scopes)
     if type(shared) is not bool:
         raise TokenError("shared: must be true or false")
     with db.tx() as c:
-        return _insert(c, clean_name, clean_scopes, now=now, shared=shared)
+        return _insert(c, clean_name, clean_scopes, now=now, shared=shared, accounts=accounts)
 
 
 def create_session(db: Store, *, name: str, role: str, issuer: str, issuer_url: str, issuer_key: int, nonce: str,
-                   ticket_expires_at: float, now: float, instead_of: str | None = None) -> dict | None:
+                   ticket_expires_at: float, now: float, instead_of: str | None = None,
+                   accounts: list[str] | None = None) -> dict | None:
     """The key for a person who comes from the panel of another account, or None when this ticket was used before or
     the key it was made with is closed.
 
     ``instead_of``: the Authorization header of the browser tab. If it has such a key from an earlier visit, that one ends.
     """
-    scopes = [scope for scope, its_role in ROLES.items() if its_role == role]
+    scopes = [AGENT] if role == AGENT_ROLE else [scope for scope, its_role in ROLES.items() if its_role == role]
     if not scopes:
         return None
     with db.tx() as c:
@@ -149,7 +176,7 @@ def create_session(db: Store, *, name: str, role: str, issuer: str, issuer_url: 
         c.execute("UPDATE api_tokens SET expires_at=? WHERE token_hash=? AND issuer IS NOT NULL AND expires_at>?",
                   (now, _token_hash(_parse_bearer(instead_of) or ""), now))
         return _insert(c, _validate_name(name), scopes, now=now, expires_at=now + SESSION_S, issuer=issuer,
-                       issuer_url=issuer_url, issuer_key=issuer_key)
+                       issuer_url=issuer_url, issuer_key=issuer_key, accounts=accounts)
 
 
 def end_sessions(db: Store, issuer_url: str, issuer_key: int, *, now: float) -> int:
@@ -169,7 +196,7 @@ def is_live(row: sqlite3.Row | None, now: float) -> bool:
 
 def list_tokens(db: Store, *, now: float | None = None) -> list[dict]:
     rows = db.q(
-        "SELECT id, name, scopes, created_at, last_used_at, revoked_at, shared, expires_at, issuer "
+        "SELECT id, name, scopes, created_at, last_used_at, revoked_at, shared, expires_at, issuer, only_accounts "
         "FROM api_tokens WHERE expires_at IS NULL OR expires_at > ? ORDER BY id",
         (time.time() if now is None else now,),
     )
@@ -225,12 +252,20 @@ def _parse_bearer(authorization: object) -> str | None:
     return token
 
 
+def is_key(text: object) -> bool:
+    """Whether this could be a key at all."""
+    return isinstance(text, str) and _parse_bearer(f"Bearer {text}") is not None
+
+
 def authenticate(db: Store, authorization: str | None, required: str, *, now: float) -> bool:
     return identify(db, authorization, required, now=now) is not None
 
 
-def identify(db: Store, authorization: str | None, required: str, *, now: float) -> dict[str, Any] | None:
-    """Id, name and role of the calling key and what it may do in other accounts, or None when it may not do this."""
+def identify(db: Store, authorization: str | None, required: str, *, now: float,
+             agent: bool = False) -> dict[str, Any] | None:
+    """Id, name and role of the calling key and what it may do in other accounts, or None when it may not do this.
+
+    ``agent``: the route is open to agents. It decides for a ``draft`` key alone, a level key goes by its level."""
     if not isinstance(required, str) or required not in _SCOPE_IMPLIES:
         return None
     token = _parse_bearer(authorization)
@@ -238,14 +273,17 @@ def identify(db: Store, authorization: str | None, required: str, *, now: float)
         return None
     digest = _token_hash(token)
     row = db.q1(
-        "SELECT id, name, scopes, revoked_at, shared, expires_at, issuer, issuer_url, issuer_key "
+        "SELECT id, name, scopes, revoked_at, shared, expires_at, issuer, issuer_url, issuer_key, only_accounts "
         "FROM api_tokens WHERE token_hash=?",
         (digest,),
     )
     if not is_live(row, now):
         return None
     granted = _load_scopes(row["scopes"])
-    if not any(scope in _SCOPE_IMPLIES[required] for scope in granted):
+    if granted == [AGENT]:
+        if agent is not True:
+            return None
+    elif not any(scope in _SCOPE_IMPLIES[required] for scope in granted):
         return None
     # Record usage only after the token, revocation and scope checks all pass.
     with db.tx() as c:
@@ -256,5 +294,7 @@ def identify(db: Store, authorization: str | None, required: str, *, now: float)
         )
         if cur.rowcount != 1:
             return None
-    return {"id": row["id"], "name": row["name"], "role": ROLES[granted[-1]], "shared": bool(row["shared"]),
-            "issuer": row["issuer"], "issuer_url": row["issuer_url"], "issuer_key": row["issuer_key"]}
+    role = AGENT_ROLE if granted == [AGENT] else ROLES[granted[-1]]
+    return {"id": row["id"], "name": row["name"], "role": role, "shared": bool(row["shared"]),
+            "issuer": row["issuer"], "issuer_url": row["issuer_url"], "issuer_key": row["issuer_key"],
+            "accounts": _load_accounts(row["only_accounts"])}

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from urllib.parse import urlsplit
 
 from .matching import expand_aliases, normalize
@@ -63,6 +63,9 @@ class WordSpec:
         return [*self.greetings, self.not_subscribed, self.material, *self.comment_replies]
 
 
+KEYS = tuple(f.name for f in fields(WordSpec))      # everything parse_spec reads
+
+
 def _text(label: str, s: object, limit: int, *, allow_name: bool = False, allow_url: bool = False,
           max_emoji: int | None = 1) -> str:
     if not isinstance(s, str) or not s.strip():
@@ -120,17 +123,20 @@ def _resolve_profile(value: object) -> str:
     return profile
 
 
-def parse_spec(raw: dict, *, profile: str | None = None) -> WordSpec:
+def parse_spec(raw: dict, *, profile: str | None = None, stored: bool = False) -> WordSpec:
+    """`stored`: the spec comes from the database, not from somebody who writes it now."""
     selected = profile if profile is not None else raw.get("profile", "strict")
     selected_profile = _resolve_profile(selected)
     strict = selected_profile == "strict"
     max_emoji = 1 if strict else None
     key = str(raw.get("key", ""))
-    if not _KEY.match(key):
+    # earlier versions used match(), which lets a key end with one newline: such a stored word still has to answer
+    if not (_KEY.match if stored else _KEY.fullmatch)(key):
         raise SpecError("key: latin lowercase, digits, dash, 2-32 chars")
     aliases = raw.get("aliases") or []
     if not isinstance(aliases, list) or not 1 <= len(aliases) <= 50 or not all(isinstance(a, str) for a in aliases):
         raise SpecError("aliases: 1-50 strings")
+    aliases = [a.strip() for a in aliases]      # checked as stored: normalize() cuts long text, padding would shift the cut
     if not expand_aliases(aliases):
         raise SpecError("aliases: nothing left after normalization")
 
@@ -174,7 +180,7 @@ def parse_spec(raw: dict, *, profile: str | None = None) -> WordSpec:
 
     spec = WordSpec(
         key=key,
-        aliases=tuple(a.strip() for a in aliases),
+        aliases=tuple(aliases),
         greetings=tuple(greetings),
         greeting_button=_button("greeting_button", raw.get("greeting_button")),
         not_subscribed=_text("not_subscribed", raw.get("not_subscribed"), TEMPLATE_TEXT_MAX, max_emoji=max_emoji),
@@ -190,7 +196,7 @@ def parse_spec(raw: dict, *, profile: str | None = None) -> WordSpec:
 
 
 def spec_from_json(d: dict) -> WordSpec:
-    return parse_spec(d)
+    return parse_spec(d, stored=True)
 
 
 def render_greeting(template: str, username: str | None, first_name: str | None = None) -> str:

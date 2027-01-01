@@ -119,6 +119,7 @@ class Channel:
     meta_codes = False              # Result.code is a Graph API code: some of them pause the account in any outcome
     has_profile = False             # conversation starters and the menu (messaging_profile.py)
     knows_followers = False         # follows_us() has an answer
+    has_photos = False              # shows the photos of people who wrote and of the account (api_faces.py)
     allows_mailings = True          # False: the rules forbid broadcasts and sequences (mailings.py)
     mailings_need_consent = False   # True: a sequence, like a broadcast, is only for people who agreed to it
     # for the panel

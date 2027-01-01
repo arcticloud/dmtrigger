@@ -9,7 +9,9 @@ export const DAY = 86400
 export function lastDays(days: number, now = new Date()): Range {
   return { from: new Date(now.getFullYear(), now.getMonth(), now.getDate() - days + 1).getTime() / 1000, to: now.getTime() / 1000 }
 }
-export const daysIn = (range: Range) => Math.max(1, Math.round((range.to - range.from) / DAY + .4))
+const midnight = (at: number) => new Date(at * 1000).setHours(0, 0, 0, 0) / 1000
+/** Calendar days it touches: seven an hour after midnight too. A day of a clock change is 23 or 25 hours long, hence the rounding. */
+export const daysIn = (range: Range) => Math.max(1, Math.round((midnight(range.to - .001) - midnight(range.from)) / DAY) + 1)
 /** The same stretch of time right before, so a half-finished today is compared with a half-finished day. */
 export function before(range: Range): Range {
   const shift = daysIn(range) * DAY

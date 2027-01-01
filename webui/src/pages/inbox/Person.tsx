@@ -62,7 +62,7 @@ export function Person({ contact, thread, registry, refresh = 0, onChange, onThr
   return (
     <div className="person-panel">
       <header className="person-panel__head">
-        <Avatar name={name} size={56} />
+        <Avatar name={name} size={56} face={{ person: contact.id }} />
         <div className="truncate">
           <h2 className="truncate">{name}</h2>
           {contact.username && !profile_link && <p className="truncate">@{contact.username}</p>}

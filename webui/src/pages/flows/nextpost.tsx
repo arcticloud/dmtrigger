@@ -14,9 +14,9 @@ const entryOf = (flow: Flow | undefined, triggerId?: string) => flow?.next_media
 export const nextPostOf = (posts: NextPosts, triggerId?: string) => entryOf(posts.data, triggerId)?.media_id ?? null
 
 /** Reads the flow again after each publication and stop, and while it waits for a post. */
-export function useNextPosts({ id, live, stopped }: Editor, spec: FlowSpec): NextPosts {
+export function useNextPosts({ id, live, running, stopped }: Editor, spec: FlowSpec): NextPosts {
   const wanted = spec.triggers.some((trigger) => trigger.match?.next_media)
-  const posts = useResource<Flow>(wanted ? `next-post:${id}:${live?.version ?? (stopped ? 'stopped' : 'draft')}` : null,
+  const posts = useResource<Flow>(wanted ? `next-post:${id}:${live?.version ?? (running ? 'live' : stopped ? 'stopped' : 'draft')}` : null,
     (signal) => call<Flow>(`/flows/${encodeURIComponent(id)}`, { signal }))
   const { data } = posts
   usePolling(posts.reload, 30_000, wanted && (!data || (data.status === 'live' && !!data.next_media?.some((item) => !item.media_id))))

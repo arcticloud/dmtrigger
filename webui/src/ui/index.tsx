@@ -6,6 +6,7 @@ import {
 } from 'react'
 import { CircleAlert, CircleCheck, Info, LoaderCircle, X, type LucideIcon } from 'lucide-react'
 import { useCommon } from '../i18n'
+import { useFace, type Face } from '../lib/faces'
 
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger'
 
@@ -94,13 +95,15 @@ export function Badge({ tone, children }: { tone?: 'ok' | 'warn' | 'danger' | 'i
 }
 
 const AVATAR = ['#f5b83d', '#5ea2ff', '#ff8f6b', '#b99cff', '#4fcbbd', '#7fd069', '#e6a0c4', '#c9c2b2']
-export function Avatar({ name, size = 34 }: { name: string; size?: number }) {
+/** The photo from Instagram when `face` says whose it is and there is one, otherwise the first letter. */
+export function Avatar({ name, size = 34, face }: { name: string; size?: number; face?: Face }) {
+  const { ref, photo } = useFace(face)
   let hash = 0
   for (const char of name) hash = (hash * 31 + char.charCodeAt(0)) >>> 0
   const letter = name.replace(/[^\p{L}\p{N}]/gu, '').charAt(0).toUpperCase() || '?'
   return (
-    <span className="avatar" aria-hidden style={{ width: size, height: size, fontSize: size * .42, background: AVATAR[hash % AVATAR.length] }}>
-      {letter}
+    <span ref={ref} className="avatar" aria-hidden style={{ width: size, height: size, fontSize: size * .42, background: AVATAR[hash % AVATAR.length] }}>
+      {letter}{photo && <img src={photo} alt="" />}
     </span>
   )
 }

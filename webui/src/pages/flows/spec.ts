@@ -120,6 +120,14 @@ function setHidden<T>(value: T, [key, ...rest]: string[], target: string): T {
 
 export const AI_EXITS: AiExit[] = ['answered', 'unsure', 'failed']
 
+/** Without a way out of `unsure` or `failed` the server calls a person, so an "end" there says something else. The working
+ *  copy has no "end" nodes and remembers such exits in `to_end`; `seal` leads them to an end again. */
+type AiStep = StepOf<'ai_answer'> & { to_end?: AiExit[] }
+export const endsSilently = (step: Step, exit: AiExit) => {
+  const { to_end } = step as AiStep
+  return step.type === 'ai_answer' && !step[exit] && Array.isArray(to_end) && to_end.includes(exit)
+}
+
 export function linksOf(step: Step): Link[] {
   switch (step.type) {
     case 'start': case 'delay': case 'action': return [{ slot: 'next', target: step.next }]
@@ -143,7 +151,12 @@ export function relink(step: Step, slot: Slot, target: string): Step {
     case 'start': case 'delay': case 'action': return { ...step, next: target }
     case 'goto': return { ...step, target }
     case 'question': return kind === 'else' ? { ...step, else: target } : { ...step, next: target }
-    case 'ai_answer': return { ...step, [kind]: target }
+    case 'ai_answer': {
+      // Led somewhere, or a line taken away: from now on the exit is what it looks like.
+      const { to_end, ...rest } = step as AiStep
+      const left = to_end?.filter((exit) => exit !== kind)
+      return { ...rest, ...(left?.length && { to_end: left }), [kind]: target } as Step
+    }
     case 'condition': return kind === 'else' ? { ...step, else: target }
       : { ...step, branches: step.branches.map((branch, index) => index === Number(key) ? { ...branch, next: target } : branch) }
     case 'randomizer': return { ...step, variants: step.variants.map((variant, index) => index === Number(key) ? { ...variant, next: target } : variant) }
@@ -181,7 +194,13 @@ export function open(stored: FlowSpec): FlowSpec {
   // An "end" that an unknown step leads to stays: this step must come back to the server as it was.
   const needed = new Set(Object.values(stored.nodes).filter(isUnknown).flatMap((step) => linksOf(step).map((link) => link.target)))
   const alive = (id: string) => Object.hasOwn(stored.nodes, id) && (stored.nodes[id].type !== 'end' || needed.has(id))
-  for (const [id, step] of Object.entries(stored.nodes)) if (alive(id)) nodes[id] = relinkAll(step, (target) => alive(target) ? target : '')
+  const cut = (id = '') => !alive(id) && Object.hasOwn(stored.nodes, id)
+  for (const [id, step] of Object.entries(stored.nodes)) {
+    if (!alive(id)) continue
+    const out = relinkAll(step, (target) => alive(target) ? target : '')
+    const to_end = step.type === 'ai_answer' ? (['unsure', 'failed'] as const).filter((exit) => cut(step[exit])) : []
+    nodes[id] = to_end.length ? Object.assign({}, out, { to_end }) : out
+  }
   return { ...stored, nodes, triggers: stored.triggers ?? [] }
 }
 
@@ -203,8 +222,10 @@ export function seal(spec: FlowSpec, draft = false): FlowSpec {
     if (out.type === 'message' && !out.next) { const { next: _, ...rest } = out; out = rest }
     if (out.type === 'question' && !out.else) { const { else: _, ...rest } = out; out = rest }
     if (out.type === 'ai_answer') {
-      const { instructions, answered, unsure, failed, ...rest } = out
-      out = { ...rest, ...(instructions?.trim() && { instructions }), ...(answered && { answered }), ...(unsure && { unsure }), ...(failed && { failed }) }
+      const { instructions, answered, unsure, failed, to_end: _, ...rest } = out as AiStep
+      const exits = { answered, unsure, failed }
+      for (const exit of AI_EXITS) if (endsSilently(out, exit)) { exits[exit] = endId; used = true }
+      out = { ...rest, ...(instructions?.trim() && { instructions }), ...(exits.answered && { answered: exits.answered }), ...(exits.unsure && { unsure: exits.unsure }), ...(exits.failed && { failed: exits.failed }) }
     }
     if (out.type === 'booking') { const { none, timeout, ...rest } = out; out = { ...rest, ...(none && { none }), ...(timeout && { timeout }) } }
     if (out.ui) out = { ...out, ui: { x: Math.round(out.ui.x), y: Math.round(out.ui.y) } }
@@ -214,13 +235,19 @@ export function seal(spec: FlowSpec, draft = false): FlowSpec {
   return { ...spec, nodes }
 }
 
-/** Same behaviour? Positions do not count: moving a card is not an unpublished change. */
+/** Same behaviour? Positions do not count: moving a card is not an unpublished change. The order of keys does not count
+ *  either, except in `variables`, whose objects the server writes into a message as they are (flow_defs.same_content). */
 export function sameFlow(a: FlowSpec, b: FlowSpec): boolean {
   const plain = (value: unknown): unknown => Array.isArray(value) ? value.map(plain)
     : value && typeof value === 'object'
-      ? Object.fromEntries(Object.entries(value).filter(([key, item]) => key !== 'ui' && item !== undefined).sort(([x], [y]) => x < y ? -1 : 1).map(([key, item]) => [key, plain(item)]))
+      ? Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined).sort(([x], [y]) => x < y ? -1 : 1).map(([key, item]) => [key, plain(item)]))
       : value
-  return JSON.stringify(plain(seal(open(a)))) === JSON.stringify(plain(seal(open(b))))
+  // Only `nodes.<id>.ui` is layout: a step, a field or a variable may be called `ui` too.
+  const drawn = (spec: FlowSpec) => {
+    const sealed = seal(open(spec))
+    return [plain({ ...sealed, nodes: Object.fromEntries(Object.entries(sealed.nodes).map(([id, { ui: _, ...step }]) => [id, step])) }), spec.variables ?? {}]
+  }
+  return JSON.stringify(drawn(a)) === JSON.stringify(drawn(b))
 }
 
 /* ---------- edits ---------- */
@@ -410,6 +437,7 @@ export const blankFlow = (name: string): FlowSpec => ({
 
 /** Whole percentages that always add up to 100. */
 export function percentages(weights: number[]): number[] {
+  if (!weights.length) return []
   const total = weights.reduce((sum, weight) => sum + Math.max(0, weight), 0) || 1
   const exact = weights.map((weight) => Math.max(0, weight) * 100 / total)
   const out = exact.map(Math.floor)

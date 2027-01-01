@@ -14,7 +14,7 @@ from dmtrigger.api import MAX_BODY_BYTES, make_server
 from dmtrigger.api_flow_share import flow_share_routes
 from dmtrigger.api_tokens import create_token
 from dmtrigger.contact_attributes import save_field, save_tag
-from dmtrigger.flow_share import export_flow, import_flow
+from dmtrigger.flow_share import export_flow, field_types, import_flow
 from dmtrigger.flow_spec import ValidationError, parse_draft, parse_spec
 from dmtrigger.store import Store
 
@@ -222,7 +222,7 @@ def test_what_was_taken_out_shows_as_a_gap():
     paths = {issue["path"] for issue in parse_draft(spec)[1] if issue["blocking"]}
     assert paths == {"/triggers/7/match/payload", *(f"/nodes/check/branches/{i}/when" for i in range(6)),
                      "/nodes/cards/blocks/0/cards/0/buttons/2/product", "/nodes/check/branches/12/when/field",
-                     "/nodes/do/actions/7/sequence", "/nodes/do/actions/8/sequence", "/nodes/do/actions/9/url",
+                     "/nodes/do/actions/6/flow_id", "/nodes/do/actions/7/sequence", "/nodes/do/actions/8/sequence", "/nodes/do/actions/9/url",
                      "/nodes/visit/service"}
     assert [need["kind"] for need in needs] == ["posts", "posts", "menu_button", "event", "link", "ad", "service",
                                                 "product", *["value"] * 6, "product",
@@ -265,6 +265,16 @@ def test_field_types_follow_what_the_flow_does_with_them():
     types = {need["key"]: need["type"] for need in needs if need["kind"] == "field"}
     assert types == {"amount": "number", "city": "text", "note": "text", "paid": "bool", "score": "number",
                      "stage": "text"}
+
+
+def test_a_written_text_is_not_retyped_by_a_comparison():
+    spec = {"nodes": {
+        "do": {"type": "action", "actions": [{"type": "set_field", "field": "age", "value": "young"},
+                                             {"type": "unset_field", "field": "seen"}]},
+        "c": {"type": "condition", "branches": [{"when": {"field": "field.age", "op": "gt", "value": 5}},
+                                                {"when": {"field": "field.seen", "op": "is_true"}}]}},
+        "triggers": []}
+    assert field_types(spec) == {"age": "text", "seen": "bool"}
 
 
 def test_messenger_without_comments():
@@ -443,3 +453,24 @@ def test_hostile_bodies_store_nothing(db):
         with contextlib.suppress(ConnectionError):         # refused unread, so Windows may cut the connection before the answer
             assert ask("POST", "/flows/import", raw=b" " * (MAX_BODY_BYTES + 1))[0] == 413
     assert flow_defs.list_flows(db, limit=10, offset=0) == []
+
+
+def test_for_agent_takes_requests_and_named_people_out_of_any_draft():
+    spec = everything()
+    kept = copy.deepcopy(spec)
+    seen = flow_share.for_agent(spec)
+    text = json.dumps(seen)
+    assert spec == kept and not [P[key] for key in ("igsid", "handle", "email", "key", "answer") if P[key] in text]
+    assert not flow_share.agent_may_change(spec)
+    plain = flow_library.build("guide", lang="en")["spec"]
+    assert flow_share.for_agent(plain) == plain and flow_share.agent_may_change(plain)
+    person = {"field": "contact.username", "op": "eq", "value": "ann"}
+    for broken in ({"nodes": [{"when": person}]}, {"nodes": {"a": {"when": {**person, "field": ["contact.username"]}}}},
+                   {"variables": {"v": person}, "nodes": {"a": {"text": "{{flow.v}}"}}}, {"variables": [person]},
+                   {"nodes": {"a": {"when": {**person, "field": None}}}}):
+        assert "ann" not in json.dumps(flow_share.for_agent(broken))
+        assert not flow_share.agent_may_change(broken)
+    for odd in (None, [], "x", 5):
+        assert flow_share.for_agent(odd) == {} and not flow_share.agent_may_change(odd)
+    # Already reduced to its host, and still a request that only a person writes.
+    assert not flow_share.agent_may_change({"nodes": {"a": {"type": "http_request", "url": "", "method": "GET"}}})

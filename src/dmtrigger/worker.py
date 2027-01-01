@@ -19,7 +19,10 @@ from . import booking, broadcast_delivery, mailings, messaging_profile, moderati
 from .ai_client import Reply
 from .broadcasts import BroadcastError
 from .contacts import ContactError, _valid_id
-from .flow import PRIO, PRIVATE_KINDS, Engine, _is_contact_send, _is_sequence_send, job_suppressed, sync_linked_message
+from .delivery import CAMPAIGN_PRIORITY, FOLLOW_UP_PRIORITY
+from .meta import USAGE_KEY
+from .flow import (DM_KINDS, MESSAGE_KINDS, PRIO, PRIVATE_KINDS, Engine, _is_contact_send, _is_sequence_send,
+                   job_suppressed, sync_linked_message)
 from .flow_runs import UnsupportedNodeError, advance
 from .inbox import is_paused, resume_elapsed
 from .outbound_http import HTTPSClient, OutboundError
@@ -34,9 +37,14 @@ REPEATABLE = (*READS, moderation.KIND)
 LOST_STATES = {"material": "unconfirmed", "not_subscribed": "stale", "greet_comment": "greet_unconfirmed",
                "greet_catchup": "greet_unconfirmed", "greet_dm": "greet_unconfirmed"}
 LOCAL_JOBS = frozenset({"run_step", "sequence_step", "broadcast_fanout"})
-DM_KINDS = ("send_dm", "material", "not_subscribed", "greet_dm")
+# With messages_per_hour the newest of these goes first: its author is still there to press the button.
+NEWEST_FIRST = ("greet_comment", "send_private")
 CAMPAIGN_SQL = "(j.dedupe_key GLOB 'broadcast:*' OR j.dedupe_key GLOB 'sequence:*')"
 SUPPORTED_KINDS = PRIO.keys() | LOCAL_JOBS | {"action_http", "read_follower", ai_answers.KIND, moderation.KIND}
+# Percent of Meta's own quota, see Worker._usage. A message costs two or three, and Meta refuses at about a hundred.
+USAGE_RESERVE = 70                    # from here on only people who have pressed a button or written get messages
+USAGE_STOP = 85                       # from here on nobody does
+USAGE_FRESH_S = 300
 HOUSEKEEPING_EVERY = 6 * 3600
 CATCHUP_EVERY = 60
 CONNECTION_EVERY = 60
@@ -206,7 +214,8 @@ class Worker:
         return n
 
     # ---------------------------------------------------------------- pauses and caps
-    def blocked_kinds(self, now: float) -> set[str]:
+    def blocked_kinds(self, now: float, *, hourly_count: bool = True) -> set[str]:
+        """``hourly_count=False`` leaves out what only the count of messages_per_hour holds back."""
         kinds = set(SUPPORTED_KINDS)
         if self.db.get_state("token_blocked") or not getattr(self.e.graph, "ready", True):
             return kinds
@@ -229,7 +238,34 @@ class Worker:
                 blocked.update(blocks)
         if self.lim.dms_per_hour and self._dms_last_hour(now, campaign=False) >= self.lim.dms_per_hour:
             blocked.update(DM_KINDS)
+        blocked.update(self._over_ceiling(now, hourly_count))
         return blocked
+
+    def _over_ceiling(self, now: float, hourly_count: bool) -> tuple[str, ...]:
+        """The kinds that messages_per_hour holds back. The last part of the hour's room is kept for people who have
+        pressed a button or written to us: first messages to commenters stop before it."""
+        if float(self.db.get_state("pause_messages_until", 0) or 0) > now:
+            return MESSAGE_KINDS                                   # also when the setting was switched off meanwhile
+        if not self.lim.messages_per_hour or not hourly_count:
+            return ()
+        if self._messages_left(now) <= 0 or self._usage(now) >= USAGE_STOP:
+            return MESSAGE_KINDS
+        return PRIVATE_KINDS if self._only_reserve_left(now) else ()
+
+    def _messages_left(self, now: float) -> int:
+        n = self.db.q1(f"SELECT COUNT(*) n FROM sends WHERE kind IN ({','.join('?' * len(MESSAGE_KINDS))}) AND at>?",
+                       (*MESSAGE_KINDS, now - 3600))["n"]
+        return self.lim.messages_per_hour - n
+
+    def _only_reserve_left(self, now: float) -> bool:
+        cap = self.lim.messages_per_hour
+        return self._messages_left(now) <= (max(1, cap // 6) if cap > 1 else 0) or self._usage(now) >= USAGE_RESERVE
+
+    def _usage(self, now: float) -> int:
+        """How full Meta's quota of the app was after our last call, in percent. An old number counts as 0: only the
+        next call can tell, so one message goes out and brings a new one."""
+        at, percent = self.db.get_state(USAGE_KEY) or (0, 0)
+        return percent if 0 <= now - at < USAGE_FRESH_S else 0
 
     def _dms_last_hour(self, now: float, *, campaign: bool) -> int:
         return self.db.q1(
@@ -245,11 +281,26 @@ class Worker:
             return None
         cap = self.lim.campaign_dms_per_hour
         campaign_full = bool(cap) and self._dms_last_hour(now, campaign=True) >= cap
+        order, order_params = "j.priority, j.due_at, j.id", ()
+        reserve = bool(self.lim.messages_per_hour) and self._only_reserve_left(now)
+        if self.lim.messages_per_hour:
+            campaign_full = campaign_full or reserve        # mailings do not use the reserve either
+            # Not a message that was put back behind the others after a block (_commit): that one keeps its turn.
+            newest = f"j.kind IN ({','.join('?' * len(NEWEST_FIRST))}) AND j.priority<?"
+            # An expired one comes before all: it is closed without a message and would wait for ever behind newer ones.
+            # Polling finds a comment late, so the time of the comment counts and not that of the job.
+            order = (f"j.priority, CASE WHEN {newest} AND j.deadline_at>0 AND j.deadline_at<? THEN 0 ELSE 1 END, "
+                     f"CASE WHEN {newest} THEN COALESCE(f.commented_at, j.created_at) END DESC, "
+                     f"CASE WHEN {newest} THEN j.id END DESC, j.due_at, j.id")
+            own = (*NEWEST_FIRST, CAMPAIGN_PRIORITY)
+            order_params = (*own, now, *own, *own)
         return self.db.q1(
             f"SELECT j.* FROM jobs j LEFT JOIN flows f ON f.id=j.flow_id "
             f"WHERE j.status='pending' AND j.due_at<=? "
             f"AND j.kind IN ({','.join('?' * len(allowed))}) "
             f"AND NOT (? AND j.kind='send_dm' AND {CAMPAIGN_SQL}) "
+            f"AND NOT (? AND j.kind='send_dm' AND j.priority={FOLLOW_UP_PRIORITY} "       # nor do follow-ups
+             "AND j.deadline_at>?) "                                  # an expired one is only closed
              "AND (j.flow_id IS NOT NULL OR j.run_id IS NOT NULL "
             "OR (j.run_id IS NULL AND (j.kind IN ('sequence_step','broadcast_fanout','hide_comment') "
             "OR (j.kind='send_dm' AND (j.dedupe_key GLOB 'sequence:*' OR "
@@ -268,8 +319,8 @@ class Worker:
             "(t.automation_paused_until IS NOT NULL AND t.automation_paused_until>?))) "
             "OR (j.deadline_at IS NOT NULL AND j.deadline_at<>0 AND "
             "(? > j.deadline_at OR (j.flow_id IS NULL AND ? = j.deadline_at)))) "
-            "ORDER BY j.priority, j.due_at, j.id LIMIT 1",
-            (now, *allowed, campaign_full, now, now, now))
+            f"ORDER BY {order} LIMIT 1",
+            (now, *allowed, campaign_full, reserve, now, now, now, now, *order_params))
 
     def _drop(self, c, job, reason: str, now: float) -> None:
         """Cancel a pending job that must not run, and whatever waits for its result."""
@@ -483,7 +534,8 @@ class Worker:
             self.e.schedule_catchups()
         if self.lim.reconcile_every_s and self.clock() - self._last_reconcile > self.lim.reconcile_every_s:
             self._last_reconcile = self.clock()
-            if not self.blocked_kinds(self.clock()) >= set(PRIVATE_KINDS):
+            # A full hour of messages_per_hour does not stop the polling, or lost webhooks would wait for hours.
+            if not self.blocked_kinds(self.clock(), hourly_count=False) >= set(PRIVATE_KINDS):
                 try:
                     did |= self.e.reconcile() > 0
                 except Exception as exc:

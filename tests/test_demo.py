@@ -7,7 +7,7 @@ import urllib.request
 
 import pytest
 
-from dmtrigger import analytics, broadcasts, demo, flow_defs, inbox, messaging_profile, variants
+from dmtrigger import analytics, audit, broadcasts, demo, flow_defs, inbox, messaging_profile, variants, words
 from dmtrigger.config import Account, Limits, Secrets
 from dmtrigger.flow import Engine
 from dmtrigger.flow_spec import parse_spec
@@ -52,9 +52,25 @@ def test_demo_seeds_a_working_week(tmp_path, lang):
         assert all(way["people"] for way in greeting["variants"])
         sources = {row["source"] for row in store.q("SELECT source FROM flow_runs WHERE flow_id='price'")}
         assert {"ref_link", "starter", "menu"} <= sources
+        # One change of an agent waits for a person, and it is not what people get.
+        price = flow_defs.get_flow(store, "price")
+        assert price["agent"]["name"] == "Claude Code" and price["status"] == "live" and not price["issues"]
+        assert [flow["id"] for flow in flow_defs.list_flows(store, limit=50, offset=0) if flow["agent"]] == ["price"]
+        assert price["draft"] != flow_defs.versions(store, "price")[-1]["spec"]
         profile = messaging_profile.view(store)
         assert len(profile["starters"]) == 2 and len(profile["menu"]) == 3
         assert profile["sync"]["status"] == "applied" and profile["sync"]["dry_run"]
+        journal, _ = audit.entries(store, limit=50)
+        assert {row["role"] for row in journal} == {"server", "owner", "editor", "agent"}
+        assert {row["object"] for row in journal if row["action"].startswith("flow.")} <= {"guide", "price", "welcome"}
+        assert [row["times"] for row in journal if row["action"] == "flow.save"] == [2, 4]
+        codes = words.summaries(store)
+        live = [word for word in codes if word["live"]]
+        assert len(codes) == 4 and len(live) == 3 and [word["active"] for word in live].count(False) == 1
+        assert all(word["results"]["started"] > word["results"]["delivered"] > 0 for word in live)
+        drafts = [word["draft"] for word in codes if word["draft"]]
+        assert [draft["issues"] == 0 for draft in drafts if draft["agent"]] == [True]     # ready to be published
+        assert [draft["issues"] > 0 for draft in drafts if not draft["agent"]] == [True]  # not finished yet
     finally:
         store.close()
 
@@ -85,6 +101,11 @@ def test_demo_serves_accounts_and_has_no_calendar_address(tmp_path):
         with urlopen(f"{base}/health", timeout=10) as answer:
             assert json.load(answer) == {"ok": True, "demo": True}     # the panel takes a key from a link only then
         assert read("/accounts")
+        for tool in ("list_accounts", "list_flows"):       # the demo listens on a port of its own choice
+            body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": {}}}
+            with urlopen(Request(f"{base}/api/v1/mcp", json.dumps(body).encode(), {
+                    "Authorization": f"Bearer {token}", "Content-Type": "application/json"}), timeout=15) as answer:
+                assert json.load(answer)["result"]["isError"] is False, tool
         assert read("/bookings/feed")["available"] is False
     finally:
         stop.set()

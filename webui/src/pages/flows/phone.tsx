@@ -13,15 +13,15 @@ import { TRIGGER_TYPES, triggerWords } from './describe'
 import { actionIcon } from './kinds'
 import { nextPostOf, type NextPosts } from './nextpost'
 import { useCountsLinks, useRegistry } from './registry'
-import { AI_EXITS, askedLinks, askedProducts, isPublicReply, linkButtons, partsOf, pressesOf, seal, type MessageStep } from './spec'
+import { AI_EXITS, askedLinks, askedProducts, endsSilently, isPublicReply, linkButtons, partsOf, pressesOf, seal, type MessageStep, type Step } from './spec'
 import { Shot } from './steps'
-import { M } from './text'
+import { M, type T } from './text'
 import { loadHours } from '../settings/schedule'
 
 type Item = { key: string; node: string | null; traced: number } & (
   | { kind: 'comment'; who: 'person' | 'page'; text: string; live?: boolean }
   | { kind: 'said'; text: string; label?: string }
-  | { kind: 'event'; text: string }
+  | { kind: 'event'; text: string; ends?: boolean }
   | { kind: 'later'; seconds: number }
   | { kind: 'deed'; lines: { icon: FlowAction['type']; text: string }[] }
   | { kind: 'message'; text: string; step: MessageStep }
@@ -44,6 +44,12 @@ const eventOf = (trigger: Trigger | null, text: string, nextPost: string | null)
 const waitingEntry = (trace: SimulationTraceEntry[] = []) => trace.filter((entry) => entry.state === 'waiting').at(-1)?.node_id
 const speaks = (item: Item) => item.kind === 'message' || item.kind === 'question' || item.kind === 'booking'
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches
+
+/** What the phone says when the AI does not answer. An exit which ends on purpose calls nobody. */
+export function aiOutcome(step: Step & { type: 'ai_answer' }, exit: Exclude<AiExit, 'answered'>, t: T) {
+  const ends = endsSilently(step, exit)
+  return { ends, text: [exit === 'unsure' ? t.aiSaidUnsure : t.aiSaidFailed, ends ? t.finished : step[exit] ? '' : t.aiSaidYou].filter(Boolean).join(' ') }
+}
 
 export function Phone({ spec, nextPosts, problems, onClose, onTrace, covers }: { spec: FlowSpec; nextPosts: NextPosts; problems: Problem[]; onClose: () => void; onTrace: (trace: Trace | null) => void; covers: boolean }) {
   const t = useMessages(M)
@@ -133,7 +139,7 @@ export function Phone({ spec, nextPosts, problems, onClose, onTrace, covers }: {
       if (step?.type === 'ai_answer') {
         const exit = run.exits[decided++]
         if (exit === 'answered') { read++; out.push({ ...place, kind: 'ai' }) }
-        else if (exit) out.push({ ...place, kind: 'event', text: [exit === 'unsure' ? t.aiSaidUnsure : t.aiSaidFailed, step[exit] ? '' : t.aiSaidYou].filter(Boolean).join(' ') })
+        else if (exit) out.push({ ...place, kind: 'event', ...aiOutcome(step, exit, t) })
         return
       }
       const message = result.messages[read]
@@ -216,6 +222,7 @@ export function Phone({ spec, nextPosts, problems, onClose, onTrace, covers }: {
   }
   const next = items[shown]
   const over = !pending && (state === 'done' || state === 'failed')
+  const last = items.at(-1)
   const nothing = over && state === 'done' && !items.some((item) => speaks(item) || (item.kind === 'comment' && item.who === 'page'))
   return (
     <aside className="tester" aria-label={t.testTitle} data-covers={covers || undefined}>
@@ -245,7 +252,8 @@ export function Phone({ spec, nextPosts, problems, onClose, onTrace, covers }: {
             {items.slice(0, shown).map((item) => <div key={item.key} className="say__item" data-kind={item.kind}>{draw(item)}</div>)}
             {!failure && (pending ? speaks(next) : !played) && <div className="say__typing" aria-hidden><i /><i /><i /></div>}
             {(failure || (over && state === 'failed')) && <div className="say__stop"><b>{t.cannotRun}</b><p>{failure ?? problems[0]?.text ?? t.cannotRunFix}</p></div>}
-            {over && state === 'done' && !failure && <p className="say__line">{nothing ? t.nothingSent : t.finished}</p>}
+            {/* An AI exit which ends on purpose has said the closing sentence already. */}
+            {over && state === 'done' && !failure && (nothing || !(last?.kind === 'event' && last.ends)) && <p className="say__line">{nothing ? t.nothingSent : t.finished}</p>}
           </div>
         </div>
         {quick.length > 0 && <div className="phone__quick">{quick.map((reply) => <button key={reply.id} type="button" onClick={() => press(reply.id, reply.title)}>{reply.title}</button>)}</div>}

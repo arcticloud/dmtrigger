@@ -13,15 +13,17 @@ import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import quote
 
 import pytest
 from conftest import Clock
 
 from dmtrigger import admin, api_accounts, config, panel_tickets
 from dmtrigger.api import NO_KEY, APIError, Route, json_ok, make_server
-from dmtrigger.api_accounts import MAX_ENTERING, STAY_S, account_routes, closing, post_notice
+from dmtrigger.api_accounts import MAX_ENTERING, STAY_S, account_routes, ask_photo, ask_ticket, closing, known_panels, post_notice
 from dmtrigger.api_connection import _token_id
-from dmtrigger.api_token_routes import token_routes
+from dmtrigger.api_flows import flow_routes
+from dmtrigger.api_token_routes import MAX_ACCOUNTS, token_routes
 from dmtrigger.api_tokens import (
     KEEP_EXPIRED_S,
     ROLES,
@@ -33,12 +35,14 @@ from dmtrigger.api_tokens import (
     list_tokens,
     revoke_token,
 )
-from dmtrigger.config import Account, PanelAccount, Secrets, load_account, load_secrets
+from dmtrigger.config import PANEL_ADDRESS_MAX, Account, PanelAccount, Secrets, load_account, load_secrets
 from dmtrigger.store import Store
 
 SECRET = "5b" * 32
 SHOP, TG = "https://bot.example.com/shop", "https://bot.example.com/tg"
+THIRD = "https://bot.example.com/third"
 LIST = (PanelAccount("Shop", SHOP), PanelAccount("Shop in Telegram", TG))
+THREE = (*LIST, PanelAccount("Third", THIRD))
 REFUSED = (403, "ticket_refused")
 
 
@@ -48,13 +52,16 @@ class Panel:
     def __init__(self, folder, name, url, clock, street, *, secret=SECRET, accounts=LIST):
         self.street = street                                # address: the panel behind it
         self.clock, self.url, self.secret = clock, url, secret
+        self.photo = f"data:image/jpeg;base64,{name}"
         self.acc = Account(name=name, username=name + ".store", ig_user_id="1", app_id="1", panel_url=url,
                            panel_accounts=accounts)
         self.store = Store(folder / (name + ".db"), clock=clock)
         graph = SimpleNamespace(name="telegram", title="Telegram")
         self.tell = closing(lambda: self.acc, secret, post=self.post)
         self.server = make_server("127.0.0.1", 0, store=self.store, wake=lambda: None, clock=clock, routes=(
-            *account_routes(lambda: self.acc, graph, secret), *token_routes(self.tell)))
+            *account_routes(lambda: self.acc, graph, secret, lambda: {"photo": self.photo}, self.photo_of,
+                            self.ticket_of), *token_routes(self.tell, known_panels(lambda: self.acc)),
+            *flow_routes()))
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
         self.thread.start()
 
@@ -62,6 +69,14 @@ class Panel:
         """The real request, but to the local port that stands behind this address."""
         behind = self.street.get(url)
         return behind is not None and post_notice(f"http://127.0.0.1:{behind.server.server_address[1]}", notice)
+
+    def photo_of(self, url, notice):
+        behind = self.street.get(url)
+        return behind and ask_photo(f"http://127.0.0.1:{behind.server.server_address[1]}", notice)
+
+    def ticket_of(self, url, key, audience):
+        behind = self.street.get(url)
+        return ask_ticket(f"http://127.0.0.1:{behind.server.server_address[1]}", key, audience) if behind else (False, None)
 
     def key(self, scope="admin", shared=True):
         return create_token(self.store, "Ann", [scope], now=self.clock(), shared=shared)["token"]
@@ -126,19 +141,29 @@ def test_a_shared_key_opens_the_other_account_in_the_same_role(panels, scope):
     assert (record["signed_in_from"], record["shared"], record["scopes"]) == ("Shop", False, [scope])
 
 
+def test_a_shared_agent_key_stays_an_agent_in_the_other_account(panels):
+    status, session = panels.tg.enter(panels.shop.ticket(panels.shop.key("draft")))
+    assert status == 200
+    assert panels.tg.ask(session["token"], "GET", "/me") == (200, {"name": "Ann", "role": "agent"})
+    assert panels.tg.ask(session["token"], "POST", "/flows/flow/publish") == (403, "forbidden")
+    assert list_tokens(panels.tg.store, now=panels.clock())[0]["scopes"] == ["draft"]
+
+
 def test_the_list_names_this_account_and_the_others(panels):
     key = panels.shop.key("read")
     assert panels.shop.ask(key, "GET", "/accounts") == (200, {
-        "current": {"name": "Shop", "url": SHOP, "channel": "telegram", "title": "Telegram"},
-        "accounts": [{"name": "Shop in Telegram", "url": TG}],
-        "can_share": True, "shared": True, "signed_in_from": None})
+        "current": {"id": "bot.example.com/shop", "name": "Shop", "url": SHOP, "channel": "telegram", "title": "Telegram"},
+        "accounts": [{"id": "bot.example.com/tg", "name": "Shop in Telegram", "url": TG}],
+        "can_share": True, "shared": True, "limited": False, "signed_in_from": None,
+        "can_add": False, "wanted": [], "profile": None})
     assert panels.shop.ask(panels.shop.key(shared=False), "GET", "/accounts")[1]["shared"] is False
     assert panels.shop.ask(None, "GET", "/accounts")[0] == 401
 
     alone = panels.make("alone", "", accounts=())
     data = alone.ask(alone.key(), "GET", "/accounts")[1]
     assert data["accounts"] == [] and not data["can_share"]
-    assert data["current"] == {"name": "@alone.store", "url": None, "channel": "telegram", "title": "Telegram"}
+    assert data["current"] == {"id": "local", "name": "@alone.store", "url": None, "channel": "telegram",
+                               "title": "Telegram"}
 
 
 def test_only_a_shared_key_gets_a_ticket_and_only_for_the_list(panels):
@@ -217,7 +242,8 @@ def test_every_bad_ticket_gets_the_same_answer(panels, caplog):
         forge(**{**good, "issuer": "https://evil.example"}), forge(**{**good, "issuer": TG}),
         forge(version="closed1", **good), panel_tickets.notice(SECRET, issuer=SHOP, key=1, audience=TG, now=now),
         *(forge(**{**good, "key": key}) for key in (None, "1", True, 0, -1, 1 << 63)),
-        "", ".", "..", "v1..", "я" * 10, "a" * 5000, None, 7, {"a": 1},
+        *(forge(**{**good, "accounts": value}) for value in ("all", 1, True, {}, [1], [None], [TG, 5])),
+        "", ".", "..", "v1..", "я" * 10, "a" * (panel_tickets.MAX_LEN + 1), None, 7, {"a": 1},
     ]
     for ticket in bad:
         assert panels.tg.enter(ticket) == REFUSED, ticket
@@ -324,6 +350,56 @@ def test_only_a_notice_of_an_account_in_the_list_closes_sessions(panels):
     assert panels.tg.ask(session, "GET", "/me")[0] == 200
     assert panels.tg.ask(None, "POST", "/accounts/closed", {"notice": forge(version="closed1", **good)})[0] == 200
     assert panels.tg.ask(session, "GET", "/me")[0] == 401
+
+
+def test_the_photo_of_another_account_comes_from_its_own_panel(panels):
+    where, key = "/accounts/photo?url=" + quote(TG, safe=""), panels.shop.key("read")
+    assert panels.shop.ask(key, "GET", where) == (200, {"photo": "data:image/jpeg;base64,tg"})
+    for answer in (None, "https://evil.example/x.jpg", 7):
+        panels.tg.photo = answer
+        assert panels.shop.ask(key, "GET", where) == (200, {"photo": None})
+    for bad in ("", "?url=" + quote(THIRD, safe=""), "?url=" + quote(SHOP, safe=""), "?link=x"):
+        assert panels.shop.ask(key, "GET", "/accounts/photo" + bad)[0] == 422, bad
+    limited = create_token(panels.shop.store, "Bob", ["admin"], now=panels.clock(), shared=True, accounts=[SHOP])["token"]
+    assert panels.shop.ask(limited, "GET", where) == (422, "unknown_account")      # it does not know of the other one
+    panels.street.pop(TG)
+    assert panels.shop.ask(key, "GET", where) == (503, "service_unavailable")
+
+
+def test_only_a_signed_question_of_an_account_in_the_list_gets_the_photo(panels):
+    good = {"issuer": SHOP, "key": 1, "audience": TG, "exp": panels.clock() + 60}
+    assert panels.tg.ask(None, "POST", "/accounts/face", {"notice": forge(version="photo1", **good)})[0] == 200
+    for notice in (forge(version="closed1", **good), forge(version="photo1", secret="6c" * 32, **good), None,
+                   forge(version="photo1", **{**good, "issuer": "https://evil.example"}),
+                   forge(version="photo1", **{**good, "audience": SHOP})):
+        assert panels.tg.ask(None, "POST", "/accounts/face", {"notice": notice}) == (403, "notice_refused"), notice
+    assert panels.tg.ask(None, "POST", "/accounts/closed", {"notice": forge(version="photo1", **good)})[0] == 403
+
+
+def test_a_key_for_all_accounts_signs_in_at_any_of_them(panels):
+    key = panels.shop.key("operator")
+    status, found = panels.tg.ask(None, "POST", "/accounts/key", {"key": key})
+    assert (status, found["from"]) == (200, SHOP)
+    status, session = panels.tg.enter(found["ticket"])
+    assert status == 200 and panels.tg.ask(session["token"], "GET", "/me") == (200, {"name": "Ann", "role": "operator"})
+
+
+def test_a_key_of_one_account_or_a_closed_one_signs_in_nowhere_else(panels):
+    unknown = (403, "unknown_key")
+    limited = create_token(panels.shop.store, "Bob", ["admin"], now=panels.clock(), shared=True, accounts=[SHOP])["token"]
+    closed = panels.shop.key()
+    revoke_token(panels.shop.store, panels.shop.store.q1("SELECT max(id) AS id FROM api_tokens")["id"], now=panels.clock())
+    for key in (panels.shop.key(shared=False), limited, closed, "x" * 43, "", "a b", "a\r\nX: y", "x" * 9000, None, 7, [1]):
+        assert panels.tg.ask(None, "POST", "/accounts/key", {"key": key}) == unknown, key
+    for body in (b"", b"{", b"[]", b'{"key":"x","url":"y"}'):
+        assert panels.tg.ask(None, "POST", "/accounts/key", body) == unknown, body
+
+
+def test_an_account_that_is_down_is_not_taken_for_a_wrong_key(panels):
+    for each in (panels.shop, panels.tg):
+        each.acc = dataclasses.replace(each.acc, panel_accounts=THREE)
+    assert panels.tg.ask(None, "POST", "/accounts/key", {"key": panels.shop.key()})[0] == 200     # the other one is enough
+    assert panels.tg.ask(None, "POST", "/accounts/key", {"key": "x" * 43}) == (503, "service_unavailable")
 
 
 @pytest.mark.parametrize("status, body, taken", [
@@ -521,7 +597,155 @@ def test_no_other_route_can_do_without_a_key(panels):
                         routes=(Route(method, path, NO_KEY, lambda req: json_ok(1)),))
 
 
+# ---- keys for chosen accounts
+
+def three(panels):
+    """Three accounts that list each other."""
+    for panel in (panels.shop, panels.tg):
+        panel.acc = dataclasses.replace(panel.acc, panel_accounts=THREE)
+    panels.street[THIRD] = panels.make("third", THIRD, accounts=THREE)
+
+
+def limited(panel, accounts, scope="admin"):
+    return create_token(panel.store, "Ann", [scope], now=panel.clock(), shared=True, accounts=accounts)["token"]
+
+
+def listed(panel, key):
+    status, data = panel.ask(key, "GET", "/accounts")
+    assert status == 200, data
+    return [account["url"] for account in data["accounts"]]
+
+
+def test_a_key_for_chosen_accounts_sees_and_opens_only_those(panels):
+    three(panels)
+    ask, owner = panels.shop.ask, panels.shop.key()
+    body = {"name": "Wife", "scopes": ["admin"], "shared": True}
+    status, made = ask(owner, "POST", "/tokens", {**body, "accounts": [TG + "/"]})
+    assert status == 201 and made["record"]["accounts"] == [TG, SHOP]          # one spelling, and the own address added
+    assert [record["accounts"] for record in ask(owner, "GET", "/tokens")[1]] == [None, [TG, SHOP]]
+    key = made["token"]
+    data = ask(key, "GET", "/accounts")[1]
+    assert data["current"]["url"] == SHOP and listed(panels.shop, key) == [TG] and data["can_share"] and data["shared"]
+    assert data["limited"] and ask(owner, "GET", "/accounts")[1]["limited"] is False
+    assert panels.shop.ticket(key)
+    for url in (THIRD, "https://evil.example"):                                # the same answer for both
+        assert ask(key, "POST", "/accounts/ticket", {"url": url}) == (422, "unknown_account")
+    assert listed(panels.shop, owner) == [TG, THIRD]
+
+
+def test_only_listed_addresses_can_be_chosen(panels):
+    ask, owner = panels.shop.ask, panels.shop.key()
+    body = {"name": "x", "scopes": ["read"], "shared": True}
+    for accounts in (None, [], TG, [1], [""], ["https://evil.example"], ["http://bot.example.com/tg"], [TG, TG + "/"],
+                     [TG] * (MAX_ACCOUNTS + 1)):
+        assert ask(owner, "POST", "/tokens", {**body, "accounts": accounts}) == (422, "invalid_token"), accounts
+    for shared in ({}, {"shared": False}):
+        assert ask(owner, "POST", "/tokens", {"name": "x", "scopes": ["read"], "accounts": [TG], **shared}) == \
+            (422, "invalid_token")
+    assert len(list_tokens(panels.shop.store, now=panels.clock())) == 1
+    for url, accounts in ((SHOP, ()), ("", LIST)):
+        alone = panels.make(f"alone{len(accounts)}", url, accounts=accounts)
+        assert alone.ask(alone.key(), "POST", "/tokens", {**body, "accounts": [TG]}) == (422, "invalid_token")
+
+
+def test_a_limited_owner_cannot_widen_itself(panels):
+    three(panels)
+    ask, key = panels.shop.ask, limited(panels.shop, [TG, SHOP])
+    body = {"name": "x", "scopes": ["admin"], "shared": True}
+    for refused in (body, {**body, "accounts": [THIRD]}, {**body, "accounts": [TG, THIRD]}):
+        assert ask(key, "POST", "/tokens", refused) == (403, "not_shared"), refused
+    assert ask(key, "POST", "/tokens", {**body, "accounts": [THIRD, "https://evil.example"]}) == (422, "invalid_token")
+    own = list_tokens(panels.shop.store, now=panels.clock())[0]["id"]
+    for method in ("PUT", "PATCH"):                                            # no route changes a key
+        assert ask(key, method, f"/tokens/{own}", {"accounts": None})[0] != 200
+    assert [r["accounts"] for r in list_tokens(panels.shop.store, now=panels.clock())] == [[TG, SHOP]]
+    for chosen, kept in (([TG], [TG, SHOP]), ([SHOP], [SHOP])):
+        assert ask(key, "POST", "/tokens", {**body, "accounts": chosen})[1]["record"]["accounts"] == kept
+    plain = ask(key, "POST", "/tokens", {**body, "shared": False})[1]                # for this account only
+    assert not plain["record"]["shared"] and ask(plain["token"], "POST", "/accounts/ticket", {"url": THIRD})[0] == 403
+    assert ask(plain["token"], "POST", "/tokens", body) == (403, "not_shared")
+
+
+def test_the_list_goes_along_to_the_other_account(panels):
+    three(panels)
+    key = limited(panels.shop, [TG, SHOP], "draft")
+    session = panels.tg.enter(panels.shop.ticket(key))[1]["token"]
+    assert panels.tg.ask(session, "GET", "/me") == (200, {"name": "Ann", "role": "agent"})
+    record = list_tokens(panels.tg.store, now=panels.clock())[0]
+    assert (record["accounts"], record["shared"]) == ([TG, SHOP], False)
+    assert listed(panels.tg, session) == [SHOP]
+    assert panels.tg.ask(session, "POST", "/accounts/ticket", {"url": SHOP}) == (403, "not_shared")
+    # The panel the person came from stays reachable even when a list does not name it.
+    other = panels.tg.enter(panels.shop.ticket(limited(panels.shop, [TG])))[1]["token"]
+    assert listed(panels.tg, other) == [SHOP]
+
+
+@pytest.mark.parametrize("stored", ["", "all", "null", '"x"', "{}", "[1]", '[""]', f'["{TG}", null]'])
+def test_a_stored_list_that_cannot_be_read_means_no_other_account(panels, stored):
+    three(panels)
+    key = panels.shop.key()
+    with panels.shop.store.tx() as c:
+        c.execute("UPDATE api_tokens SET only_accounts=?", (stored,))
+    assert listed(panels.shop, key) == []
+    assert list_tokens(panels.shop.store, now=panels.clock())[0]["accounts"] == []
+    assert panels.shop.ask(key, "POST", "/accounts/ticket", {"url": TG}) == (422, "unknown_account")
+    body = {"name": "x", "scopes": ["read"], "shared": True}
+    assert panels.shop.ask(key, "POST", "/tokens", {**body, "accounts": [TG]}) == (403, "not_shared")
+
+
+def test_closing_a_limited_key_still_tells_every_account(panels):
+    three(panels)
+    asked, key = [], limited(panels.shop, [TG, SHOP])
+    number = key_id(panels.shop, key)
+    revoke_token(panels.shop.store, number, now=panels.clock())
+    closing(lambda: panels.shop.acc, SECRET, post=lambda url, notice: asked.append(url))(
+        panels.shop.store, number, panels.clock())
+    assert sorted(asked) == sorted([TG, THIRD])
+
+
+def test_the_longest_list_fits_into_a_ticket(panels, tmp_path):
+    def longest(number):
+        start = f"https://bot.example.com/{number}-"
+        return start + "a" * (PANEL_ADDRESS_MAX - len(start))
+
+    urls = [longest(number) for number in range(MAX_ACCOUNTS + 1)]
+    accounts = tuple(PanelAccount("x", url) for url in urls)
+    home, away = panels.make("home", urls[0], accounts=accounts), panels.make("away", urls[1], accounts=accounts)
+    owner = create_token(home.store, "\U0001F600" * 100, ["operator"], now=panels.clock(), shared=True,
+                         accounts=urls)["token"]
+    ticket = home.ticket(owner, urls[1])
+    assert len(ticket) > 18_000                                    # near the limit, or this proves nothing
+    status, session = away.enter(ticket)
+    assert status == 200
+    assert list_tokens(away.store, now=panels.clock())[0]["accounts"] == urls
+    assert PANEL_ADDRESS_MAX == 256 and settings(tmp_path, f'[panel]\naccounts = [{{name = "x", url = "{urls[0]}"}}]')
+    with pytest.raises(ValueError, match="at most"):
+        settings(tmp_path, f'[panel]\naccounts = [{{name = "x", url = "{urls[0]}a"}}]')
+    # One more than the panel accepts in a new key, so MAX_LEN also covers the own address added to 50 others.
+    admin_key = home.key()
+    body = {"name": "x", "scopes": ["read"], "shared": True}
+    assert home.ask(admin_key, "POST", "/tokens", {**body, "accounts": urls[1:]})[1]["record"]["accounts"] == \
+        [*urls[1:], urls[0]]
+
+
+def test_old_and_new_panels_read_each_others_tickets():
+    said = {"issuer": SHOP, "key": 1, "audience": TG, "name": "Ann", "role": "owner", "exp": 60, "nonce": "n"}
+    # An older panel writes no list: all accounts. It also reads past a field it does not know, so it takes a new one.
+    for ticket in (forge(**said), forge(**said, tomorrow=["x"])):
+        assert panel_tickets.check(SECRET, ticket, audience=TG, now=0)[0]["accounts"] is None
+    for accounts in (None, [], [SHOP]):
+        ticket = panel_tickets.issue(SECRET, issuer=SHOP, key=1, audience=TG, name="Ann", role="owner", now=0,
+                                     accounts=accounts)
+        assert panel_tickets.check(SECRET, ticket, audience=TG, now=0)[0]["accounts"] == accounts
+
+
 # ---- settings
+
+def test_one_address_with_http_and_https_is_refused(tmp_path):
+    rows = '[panel]\naccounts = [{name = "a", url = "http://localhost/x"}, {name = "b", url = "https://localhost/x"}]'
+    with pytest.raises(ValueError, match="with http and with https"):
+        settings(tmp_path, rows)
+
 
 BASE = 'name = "shop"\napp_id = "12345678901"\nlogin = "instagram"\npanel_url = "https://Bot.Example.com:443/shop/"\n'
 
@@ -634,3 +858,47 @@ def test_install_gives_the_unit_a_file_for_every_credential(tmp_path):
     assert "panel_secret" in wanted and wanted == {path.name for path in (etc / "secrets/new").iterdir()}
     assert (etc / "secrets/old/panel_secret").read_text(encoding="utf-8") == ""
     assert (etc / "secrets/kept/panel_secret").read_text(encoding="utf-8") == SECRET
+
+
+# ---- asking for another account
+def adding(panels):
+    panels.shop.acc = dataclasses.replace(panels.shop.acc, panel_add=True)
+    return panels.shop
+
+
+def test_an_owner_asks_for_an_account_and_takes_it_back(panels):
+    shop = adding(panels)
+    key = shop.key()
+    assert shop.ask(key, "GET", "/accounts")[1]["can_add"] is True
+    for _ in range(2):                                      # twice is once
+        status, answer = shop.ask(key, "POST", "/accounts/wanted", {"username": " @My.Shop "})
+        assert status == 200 and [one["username"] for one in answer["wanted"]] == ["my.shop"]
+    assert [one["username"] for one in shop.ask(key, "GET", "/accounts")[1]["wanted"]] == ["my.shop"]
+    shop.acc = dataclasses.replace(shop.acc, panel_accounts=(*LIST, PanelAccount("@my.shop", THIRD)))
+    assert shop.ask(key, "GET", "/accounts")[1]["wanted"] == []      # it is set up
+    assert shop.ask(key, "POST", "/accounts/wanted", {"username": "my.shop"})[0] == 409
+    assert shop.ask(key, "POST", "/accounts/wanted", {"username": "other"})[0] == 200
+    assert shop.ask(key, "POST", "/accounts/wanted/cancel", {"username": "other"})[1]["wanted"] == []
+
+
+@pytest.mark.parametrize("name", ["", "a b", "имя", "a..b", ".a", "a.", "a/b", "x" * 31, 5, None, "<b>"])
+def test_only_a_username_can_be_asked_for(panels, name):
+    shop = adding(panels)
+    assert shop.ask(shop.key(), "POST", "/accounts/wanted", {"username": name})[0] == 422
+
+
+def test_who_may_ask_for_an_account(panels):
+    shop = adding(panels)
+    for key in (shop.key(shared=False), shop.key("write"), shop.key("read")):
+        assert shop.ask(key, "POST", "/accounts/wanted", {"username": "x"})[0] == 403
+        data = shop.ask(key, "GET", "/accounts")[1]
+        assert data["can_add"] is False and data["wanted"] == []
+    shop.acc = dataclasses.replace(shop.acc, panel_add=False)
+    assert shop.ask(shop.key(), "POST", "/accounts/wanted", {"username": "x"})[0] == 403
+
+
+def test_the_list_of_wanted_accounts_has_an_end(panels):
+    shop = adding(panels)
+    key = shop.key()
+    answers = [shop.ask(key, "POST", "/accounts/wanted", {"username": f"shop{n}"})[0] for n in range(21)]
+    assert answers == [200] * 20 + [409]

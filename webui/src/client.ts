@@ -109,7 +109,7 @@ const MAX_RAW_BYTES = 4 * 1024 * 1024
 
 /** Set when somebody signed out. What an unfinished request wrote after that goes too, before anything reads it. */
 const LEFT = 'dmtrigger-left'
-function clearWork(): void {
+export function clearWork(): void {
   sessionStorage.clear()
   for (const name of Array.from({ length: localStorage.length }, (_, at) => localStorage.key(at))) {
     if (name?.startsWith(FLOW_DRAFT)) localStorage.removeItem(name)
@@ -120,12 +120,15 @@ if (sessionStorage.getItem(LEFT) !== null) clearWork()
 const TOKEN_KEY = `dmtrigger-key:${BASE}`
 /** Panels under one origin used to share this name. Whichever opens first in the tab takes the key; the others ask for theirs. */
 const SHARED_KEY = 'dmtrigger-key'
-const shared = sessionStorage.getItem(SHARED_KEY)
-if (shared !== null) {
-  sessionStorage.removeItem(SHARED_KEY)
-  if (sessionStorage.getItem(TOKEN_KEY) === null) sessionStorage.setItem(TOKEN_KEY, shared)
-}
 let authToken: string | null = sessionStorage.getItem(TOKEN_KEY)
+
+/** Only a panel calls this: the page of the profile has no key of its own and would lose the one of a panel. */
+export function takeSharedKey(): void {
+  const shared = sessionStorage.getItem(SHARED_KEY)
+  if (shared === null) return
+  sessionStorage.removeItem(SHARED_KEY)
+  if (authToken === null) setToken(shared)
+}
 
 /** Set (or clear with null) the bearer token for subsequent calls in this tab. */
 export function setToken(token: string | null): void {
@@ -134,15 +137,23 @@ export function setToken(token: string | null): void {
   else sessionStorage.setItem(TOKEN_KEY, authToken)
 }
 
+/** Leaves the key for another panel of this origin, so that this tab is signed in there too. */
+export function leaveKeyAt(address: string, key: string): void {
+  const url = new URL(`${address}/`)
+  if (url.origin === window.location.origin) sessionStorage.setItem(`dmtrigger-key:${url.pathname}`, key)
+}
+
 /** Signing out by hand: the next person at this tab finds no drafts, no unsent messages and nothing in memory.
- *  `closing` is the last request with the old key: the page reloads after it, because a reload would cut it off. */
-export function forgetPerson(closing?: Promise<void>): void {
+ *  `closing` is the last request with the old key: the page reloads after it, because a reload would cut it off.
+ *  `to` names the page to go to instead of the reload, such as the sign-out of the profile; null means reload. */
+export function forgetPerson(closing?: Promise<void>, to?: Promise<string | null>): void {
   authToken = null
   clearWork()
   sessionStorage.setItem(LEFT, '1')
   window.history.replaceState(null, '', `${window.location.pathname}#/`)
-  if (closing) void closing.finally(() => window.location.reload())
-  else window.location.reload()
+  const onward = (address?: string | null) => address ? window.location.replace(address) : window.location.reload()
+  if (closing || to) void Promise.allSettled([closing, to]).then(([, named]) => onward(named.status === 'fulfilled' ? named.value : null))
+  else onward()
 }
 
 /** Current bearer token, if set. */

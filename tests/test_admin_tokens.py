@@ -30,6 +30,7 @@ _RECORD_KEYS = [
     "shared",
     "expires_at",
     "signed_in_from",
+    "accounts",
 ]
 
 
@@ -82,6 +83,7 @@ def test_token_create_returns_plaintext_once_and_persists_only_hash(db):
         "shared": False,
         "expires_at": None,
         "signed_in_from": None,
+        "accounts": None,
     }
 
     digest = hashlib.sha256(plaintext.encode("utf-8")).hexdigest()
@@ -130,6 +132,7 @@ def test_token_revoke_is_idempotent_and_revoked_token_cannot_replay(db):
             "shared": False,
             "expires_at": None,
             "signed_in_from": None,
+            "accounts": None,
         }
     ]
     assert "token" not in listed[0] and "token_hash" not in listed[0]
@@ -433,6 +436,7 @@ def test_cli_token_create_wiring_output_and_no_logs(monkeypatch, capsys):
                 "shared": False,
                 "expires_at": None,
                 "signed_in_from": None,
+                "accounts": None,
             },
         },
     }

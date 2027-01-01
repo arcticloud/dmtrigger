@@ -56,4 +56,4 @@ def flow_share_routes(messenger: Callable[[], Mapping[str, Any]] | None = None) 
         return json_ok({"flow": save_flow(req.store, spec, create=True, now=req.now), "needs": needs}, status=201)
 
     return (Route("GET", EXPORT_PATH, "read", handler(export, frozenset(("version",)))),
-            Route("POST", IMPORT_PATH, "write", handler(import_, frozenset())))
+            Route("POST", IMPORT_PATH, "write", handler(import_, frozenset()), log="flow.import"))

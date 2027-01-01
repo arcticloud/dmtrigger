@@ -171,7 +171,7 @@ export function ServicePage({ id }: { id: string }) {
   const ready = services.data && hours.data !== undefined
   return (
     <div className="page settings">
-      <a className="back" href={href('settings')}><ArrowLeft size={16} aria-hidden />{t.back}</a>
+      <a className="back" href={href('settings', 'bookings')}><ArrowLeft size={16} aria-hidden />{t.back}</a>
       {!ready ? error !== undefined ? <Notice tone="danger" action={<Button size="s" onClick={() => { services.reload(); hours.reload() }}>{common.retry}</Button>}>{errorText(error)}</Notice> : <><Skeleton height={34} width={280} /><div style={{ marginTop: 28 }}><Skeleton height={420} /></div></>
         : !canEdit ? <Empty icon={CalendarCheck} title={t.look} text={t.lookText} />
           : !service && !creating ? <Empty icon={CalendarCheck} title={t.missing} text={t.missingText} />
@@ -232,7 +232,7 @@ function ServiceForm({ service, hours }: { service: BookingService | null; hours
       await deleteService(service.id)
       dropKeptDraft(`service:${service.id}`)
       toast(t.removed)
-      go('settings')
+      go('settings', 'bookings')
     } catch (error) {
       const flows = blockers(error)
       setUsers(flows)
@@ -307,7 +307,7 @@ function ServiceForm({ service, hours }: { service: BookingService | null; hours
         <div className="settings__actions">
           <Button variant="primary" type="submit" busy={busy} disabled={service !== null && !dirty}>{service ? common.save : t.create}</Button>
           {service ? dirty ? <Button variant="ghost" disabled={busy} onClick={() => { reset(saved); setTried(false) }}>{t.undo}</Button> : <Button variant="ghost" disabled={busy} onClick={() => void remove()}>{t.remove}</Button>
-            : <Button variant="ghost" disabled={busy} onClick={() => { reset(blank); go('settings') }}>{common.cancel}</Button>}
+            : <Button variant="ghost" disabled={busy} onClick={() => { reset(blank); go('settings', 'bookings') }}>{common.cancel}</Button>}
         </div>
       </div>
     </form>

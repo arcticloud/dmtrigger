@@ -1,2 +1,7 @@
 .copy-field { display: flex; gap: 8px; }
 .copy-field .input { flex: 1; min-width: 0; font-family: var(--mono); font-size: 13px; text-overflow: ellipsis; }
+.copy-block { display: grid; gap: 6px; min-width: 0; }
+.copy-block__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--text-2); }
+.copy-block__head .btn { flex: none; }
+.copy-block pre { margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); font-family: var(--mono); font-size: 12.5px; line-height: 1.55; font-variant-ligatures: none; white-space: pre-wrap; overflow-wrap: anywhere; }
+.copy-block pre span { display: inline-block; max-width: 100%; }

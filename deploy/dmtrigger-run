@@ -1,8 +1,10 @@
 #!/usr/bin/python3 -I
 # Launcher: run under `python3 -I` (no env vars, no cwd on sys.path), then add only our own code.
+import os
 import sys
 
-sys.path.insert(0, "/opt/dmtrigger/src")
+# the src beside this bin folder, so that a second copy in another folder runs its own code
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "src"))
 from dmtrigger.cli import main  # noqa: E402
 
 sys.exit(main())

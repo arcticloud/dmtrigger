@@ -1,0 +1,50 @@
+/* The profile page: the card of the sign-in screen, and under it the language and the theme. */
+.profile { display: flex; flex-direction: column; align-items: center; min-height: 100dvh; padding: 32px 24px 16px; background: var(--canvas); }
+.profile__main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; width: min(420px, 100%); margin: auto 0; }
+.profile__main[data-wide] { width: min(560px, 100%); }
+.profile__main h1 { font-size: 26px; font-weight: 620; letter-spacing: -.02em; line-height: 1.2; }
+.profile__main h1 + p { margin-top: 6px; }
+.profile__main .btn { min-height: 40px; }
+.profile__foot { display: flex; gap: 4px; margin-top: 24px; }
+.profile__foot .btn { color: var(--text-3); }
+.profile__sent { overflow-wrap: anywhere; }
+.profile__code.input { min-height: 52px; font-size: 24px; font-variant-numeric: tabular-nums; letter-spacing: .4em; text-align: center; text-indent: .4em; }
+.profile__more { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; margin: -8px -11px 0; }
+.profile__who { display: flex; flex-wrap: wrap; align-items: center; column-gap: 4px; margin-top: 4px; font-size: 13px; color: var(--text-2); }
+.profile__who span { min-width: 0; overflow-wrap: anywhere; }
+
+.profile__list { border-top: 1px solid var(--line); }
+.profile__list li { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.profile__list li > .btn { flex: none; }
+.profile__list li > .btn--icon { margin-left: -6px; }
+.profile__name { flex: 1; min-width: 0; display: grid; }
+.profile__name strong { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.profile__name span { font-size: 13px; line-height: 1.35; color: var(--text-2); }
+.profile__ghost { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border: 1px dashed var(--text-3); border-radius: 50%; color: var(--text-2); }
+.profile .empty { padding: 32px 0; border-block: 1px solid var(--line); }
+
+.profile-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.profile-ways { display: flex; }
+.profile-ways button { flex: 1; padding: 0 4px; }
+
+.people { border-top: 1px solid var(--line); }
+.people li { display: grid; grid-template-columns: minmax(0, 1fr) 224px 32px; align-items: center; gap: 6px 8px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.people__mail { min-width: 0; overflow-wrap: anywhere; font-weight: 550; }
+.people__mail small { display: block; font-size: 12px; font-weight: 450; color: var(--text-2); }
+.people-add { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding-top: 4px; }
+.people-add h3 { font-size: 15px; font-weight: 600; }
+.people-add > .btn { justify-self: start; }
+
+@media (max-width: 560px) {
+  .profile { padding: 24px 16px 12px; }
+  .profile__list li { gap: 10px; }
+  .people li { grid-template-columns: minmax(0, 1fr) 32px; }
+  .people__mail { grid-column: 1 / -1; }
+  .people-add > .btn { justify-self: stretch; }
+}
+/* On a small phone the name of an account needs the room. */
+@media (max-width: 400px) {
+  .profile__list li { gap: 8px; }
+  .profile__list li > .btn:not(.btn--icon) { padding: 0 11px; }
+  .profile__list li > .btn--icon { width: 32px; margin-left: -4px; }
+}

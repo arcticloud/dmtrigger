@@ -70,5 +70,5 @@ def ai_routes(answers: ai_answers.Answers | None = None) -> tuple[Route, ...]:
         return json_ok({"exit": reply.exit, "answer": reply.text or None, "reason": reply.reason or None,
                         "http_status": reply.status, "pieces": list(reply.pieces)})
 
-    return (Route("GET", AI_PATH, "read", view), Route("PUT", AI_PATH + "/notice", "write", save_notice),
+    return (Route("GET", AI_PATH, "read", view), Route("PUT", AI_PATH + "/notice", "write", save_notice, log="settings"),
             Route("POST", AI_PATH + "/test", "write", test))

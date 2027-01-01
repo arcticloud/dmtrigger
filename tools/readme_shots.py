@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import socket
@@ -14,7 +15,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Page, Route, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 # A busy machine draws the board and its photos late, and a fixed pause then takes an empty picture.
@@ -24,6 +25,23 @@ LOADED = """() => [...document.images].every((i) => {
     return !seen || (i.complete && i.naturalWidth > 0)
 })"""
 WORDS = {"en": ("Test", "My reels", "New flow", ""), "ru": ("Проверить", "Мои рилсы", "Новый сценарий", "-ru")}
+
+
+def profile(page: Page, base: str) -> None:
+    """The page in front of several accounts. The demo has one account, so the answers of the profile are made up here."""
+    me = {"email": "anna@example.com", "wanted": [], "accounts": [
+        {"name": "@clay.studio", "url": f"{base}/studio", "role": "owner"},
+        {"name": "@clay.kids", "url": f"{base}/kids", "role": "editor"},
+        {"name": "@clay.shop", "url": f"{base}/shop", "role": "viewer"}]}
+
+    def answer(route: Route) -> None:
+        data = me if route.request.url.endswith("/me") else {"photo": None}
+        route.fulfill(content_type="application/json", body=json.dumps({"ok": True, "data": data}))
+
+    html = (ROOT / "webui/dist/profile.html").read_text(encoding="utf-8")
+    page.route("**/api/profile/**", answer)
+    page.route("**/profile", lambda route: route.fulfill(content_type="text/html", body=html))
+    page.goto(f"{base}/profile")
 
 
 def shoot(out: Path, lang: str) -> list[str]:
@@ -62,7 +80,7 @@ def shoot(out: Path, lang: str) -> list[str]:
             page.set_viewport_size({"width": 1440, "height": 780})
             page.goto(f"{base}/#/flows")
             page.wait_for_timeout(1000)
-            page.locator("a[href*='#/flows/']").first.click()
+            page.locator("a[href='#/flows/audit']").first.click()
             page.locator(".canvas[data-ready]").wait_for()
             shot("builder")
             page.get_by_role("button", name=test, exact=True).click()
@@ -94,6 +112,16 @@ def shoot(out: Path, lang: str) -> list[str]:
             page.goto(f"{base}/#/analytics")
             page.reload()
             shot("analytics")
+            page.goto(f"{base}/#/words")
+            page.locator("a[href$='/review']").first.wait_for()
+            shot("words")
+            page.locator("a[href$='/review']").first.click()
+            page.wait_for_url("**/review")
+            shot("word-review")
+            page.set_viewport_size({"width": 700, "height": 560})
+            profile(page, base)
+            page.get_by_text("@clay.kids").wait_for()
+            shot("profile")
             browser.close()
     finally:
         demo.terminate()

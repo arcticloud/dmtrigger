@@ -3,6 +3,8 @@ import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Columns3, D
 import { ApiError, call, callPage, getRaw, request } from '../../client'
 import { useCommon, useFormat, useMessages } from '../../i18n'
 import { useDebounced, useResource } from '../../lib/data'
+import { useNarrow } from '../../ui/hooks'
+import { useNames } from '../../lib/faces'
 import { announce } from '../../lib/live'
 import { useRole } from '../../lib/role'
 import { go, href, useRoute } from '../../lib/router'
@@ -70,6 +72,7 @@ export default function ContactsPage() {
     const [by, order] = sort.split(':')
     return callPage<Contact>('/contacts', { query: { ...query, sort: by, order, limit: PAGE, offset: at * PAGE }, signal })
   })
+  useNames(page.reload)
   const last = useRef(page.data)
   if (page.data) last.current = page.data
   const shown = page.data ?? (page.error ? undefined : last.current)
@@ -158,6 +161,20 @@ export default function ContactsPage() {
       children: <button type="button" className="people__sort" title={sorts[`${by}:${next}`]} onClick={() => setSort(`${by}:${next}`)}>{label}{now && <Arrow size={13} aria-hidden />}</button>,
     }
   }
+  const narrow = useNarrow(760)
+  const actions = [
+    ...(canEdit ? [
+      { label: pickWinner, icon: Trophy, onSelect: () => setDialog('draw') },
+      { label: t.manage, icon: TagsIcon, onSelect: () => setDialog('manage') },
+      { label: t.import, icon: FileUp, onSelect: () => setDialog('import') },
+    ] : []),
+    ...(rows?.length ? [{ label: t.export, icon: Download, onSelect: () => void exportFile() }] : []),
+  ]
+  const sorter = (
+    <Select className="filters__sort" aria-label={t.sort} title={t.sort} value={sort} onChange={(event) => setSort(event.target.value as Sort)}>
+      {SORTS.map((item) => <option key={item} value={item}>{sorts[item]}</option>)}
+    </Select>
+  )
   const consent: Record<Optin, string> = { in: t.cIn, out: t.cOut, unknown: t.cUnknown }
   const firstEver = clean && !segment && total === 0
 
@@ -166,12 +183,12 @@ export default function ContactsPage() {
       <div className="contacts__main">
         <div className="page contacts__page">
           <PageHead title={t.title} hint={t.hint}>
-            {canEdit && <>
+            {narrow ? actions.length > 0 && <Menu items={actions} trigger={(props) => <Button icon={EllipsisVertical} busy={exporting} {...props}>{common.more}</Button>} /> : <>{canEdit && <>
               <Button icon={Trophy} onClick={() => setDialog('draw')}>{pickWinner}</Button>
               <Button icon={TagsIcon} onClick={() => setDialog('manage')}>{t.manage}</Button>
               <Button icon={FileUp} onClick={() => setDialog('import')}>{t.import}</Button>
             </>}
-            <Button icon={Download} busy={exporting} disabled={!rows?.length} onClick={() => void exportFile()}>{t.export}</Button>
+            <Button icon={Download} busy={exporting} disabled={!rows?.length} onClick={() => void exportFile()}>{t.export}</Button></>}
           </PageHead>
 
           {!firstEver && <>
@@ -196,9 +213,7 @@ export default function ContactsPage() {
               <Menu items={(['in', 'out', 'unknown'] as const).map((optin) => ({ label: consent[optin], onSelect: () => setFilters({ ...filters, optin }) }))}
                 trigger={(props) => <Button className="filters__btn" {...props}>{t.consent}<ChevronDown size={15} aria-hidden /></Button>} />
               {registry.fields.length > 0 && <FieldFilter fields={registry.fields} onApply={(key, value) => setFilters({ ...filters, fields: { ...filters.fields, [key]: value } })} />}
-              <Select className="filters__sort" aria-label={t.sort} title={t.sort} value={sort} onChange={(event) => setSort(event.target.value as Sort)}>
-                {SORTS.map((item) => <option key={item} value={item}>{sorts[item]}</option>)}
-              </Select>
+              {!narrow && sorter}
               <Popover label={t.columns} width={230} trigger={(props) => <Button variant="ghost" icon={Columns3} className="filters__columns" {...props}>{t.columns}</Button>}>
                 {() => registry.fields.length ? registry.fields.map((field) => (
                   <label key={field.key} className="menu__item"><input type="checkbox" className="check" checked={columns.includes(field)} onChange={() => toggleColumn(field.key)} /><span className="truncate">{field.name}</span></label>
@@ -223,7 +238,7 @@ export default function ContactsPage() {
             )}
           </>}
 
-          {!firstEver && !page.error && <p className="contacts__total num" aria-live="polite">{total === undefined ? <Skeleton height={14} width={90} /> : total > 0 && t.total(total)}</p>}
+          {!firstEver && !page.error && <div className="contacts__line"><p className="contacts__total num" aria-live="polite">{total === undefined ? <Skeleton height={14} width={90} /> : total > 0 && t.total(total)}</p>{narrow && sorter}</div>}
           {!!page.error && <Notice tone="danger" action={<Button size="s" onClick={page.reload}>{common.retry}</Button>}>{problem(page.error)}</Notice>}
           {firstEver ? <Empty icon={Users} title={t.emptyTitle} text={canEdit ? t.emptyText : undefined}>{canEdit && <Button variant="primary" icon={FileUp} onClick={() => setDialog('import')}>{t.import}</Button>}</Empty>
             : rows?.length === 0 ? <Empty icon={SearchX} title={t.noneTitle} text={t.noneText}><Button onClick={() => openTab(null)}>{t.clear}</Button></Empty>
@@ -247,7 +262,7 @@ export default function ContactsPage() {
                         return (
                           <tr key={person.id} data-clickable data-on={person.id === openId || undefined} data-selected={selected.has(person.id) || undefined} onClick={() => go('contacts', person.id)}>
                             {canEdit && <td className="people__check" onClick={(event) => event.stopPropagation()}><input type="checkbox" className="check" aria-label={t.select(name)} checked={selected.has(person.id)} onChange={(event) => toggle([person.id], event.target.checked)} /></td>}
-                            <td className="people__who"><div className="person"><Avatar name={name} /><div className="truncate">
+                            <td className="people__who"><div className="person"><Avatar name={name} face={{ person: person.id }} /><div className="truncate">
                               <a className="person__name truncate" href={href('contacts', person.id)} onClick={(event) => event.stopPropagation()}>{name}</a>
                               {person.first_name && person.username && <span className="people__nick truncate">@{person.username}</span>}
                               <div className="people__small">{tags}</div>
@@ -357,6 +372,7 @@ function Side({ id, registry, onChange, onGone }: { id: string; registry: Regist
   const { toast } = useFeedback()
   const { canAnswer } = useRole()
   const person = useResource(`contact:${id}`, (signal) => call<Contact>(`/contacts/${id}`, { signal }))
+  useNames(person.reload)
   const [busy, setBusy] = useState(false)
   const [newField, setNewField] = useState(false)
   const write = async () => {

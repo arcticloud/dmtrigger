@@ -20,7 +20,8 @@ def spec(**over):
         "nodes": {
             "start": {"type": "start", "next": "greet"},
             "greet": {"type": "message", "next": "end", "blocks": [
-                {"type": "text", "text": "Привет, {{contact.username}}!"}]},
+                {"type": "text", "text": "Привет, {{contact.username}}!"},
+                {"type": "buttons", "buttons": [{"id": "ok", "type": "postback", "title": "OK", "next": "end"}]}]},
             "end": {"type": "end"}}}
     doc.update(over)
     return doc
@@ -302,11 +303,11 @@ def test_text_limits():
 def test_template_paths():
     for good in ("{{contact.username}}", "{{field.x}}", "{{flow.k-1}}", "{{now}}",
                  "{{message.text}}", "{{trigger.media_id}}", "{{contact.ig_id}}"):
-        assert not errors_of(spec(nodes={**spec()["nodes"], "greet": {
+        assert not errors_of(spec(triggers=[], nodes={**spec()["nodes"], "greet": {
             "type": "message", "next": "end", "blocks": [{"type": "text", "text": good}]}})), good
     for bad in ("{{contact.bogus}}", "{{bogus}}", "{{ field }}", "{{field.}}", "{{flow}}",
                 "{{eval('x')}}", "{{field.a.b}}"):
-        assert errors_of(spec(nodes={**spec()["nodes"], "greet": {
+        assert errors_of(spec(triggers=[], nodes={**spec()["nodes"], "greet": {
             "type": "message", "next": "end", "blocks": [{"type": "text", "text": bad}]}})), bad
 
 
@@ -316,7 +317,7 @@ def test_max_nodes_and_triggers():
         nodes[f"n{i}"] = {"type": "message", "next": "n0",
                           "blocks": [{"type": "text", "text": "x"}]}
     nodes["start"] = {"type": "start", "next": "n1"}
-    assert not errors_of(spec(nodes=nodes))
+    assert not errors_of(spec(nodes=nodes, triggers=[]))
     nodes["extra"] = {"type": "end"}
     assert any("250" in m for _, m in errors_of(spec(nodes=nodes)))
     trigs = [{"id": f"t{i}", "type": "dm_keyword"} for i in range(MAX_TRIGGERS)]
@@ -336,7 +337,7 @@ def _cycle_doc(deferred_via):
             {"id": "b", "type": "postback", "title": "Ещё", "next": "b"}]})
     else:
         greet["next"] = "b"
-    return spec(nodes={
+    return spec(triggers=[], nodes={
         "start": {"type": "start", "next": "a"},
         "a": greet,
         "b": {"type": "goto", "target": "a"},
@@ -564,7 +565,7 @@ def test_canvas_coordinates_finite_js():
         **spec()["nodes"], "greet": {"type": "message", "next": "end",
                                      "ui": {"x": 2**53, "y": 0},
                                      "blocks": [{"type": "text", "text": "x"}]}}))
-    assert not errors_of(spec(nodes={
+    assert not errors_of(spec(triggers=[], nodes={
         **spec()["nodes"], "greet": {"type": "message", "next": "end",
                                      "ui": {"x": 1e308, "y": -(2**53 - 1)},
                                      "blocks": [{"type": "text", "text": "x"}]}}))
@@ -749,11 +750,11 @@ BLANK_BUTTON = {"type": "buttons", "buttons": [{"id": "b", "type": "postback", "
 
 @pytest.mark.parametrize("doc, path", [
     (spec(name=" "), "/name"),
-    (with_node("m", text("")), "/nodes/m/blocks/0/text"),
-    (with_node("m", text("x" * 1001)), "/nodes/m/blocks"),
-    (with_node("m", text("{{na}}")), "/nodes/m/blocks/0/text"),
-    (with_node("m", {"type": "message", "blocks": []}), "/nodes/m/blocks"),
-    (with_node("m", {**text("x"), "next": None}), "/nodes/m/next"),
+    (with_node("m", text(""), triggers=[]), "/nodes/m/blocks/0/text"),
+    (with_node("m", text("x" * 1001), triggers=[]), "/nodes/m/blocks"),
+    (with_node("m", text("{{na}}"), triggers=[]), "/nodes/m/blocks/0/text"),
+    (with_node("m", {"type": "message", "blocks": []}, triggers=[]), "/nodes/m/blocks"),
+    (with_node("m", {**text("x"), "next": None}, triggers=[]), "/nodes/m/next"),
     (with_node("m", text("x", BLANK_BUTTON)), "/nodes/m/blocks/1/buttons/0/title"),
     (with_node("m", text("x", BLANK_BUTTON)), "/nodes/m/blocks/1/buttons/0/next"),
     (with_node("m", text("x", {"type": "image", "url": "http"}), triggers=[]), "/nodes/m/blocks/1/url"),
@@ -858,3 +859,13 @@ def test_drafts_and_published_documents_never_disagree():
             found = [{"path": i["path"], "message": i["message"]} for i in issues if i["blocking"]]
             assert found[:len(errors)] == errors and bool(found) == bool(errors)
     assert stored > 100 and refused > 100
+
+
+@pytest.mark.parametrize("more", [{}, {"match": None}])
+def test_a_link_trigger_without_a_match_is_normalized_to_an_empty_one(more):
+    """An older release reads `trigger["match"].get` of every stored draft."""
+    doc = spec(triggers=[{"id": "link", "type": "ref_link", **more}])
+    expected = [{"id": "link", "type": "ref_link", "match": {}}]
+    assert parse_spec(doc)["triggers"] == expected
+    assert parse_draft(doc)[0]["triggers"] == expected
+    assert doc["triggers"] == [{"id": "link", "type": "ref_link", **more}]

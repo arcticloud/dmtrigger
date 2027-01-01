@@ -41,7 +41,7 @@ export function ServerAccount({ link }: { link: Link }) {
   const name = connection.username ? `@${connection.username}` : connection.ig_user_id ?? ''
   return <>
     <div className="account">
-      <Avatar name={name.replace('@', '')} size={44} />
+      <Avatar name={name.replace('@', '')} size={44} face="own" />
       <div className="account__name"><strong>{name}</strong></div>
       <Badge tone={connection.connected ? 'ok' : 'danger'}>{connection.connected ? t.connected : t.notConnected}</Badge>
     </div>

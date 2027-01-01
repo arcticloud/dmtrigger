@@ -76,6 +76,17 @@ people reached it and how many tapped the button.
 A conversation can start from a comment under a post, reel or live video, a word in direct messages, a story reply or
 mention, the first message a person sends, a link with a label, an ad, the chat menu, or a request from your own program.
 
+## Give a link for one word
+
+Often a whole scenario is more than you need: people write a word, get a message with a button, and then the link. That is
+what the **Words** page is for. You write the word, the greetings and the link, and switch the word on. The list shows how
+many people started and how many got the link, and you can switch a word off without deleting it.
+
+![The list of code words and the check of a draft before it is published](docs/images/words.webp)
+
+Before you publish a change to a word or a scenario, the panel shows what will be different: which links are new, which
+are gone, and how every text reads now and after the change.
+
 ## Test it, then step in yourself
 
 Play the whole conversation in a test phone before anybody sees it. When real people write, all of them are in one inbox,
@@ -86,6 +97,18 @@ DM Trigger sends them only to people Instagram lets you write to, and it stops w
 
 The panel is in English and Russian, dark and light, and opens on a phone too. Flows are edited on a computer.
 
+## Several accounts and a team
+
+If you have more than one account, or someone helps you with the messages, each person can sign in with their own e-mail. They get a code in a
+letter and see only the accounts you opened for them. For every account you choose what the person may do: everything, change
+flows, only answer people, or only look.
+
+![The inbox of one account and the list of accounts of one person](docs/images/accounts.webp)
+
+Every account runs separately with its own database, so when one of them stops, the others go on answering. In the settings you see who
+changed what. To set this up you need a domain and a service that sends the letters: [the guide](docs/profile.md) has the
+steps. With one account you can skip all this and use an access key.
+
 ## Ask your AI agent to build it
 
 DM Trigger has its own MCP server, and it is part of the free version. Claude Code, Codex and other agents can use it to
@@ -93,7 +116,8 @@ build a scenario for you.
 
 ![A request to the agent, the draft it made and the published scenario](docs/images/agent.webp)
 
-Create a key in the panel settings, choose “Look and change” for it, save it to a file and connect the agent:
+Create a key in the panel settings. With the kind **AI agent** the agent only prepares drafts, and you publish them in the panel. With
+**Change flows and broadcasts** it can also publish after you agree. Save the key to a file and connect the agent:
 
 ```sh
 claude mcp add dmtrigger -- dmtrigger mcp --token-file ~/.dmtrigger-token   # Claude Code
@@ -102,8 +126,11 @@ agy mcp add dmtrigger -- dmtrigger mcp --token-file ~/.dmtrigger-token      # An
 ```
 
 Then write to it the way you would write to a person: "Send my spring guide for the word spring, here is the link". The
-agent prepares a draft, shows you the conversation and publishes it after you agree. It has no tools for reading your
-contacts or conversations. The order of work is described in [skills/dm-funnels](skills/dm-funnels/SKILL.md).
+agent prepares a draft and shows you the conversation people will see. It has no tools for reading your contacts or
+conversations. The order of work is described in [skills/dm-funnels](skills/dm-funnels/SKILL.md).
+
+If the bot runs on a server, the agent can connect to the address of your panel, and then nothing has to be installed on
+your computer. One connection is enough for all your accounts: [how to connect an agent](docs/agents.md).
 
 ## Try it without Instagram
 
@@ -112,7 +139,7 @@ The demo fills the panel with a made-up week of comments and conversations. It n
 With the ready image:
 
 ```sh
-docker run --rm -p 127.0.0.1:8702:8702 ghcr.io/arcticloud/dmtrigger:1.0 demo --host 0.0.0.0 --static /app/webui/dist
+docker run --rm -p 127.0.0.1:8702:8702 ghcr.io/arcticloud/dmtrigger:1.1 demo --host 0.0.0.0 --static /app/webui/dist
 ```
 
 Or build it yourself:
@@ -152,6 +179,20 @@ open port 8702 to the internet: the panel is meant for you only.
 If you would rather have it done for you, write to [nikpopovai@proton.me](mailto:nikpopovai@proton.me) or [open a request](../../issues/new?template=setup.yml).
 Setup costs $299. The software itself stays free.
 
+## Update from version 1.0
+
+In the folder where you installed the bot, stop it and copy the database, then get the new code and build it again. The copy
+holds private conversations, so keep it in a safe place:
+
+```sh
+docker compose stop
+docker compose cp dmtrigger:/var/lib/dmtrigger ./backup-1.0
+git pull
+docker compose up -d --build
+```
+
+The bot adds what is missing to the database when it starts. Your flows, words and contacts stay as they are.
+
 ## What people see about DM Trigger
 
 The first message a person gets from your bot ends with the line “Answered by DM Trigger”. Each person sees it once, and
@@ -160,9 +201,9 @@ it has no link. This is how other people learn about the free program. To turn i
 
 ## Before you rely on it
 
-This is version 1.0. Answers to comments with a code word, buttons and links have been running on real accounts. The
-visual builder, broadcasts, sequences, the chat menu and login through the panel are covered by automated tests, but
-they are new. Try a flow on a second account before you announce it to your audience.
+This is version 1.1. Answers to comments with a code word, buttons and links have been running on real accounts. We have used the
+Words page, several accounts and sign-in by e-mail on our own accounts since the end of December 2026. The visual builder,
+broadcasts, sequences, the chat menu and login through the panel are covered by automated tests, but they are new. Try a flow on a second account before you announce it to your audience.
 
 DM Trigger follows Meta's limits: one private reply per comment, and messages only within 24 hours after the person wrote
 or tapped a button. If the program is interrupted in the middle of a send, it does not repeat that message, so nobody
@@ -174,6 +215,8 @@ covered by automated tests only.
 ## Documentation
 
 - [Connect your Instagram account](docs/meta-setup.md) or [another place](docs/channels.md)
+- [Several accounts and sign-in by e-mail](docs/profile.md)
+- [Connect an AI agent](docs/agents.md)
 - [Answers by AI](docs/ai-answers.md) and [payments in the chat](docs/payments.md)
 - [Meta App Review](docs/app-review.md), if you connect accounts of other people
 - [Flow format](docs/flow-schema.md) and [API](docs/openapi.yaml)

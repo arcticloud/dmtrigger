@@ -361,6 +361,26 @@ export interface FlowIssue extends ErrorDetail {
   blocking: boolean
 }
 
+export interface AgentMark { name: string; at: number }
+
+/** `GET /flows/{id}/review`: everything that differs between the draft and the live version. */
+export interface FlowReview {
+  /** Of the draft; publishing sends it back in `If-Match`. */
+  revision: string
+  agent: AgentMark | null
+  live_version: number | null
+  same: boolean
+  hidden_changes: boolean
+  triggers: { before: Trigger[]; after: Trigger[] }
+  steps: { id: string; change: 'added' | 'removed' | 'changed'; before: FlowNodeSpec | null; after: FlowNodeSpec | null }[]
+  settings: { before: Record<string, unknown> | null; after: Record<string, unknown> }
+  summary: { words_added: string[]; words_removed: string[]; links_added: string[]; links_removed: string[]; request_hosts: string[]; actions: string[] }
+  taken_words: { word: string; by: string }[]
+}
+
+/** One item of `GET /flows/{id}/check`. */
+export interface Finding { level: 'error' | 'warn' | 'tip'; rule: string; text: string }
+
 export interface Flow {
   id: string
   name: string
@@ -371,6 +391,8 @@ export interface Flow {
   revision: string
   /** What is unfinished in the draft. */
   issues?: FlowIssue[]
+  /** Who prepared the draft, while it waits for a person to publish it. */
+  agent?: AgentMark | null
   status: 'draft' | 'live' | 'stopped'
   active_version: number | null
   created_at: number
@@ -617,7 +639,10 @@ export interface Event {
 export interface TokenRecord {
   id: number
   name: string
-  scopes: ('read' | 'operator' | 'write' | 'admin')[]
+  /** `draft` is the key of an AI agent; it stands alone. */
+  scopes: ('read' | 'operator' | 'write' | 'admin' | 'draft')[]
+  /** The panel addresses a shared key or a sign-in is limited to, null for all. */
+  accounts?: string[] | null
   created_at: number
   last_used_at?: number | null
   revoked_at?: number | null
@@ -625,6 +650,23 @@ export interface TokenRecord {
   expires_at?: number | null
   signed_in_from?: string | null
 }
+
+/** One row of the journal, GET /audit. Repeats of a change between `first_at` and `at` are one row. */
+export interface AuditEntry {
+  id: number
+  at: number
+  first_at: number
+  times: number
+  /** The name of the key, and what it may do; `server` is a command typed on the server. */
+  name: string
+  role: string
+  /** The account the key signed in from, when it came from another one. */
+  issuer: string | null
+  action: string
+  /** The id of a flow or key, or the key of a code word. */
+  object: string | null
+}
+export interface AuditPage { items: AuditEntry[]; more: boolean }
 
 export interface Overview {
   runs: number
@@ -774,3 +816,39 @@ export interface Booking {
 /** What the person hears about a decision of the owner. */
 export type BookingNotice = 'queued' | 'window_closed' | 'stopped' | 'no_text' | 'not_sendable' | 'nobody'
 export interface BookingFeed { available: boolean; url: string | null }
+
+/** A code word as `GET /words` shows it. A draft may hold anything under any key of a spec. */
+export type WordSpec = Record<string, unknown>
+
+export interface WordAgent { name: string; at: number }
+
+export interface WordSummary {
+  key: string
+  /** null for a word that only has a draft. */
+  active: boolean | null
+  live: boolean
+  words: string[]
+  media_ids: string[]
+  greeting: string
+  button: string
+  links: string[]
+  revision: string | null
+  created_at: number
+  updated_at: number
+  results: { started: number; delivered: number }
+  draft: { revision: string; agent: WordAgent | null; updated_at: number; issues: number } | null
+}
+
+export interface Word extends Omit<WordSummary, 'draft'> {
+  spec: WordSpec | null
+  draft: {
+    revision: string
+    agent: WordAgent | null
+    updated_at: number
+    spec: WordSpec
+    base: string | null
+    issues: ErrorDetail[]
+    /** The published word changed since the draft was started. */
+    outdated: boolean
+  } | null
+}

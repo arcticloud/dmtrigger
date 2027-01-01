@@ -66,6 +66,14 @@ Un escenario es una cadena de tarjetas. Cada tarjeta puede enviar textos, imáge
 
 Una conversación puede comenzar cuando alguien comenta en una publicación, un reel o un directo; escribe una palabra por mensaje privado; responde a una historia o te menciona; envía su primer mensaje; accede mediante un enlace etiquetado o un anuncio; utiliza el menú del chat; o cuando tu propio programa realiza una solicitud.
 
+## Entrega un enlace con una sola palabra
+
+Muchas veces no necesitas un escenario completo: alguien escribe una palabra, recibe un mensaje con un botón y después el enlace. Para eso está la página **Words**. Escribes la palabra, los saludos y el enlace, y la activas. En la lista ves cuántas personas empezaron y cuántas recibieron el enlace, y puedes desactivar una palabra sin borrarla.
+
+![La lista de palabras clave y la revisión de un borrador antes de publicarlo](../docs/images/words.webp)
+
+Antes de publicar un cambio en una palabra o en un escenario, el panel te muestra qué será diferente: qué enlaces son nuevos, cuáles desaparecen y cómo queda cada texto antes y después del cambio.
+
 ## Pruébalo y después intervén tú mismo
 
 Puedes probar la conversación completa en un teléfono de prueba antes de que nadie la vea. Cuando empiecen a escribirte personas reales, todas aparecerán en una misma bandeja de entrada. En cuanto respondas a alguien, la automatización se pausa para esa persona. También puedes iniciar conversaciones tú mismo mediante envíos masivos y secuencias de mensajes.
@@ -76,13 +84,21 @@ DM Trigger solo envía mensajes a las personas a las que Instagram permite escri
 
 El panel está disponible en inglés y ruso, tiene modo oscuro y claro y también se puede abrir desde un teléfono. Los flujos de conversación se editan desde un ordenador.
 
+## Varias cuentas y un equipo
+
+Si tienes más de una cuenta o alguien te ayuda con los mensajes, cada persona puede entrar con su propio correo electrónico. Recibe un código por correo y solo ve las cuentas que le has abierto. En cada cuenta decides qué puede hacer: todo, modificar los flujos, solo responder a la gente o solo mirar.
+
+![La bandeja de entrada de una cuenta y la lista de cuentas de una persona](../docs/images/accounts.webp)
+
+Cada cuenta funciona por separado y tiene su propia base de datos, así que, si una se detiene, las demás siguen respondiendo. En los ajustes puedes ver quién ha cambiado cada cosa. Para activarlo necesitas un dominio y un servicio que envíe los correos: [la guía](../docs/profile.md), en inglés, explica todos los pasos. Si solo tienes una cuenta, puedes saltarte esta parte y usar una clave de acceso.
+
 ## Pídele a tu agente de IA que lo cree
 
 DM Trigger tiene su propio servidor MCP, incluido en la versión gratuita. Claude Code, Codex y otros agentes pueden utilizarlo para crear escenarios por ti.
 
 ![Una petición al agente, el borrador que ha creado y el escenario publicado](../docs/images/agent.webp)
 
-Crea una clave en los ajustes del panel, selecciona «Look and change» (Ver y modificar), guárdala en un archivo y conecta tu agente:
+Crea una clave en los ajustes del panel. Con el tipo «AI agent» (agente de IA), el agente solo prepara borradores y tú los publicas en el panel. Con «Change flows and broadcasts» (modificar flujos y envíos), también puede publicarlos cuando das tu aprobación. Guarda la clave en un archivo y conecta tu agente:
 
 ```sh
 claude mcp add dmtrigger -- dmtrigger mcp --token-file ~/.dmtrigger-token   # Claude Code
@@ -90,7 +106,9 @@ codex mcp add dmtrigger -- dmtrigger mcp --token-file ~/.dmtrigger-token    # Co
 agy mcp add dmtrigger -- dmtrigger mcp --token-file ~/.dmtrigger-token      # Antigravity
 ```
 
-Después, puedes escribirle como si hablaras con una persona: «Envía mi guía de primavera cuando alguien escriba primavera; aquí tienes el enlace». El agente prepara un borrador, te muestra la conversación y la publica cuando das tu aprobación. No tiene herramientas para leer tus contactos ni tus conversaciones. El proceso de trabajo está explicado en [skills/dm-funnels](../skills/dm-funnels/SKILL.md).
+Después, puedes escribirle como si hablaras con una persona: «Envía mi guía de primavera cuando alguien escriba primavera; aquí tienes el enlace». El agente prepara un borrador y te muestra la conversación que verá la gente. No tiene herramientas para leer tus contactos ni tus conversaciones. El proceso de trabajo está explicado en [skills/dm-funnels](../skills/dm-funnels/SKILL.md).
+
+Si el bot está en un servidor, el agente puede conectarse directamente a la dirección de tu panel, sin instalar nada en tu ordenador. Con una sola conexión llega a todas tus cuentas: [cómo conectar un agente](../docs/agents.md).
 
 ## Prueba la demo sin Instagram
 
@@ -99,7 +117,7 @@ La demo llena el panel con una semana ficticia de comentarios y conversaciones. 
 Con la imagen ya preparada:
 
 ```sh
-docker run --rm -p 127.0.0.1:8702:8702 ghcr.io/arcticloud/dmtrigger:1.0 demo --host 0.0.0.0 --static /app/webui/dist
+docker run --rm -p 127.0.0.1:8702:8702 ghcr.io/arcticloud/dmtrigger:1.1 demo --host 0.0.0.0 --static /app/webui/dist
 ```
 
 O puedes construirla tú mismo:
@@ -139,6 +157,19 @@ Si prefieres que alguien se encargue de la instalación, puedes escribir a [nikp
 
 La instalación cuesta 299 dólares. El programa sigue siendo gratuito.
 
+## Actualiza desde la versión 1.0
+
+En la carpeta donde instalaste el bot, detenlo y copia la base de datos; después descarga el código nuevo y vuelve a construirlo. La copia contiene conversaciones privadas, así que guárdala en un lugar seguro:
+
+```sh
+docker compose stop
+docker compose cp dmtrigger:/var/lib/dmtrigger ./backup-1.0
+git pull
+docker compose up -d --build
+```
+
+Al arrancar, el bot añade a la base de datos lo que falta. Tus flujos, palabras y contactos se conservan.
+
 ## Lo que otras personas ven de DM Trigger
 
 El primer mensaje que alguien recibe de tu bot termina con la frase «Answered by DM Trigger» (Respondido por DM Trigger). Cada persona la ve una sola vez y no incluye ningún enlace. Así es como otras personas descubren este programa gratuito.
@@ -147,7 +178,7 @@ Para desactivarla, establece `signature = false` en `account.toml` y reinicia el
 
 ## Antes de confiar plenamente en él
 
-Esta es la versión 1.0. Las respuestas a comentarios con palabras clave, los botones y los enlaces ya se han probado en cuentas reales. El constructor visual, los envíos masivos, las secuencias, el menú del chat y el inicio de sesión desde el panel están cubiertos por pruebas automatizadas, pero son funciones nuevas. Prueba un flujo en una segunda cuenta antes de anunciarlo a tu audiencia.
+Esta es la versión 1.1. Las respuestas a comentarios con palabras clave, los botones y los enlaces ya se han probado en cuentas reales. Nosotros mismos usamos la página Words, varias cuentas y el acceso por correo electrónico desde finales de diciembre de 2026. El constructor visual, los envíos masivos, las secuencias, el menú del chat y el inicio de sesión desde el panel están cubiertos por pruebas automatizadas, pero son funciones nuevas. Prueba un flujo en una segunda cuenta antes de anunciarlo a tu audiencia.
 
 DM Trigger respeta los límites de Meta: solo permite una respuesta privada por comentario y únicamente envía mensajes durante las 24 horas posteriores a que la persona haya escrito o pulsado un botón. Si el programa se interrumpe mientras está enviando un mensaje, no vuelve a enviarlo, por lo que nadie lo recibe dos veces.
 
@@ -156,6 +187,8 @@ Telegram, Messenger, WhatsApp y el chat de la página web se probaron en directo
 ## Documentación
 
 - [Conectar tu cuenta de Instagram](../docs/meta-setup.md) o [cualquier otra plataforma](../docs/channels.md).
+- [Varias cuentas y acceso por correo electrónico](../docs/profile.md).
+- [Conectar un agente de IA](../docs/agents.md).
 - [Respuestas mediante IA](../docs/ai-answers.md) y [pagos en el chat](../docs/payments.md).
 - [Revisión de aplicaciones de Meta (App Review)](../docs/app-review.md), si conectas cuentas de otras personas.
 - [Formato de los flujos](../docs/flow-schema.md) y [API](../docs/openapi.yaml).

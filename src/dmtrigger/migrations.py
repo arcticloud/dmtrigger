@@ -236,8 +236,11 @@ ADDED_COLUMNS = (
     ("api_tokens", "issuer", "TEXT"),                    # the account a sign-in came from (api_accounts.py)
     ("api_tokens", "issuer_url", "TEXT"),                # the address of its panel
     ("api_tokens", "issuer_key", "INTEGER"),             # the id of the key there; closing that one ends the sign-in
+    ("api_tokens", "only_accounts", "TEXT"),             # JSON list of panel addresses the key is limited to; NULL: all
     ("messages", "media", "TEXT"),                       # JSON list: kinds of the files a person sent
     ("bookings", "cancelled_at", "REAL"),                # NULL: not cancelled, or by a version that did not store it
+    ("flow_defs", "agent_name", "TEXT"),                 # the key of the AI agent that prepared the draft
+    ("flow_defs", "agent_at", "REAL"),                   # NULL: nothing of an agent waits for review
 )
 
 # Indexes on those columns.
@@ -372,6 +375,16 @@ CREATE TABLE IF NOT EXISTS bookings (
 );
 CREATE INDEX IF NOT EXISTS idx_bookings_service ON bookings(service_id, ends_at);
 CREATE INDEX IF NOT EXISTS idx_bookings_contact ON bookings(contact_id);
+-- drafts of code words (words.py); base is the revision of the published word the draft started from, NULL for a new one
+CREATE TABLE IF NOT EXISTS word_drafts (
+ key TEXT PRIMARY KEY, spec TEXT NOT NULL, base TEXT, agent_name TEXT, agent_at REAL, updated_at REAL NOT NULL
+);
+-- who changed what (audit.py); no contacts and no texts, rows go with the retention
+CREATE TABLE IF NOT EXISTS audit (
+ id INTEGER PRIMARY KEY, at REAL, first_at REAL, times INTEGER, key_id INTEGER, name TEXT, role TEXT, issuer TEXT,
+ action TEXT, object TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_audit_at ON audit(at);
 """
 
 

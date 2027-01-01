@@ -6,9 +6,13 @@ import pytest
 from dmtrigger.api_tokens import (
     MAX_AUTHORIZATION_LEN,
     NAME_MAX,
+    KeyKept,
     TokenError,
     authenticate,
+    close_key,
+    create_session,
     create_token,
+    identify,
     list_tokens,
     revoke_token,
 )
@@ -31,7 +35,7 @@ def test_create_token_returns_clear_token_and_safe_record(db):
 
     assert isinstance(token, str) and len(token) >= 43
     assert set(record) == {"id", "name", "scopes", "created_at", "last_used_at", "revoked_at",
-                           "shared", "expires_at", "signed_in_from"}
+                           "shared", "expires_at", "signed_in_from", "accounts"}
     assert record["name"] == "deploy bot"
     assert record["scopes"] == ["read", "write"]
     assert record["created_at"] == 100.0
@@ -193,3 +197,55 @@ def test_corrupt_stored_scopes_never_authenticate(db):
         assert not authenticate(db, bearer(out["token"]), "read", now=2.0)
         assert list_tokens(db)[0]["scopes"] == []
     assert list_tokens(db)[0]["last_used_at"] is None
+
+
+def test_a_draft_scope_stands_alone(db):
+    assert create_token(db, "bot", ["draft", "draft"], now=1.0)["record"]["scopes"] == ["draft"]
+    for level in ("read", "operator", "write", "admin"):
+        for scopes in (["draft", level], [level, "draft"]):
+            with pytest.raises(TokenError):
+                create_token(db, "mixed", scopes, now=1.0)
+    assert [record["name"] for record in list_tokens(db)] == ["bot"]
+
+
+def test_an_agent_key_passes_only_where_agents_may(db):
+    key = bearer(create_token(db, "bot", ["draft"], now=1.0)["token"])
+    for required in ("read", "operator", "write", "admin"):
+        assert identify(db, key, required, now=2.0) is None
+        assert identify(db, key, required, now=2.0, agent=1) is None
+        assert not authenticate(db, key, required, now=2.0)
+    for required in ("draft", "none", "root"):
+        assert identify(db, key, required, now=2.0, agent=True) is None
+    assert list_tokens(db)[0]["last_used_at"] is None
+    assert identify(db, key, "write", now=3.0, agent=True)["role"] == "agent"
+    assert list_tokens(db)[0]["last_used_at"] == 3.0
+
+
+def test_the_mark_for_agents_gives_a_level_key_nothing(db):
+    key = bearer(create_token(db, "viewer", ["read"], now=1.0)["token"])
+    assert identify(db, key, "write", now=2.0, agent=True) is None
+    assert identify(db, key, "read", now=2.0, agent=True)["role"] == "viewer"
+
+
+def test_a_stored_mixture_with_draft_gives_nothing(db):
+    key = bearer(create_token(db, "bot", ["draft"], now=1.0)["token"])
+    for stored in ('["draft","admin"]', '["read","draft"]', '["draft","supervisor"]'):
+        with db.tx() as c:
+            c.execute("UPDATE api_tokens SET scopes=?", (stored,))
+        assert list_tokens(db)[0]["scopes"] == []
+        assert identify(db, key, "read", now=2.0, agent=True) is None
+
+
+def test_an_agent_key_is_no_owner(db):
+    owner = create_token(db, "owner", ["admin"], now=1.0)["record"]["id"]
+    create_token(db, "bot", ["draft"], now=1.0)
+    with pytest.raises(KeyKept, match="last_owner_key"):
+        close_key(db, owner, now=2.0, visitor=None)
+
+
+def test_a_sign_in_as_agent_stays_an_agent(db):
+    session = create_session(db, name="bot", role="agent", issuer="Shop", issuer_url="https://a.example", issuer_key=1,
+                             nonce="n", ticket_expires_at=100.0, now=1.0)
+    assert session["record"]["scopes"] == ["draft"]
+    assert identify(db, bearer(session["token"]), "read", now=2.0) is None
+    assert identify(db, bearer(session["token"]), "read", now=2.0, agent=True)["role"] == "agent"

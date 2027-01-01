@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import api_tokens
+from . import api_tokens, audit
 from .api_tokens import identify
 from .http_limits import headers_done, limit_headers
 from .store import Store
@@ -41,9 +41,11 @@ MAX_JSON_DEPTH = 128
 WRITE_TIMEOUT = 10.0
 
 _SCOPE_NAMES = frozenset(api_tokens.SCOPES)
-# The only requests that are answered without a key: they bring a signed ticket or notice instead (api_accounts.py).
+# The only requests that are answered without a key of this account (api_accounts.py): three bring a signed ticket or
+# notice, `key` brings the key of another account, `door` tells the sign-in form where the profile is.
 NO_KEY = "none"
-_NO_KEY_ROUTES = frozenset((("POST", "/api/v1/accounts/enter"), ("POST", "/api/v1/accounts/closed")))
+_NO_KEY_ROUTES = frozenset((("GET", "/api/v1/accounts/door"),
+                            *(("POST", f"/api/v1/accounts/{what}") for what in ("enter", "closed", "face", "key"))))
 _METHODS = frozenset(("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"))
 _PARAM_SEGMENT = re.compile(r"^\{([A-Za-z_][A-Za-z0-9_]*)\}$")
 _HEADER_NAME = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
@@ -93,6 +95,8 @@ class Route:
     path: str
     scope: str
     handler: Callable[["Request"], "Response"]
+    agent: bool = False         # a key of an AI agent may call it too (api_tokens.py)
+    log: str = ""               # the name of the change in the journal (audit.py)
 
 
 @dataclass
@@ -312,6 +316,8 @@ class _CompiledRoute:
     shape: str
     kinds: tuple[int, ...]
     order: int
+    agent: bool
+    log: str
 
 
 def _prepare_routes(routes: Any) -> tuple[_CompiledRoute, ...]:
@@ -326,6 +332,10 @@ def _prepare_routes(routes: Any) -> tuple[_CompiledRoute, ...]:
             raise ValueError(f"unknown route scope: {route.scope!r}")
         if not callable(route.handler):
             raise ValueError("route handler must be callable")
+        if type(route.agent) is not bool or not isinstance(route.log, str):
+            raise ValueError("route agent must be a bool and log a string")
+        if route.agent and route.scope == NO_KEY:
+            raise ValueError("a route without a key cannot be opened to agents")
         if not isinstance(route.path, str) or not route.path.startswith("/"):
             raise ValueError("route path must be an absolute URL path")
         regex, params, shape, kinds = _compile_template(route.path)
@@ -340,6 +350,8 @@ def _prepare_routes(routes: Any) -> tuple[_CompiledRoute, ...]:
                 shape=shape,
                 kinds=kinds,
                 order=order,
+                agent=route.agent,
+                log=route.log,
             )
         )
     # More static segments win, then static-before-dynamic from left to right.
@@ -459,6 +471,7 @@ class _ControlServer(ThreadingHTTPServer):
                 "HTTP/1.1 503 Service Unavailable\r\n"
                 "Content-Type: " + _JSON_CT + "\r\n"
                 f"Content-Length: {len(body)}\r\n"
+                "Retry-After: 1\r\n"
                 "Connection: close\r\n\r\n"
             ).encode("ascii")
             request.sendall(head + body)
@@ -863,7 +876,8 @@ class _Handler(BaseHTTPRequestHandler):
         match, route = chosen
         authorization = self.headers.get("Authorization")
         now = float(self.server.clock())
-        caller = None if route.scope == NO_KEY else identify(self.server.store, authorization, route.scope, now=now)
+        caller = None if route.scope == NO_KEY else identify(self.server.store, authorization, route.scope, now=now,
+                                                             agent=route.agent)
         if caller is None and route.scope != NO_KEY:
             if self._token_is_live(authorization, now):
                 self._send_error_response(
@@ -916,6 +930,9 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if not isinstance(response, Response) or not isinstance(response.body, (bytes, bytearray)):
             response = json_error(500, "internal_error", "Internal server error")
+        if route.log and caller is not None and 200 <= response.status < 300:
+            audit.note(self.server.store, caller, route.log,
+                       lambda: audit.subject(route.log, request.params, response.body), now)
         self._send_response(
             response.status,
             bytes(response.body),

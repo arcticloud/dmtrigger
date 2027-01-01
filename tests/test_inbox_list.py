@@ -10,7 +10,7 @@ from dmtrigger.broadcasts import save_broadcast, schedule_broadcast
 from dmtrigger.contact_attributes import save_tag, set_tag
 from dmtrigger.contacts import create_contact, delete_contact, ensure_contact, set_consent
 from dmtrigger.flow_defs import publish, save_flow
-from dmtrigger import inbox
+from dmtrigger import contact_attributes, inbox
 from dmtrigger.inbox import _THREAD_LIST_SQL, list_threads, manual_reply, record_inbound
 from dmtrigger.sequences import save_sequence, subscribe
 
@@ -289,6 +289,7 @@ def test_a_file_starts_no_flow_and_the_first_words_after_it_are_still_the_first(
 
 
 def test_a_file_is_not_the_answer_to_a_question(env):
+    contact_attributes.save_field(env.store, "phone", "Phone", "text", [], create=True)
     publish_spec(env, graph_spec({"first": {"type": "question", "text": "Phone?", "save_to": "field.phone",
                                        "format": "text", "next": "end"}}))
     say(env, "go", "a")

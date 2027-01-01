@@ -35,7 +35,8 @@ def release(tmp_path):
     for name in ("src/pkg", "deploy", "accounts/new", "webui/dist"):
         (folder / name).mkdir(parents=True)
     for path in (ROOT / "deploy").iterdir():
-        shutil.copy(path, folder / "deploy" / path.name)
+        if path.is_file():                      # not the folder of the backup
+            shutil.copy(path, folder / "deploy" / path.name)
     (folder / "src/pkg/new.py").write_text("", encoding="utf-8")
     (folder / "accounts/new/account.toml").write_text('name = "new"\n', encoding="utf-8")
     (folder / "webui/dist/index.html").write_text("panel", encoding="utf-8")

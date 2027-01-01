@@ -41,7 +41,9 @@ const TRIGGER_TEXT: Record<TriggerType, [name: TextKeys, hint: TextKeys, sentenc
   ref_link: ['nLink', 'hLink', 'tLink'], ad_click: ['nAd', 'hAd', 'tAd'],
 }
 export const WORD_GROUPS = ['whole_word', 'equals', 'starts_with', 'contains'] as const
-export const triggerWords = (trigger: Trigger) => WORD_GROUPS.flatMap((group) => trigger.match?.[group] ?? [])
+/** A stored draft of an older release may hold anything where a list of words belongs, or in place of a word. */
+const strings = (value: unknown): string[] => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+export const triggerWords = (trigger: Trigger) => WORD_GROUPS.flatMap((group) => strings(trigger.match?.[group]))
 
 export function describer(t: T, lang: Lang, names: Names) {
   const find = (list: Named[], key: string) => list.find((item) => item.key === key)?.name ?? key
@@ -62,13 +64,23 @@ export function describer(t: T, lang: Lang, names: Names) {
 
   const saveTo = (path: string) => path === 'contact.email' ? t.toEmail : path === 'contact.first_name' ? t.toName : field(path.replace(/^field\./, ''))
 
+  const subject = (path: string) => path === 'contact.email' ? t.cEmail : path === 'contact.first_name' ? t.cName : path === 'message.text' ? t.cText
+    : path.startsWith('field.') ? field(path.slice(6)) : path.startsWith(BOOKING) ? variable(path) : path || '…'
+
   /** [what, how, with what]: "Tag" "contains" "Client". */
   const predicate = (when: Predicate): [string, string, string] => {
-    const ops: Record<string, string> = { eq: t.opEq, neq: t.opNeq, gt: t.opGt, gte: t.opGte, lt: t.opLt, lte: t.opLte, contains: t.opHas, in: t.opIn, not_in: t.opNotIn, exists: t.opExists, is_true: t.opYes, is_false: t.opNo }
+    const ops: Record<string, string> = { eq: t.opEq, neq: t.opNeq, gt: t.opGt, gte: t.opGte, lt: t.opLt, lte: t.opLte, contains: t.opHas, in: t.opIn, not_in: t.opNotIn, is_true: t.opYes, is_false: t.opNo }
     const missing = when.value === undefined || when.value === ''
     if (when.field.startsWith(LINK)) return [when.op === 'is_false' ? t.notOpened : t.cOpened, '', names.links.find((item) => LINK + item.key === when.field)?.name ?? '…']
     if (when.field.startsWith(PAYMENT)) return [when.op === 'is_false' ? t.notPaid : t.didPay, '', names.products.find((item) => PAYMENT + item.key === when.field)?.name ?? '…']
     if (asksBooking(when.field)) return [when.op === 'is_false' ? t.notBooked : t.cBooked, '', serviceIn(when.field) ? service(serviceIn(when.field)) : '…']
+    // `exists` asks only whether the property is there, with `null` in it too (render.py): a contact without an e-mail has it.
+    // It comes before the short sentences, which would claim more: that the person follows, has the tag, agreed.
+    if (when.op === 'exists') {
+      const labels: Record<string, string> = { 'contact.tags': t.cTag, 'contact.is_follower': t.cFollower, 'account.is_open': t.cOpen, 'contact.optin': t.cOptin }
+      const own = labels[when.field]
+      return lang === 'ru' ? [`Поле «${own ?? subject(when.field)}»`, 'есть, даже если оно пустое', ''] : [`The ${own ? `“${own}”` : subject(when.field)} field`, 'exists, even if it is empty', '']
+    }
     switch (when.field) {
       case 'contact.tags': return [t.cHasTag, '', typeof when.value === 'string' && when.value ? tag(when.value) : '…']
       case 'contact.is_follower': return [when.op === 'is_false' ? t.notFollower : t.cFollower, '', '']
@@ -76,10 +88,9 @@ export function describer(t: T, lang: Lang, names: Names) {
       case 'contact.optin': return [when.value === 'in' ? t.cOptin : t.notOptin, '', '']
       case 'contact.email': if (when.op === 'contains' && when.value === '@') return [t.cEmail, t.known, '']
     }
-    const what = when.field === 'contact.email' ? t.cEmail : when.field === 'contact.first_name' ? t.cName : when.field === 'message.text' ? t.cText
-      : when.field.startsWith('field.') ? field(when.field.slice(6)) : when.field.startsWith(BOOKING) ? variable(when.field) : when.field || '…'
+    const what = subject(when.field)
     if (when.op === 'is_true' || when.op === 'is_false') return [what, '', ops[when.op]]
-    return [what, ops[when.op] ?? when.op, when.op === 'exists' ? '' : missing ? '…' : value(when.value)]
+    return [what, ops[when.op] ?? when.op, missing ? '…' : value(when.value)]
   }
 
   const action = (item: FlowAction): string => {
@@ -135,20 +146,24 @@ export function describer(t: T, lang: Lang, names: Names) {
     return { name: t[name], hint: t[hint], sentence: item.type === 'comment_keyword' && item.match?.next_media ? t.tCommentNext : t[sentence] }
   }
   /** What stands behind the sentence as chips: words, a tag, a field, an event. `null` means "anything". */
-  const triggerChips = (item: Trigger): string[] | null => {
+  const chipsOf = (item: Trigger): unknown[] | null => {
     if (item.type === 'tag_added') return [tag(item.match?.tag ?? '')]
     if (item.type === 'field_changed') return [field(item.match?.field ?? '')]
     if (item.type === 'external_event') return [item.match?.name || '…']
     if (item.type === 'postback') return item.match?.payload ? [item.match.payload] : ['…']
     if (item.type === 'ref_link' || item.type === 'ad_click') {
       const { ref, ad_ids } = item.match ?? {}
-      const labels = [...ad_ids ?? [], ...ref ?? []]
+      const labels = [...strings(ad_ids), ...strings(ref)]
       return labels.length ? labels : ref || ad_ids ? ['…'] : null
     }
     if (!TRIGGER_TYPES.includes(item.type)) return null
     const words = triggerWords(item)
     if (words.length) return words
     return item.type === 'comment_keyword' || item.type === 'live_comment' ? [] : item.type === 'dm_keyword' ? [] : null
+  }
+  const triggerChips = (item: Trigger): string[] | null => {
+    const chips = chipsOf(item)
+    return chips && strings(chips)
   }
   return { tag, field, service, variable, plain, value, saveTo, predicate, action, wait, kind, step, trigger, triggerChips, duration: (seconds: number) => duration(seconds, lang) }
 }

@@ -377,7 +377,8 @@ def test_reads(e):
 
 
 def test_erasing_a_person(e):
-    publish(e, graph_spec({"first": text_node("Hello")}, trigger="comment_keyword", word="other"))
+    first = buttons("Hello", {"id": "ok", "type": "postback", "title": "OK", "next": "end"})
+    publish(e, graph_spec({"first": first}, trigger="comment_keyword", word="other"))
     feed(e, changes=[comment(e, "other"), comment(e, "other", cid="900_2", who=BOB)])
     write(e, "my secret")
     assert erase_contact(e.store, ANN, now=e.clock())

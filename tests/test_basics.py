@@ -34,6 +34,7 @@ def test_normalize_and_match():
     for word in ("ідея", "поїздка", "євро", "ґрунт"):
         typed = word.translate(UK_TO_EN)
         assert find(typed, {a: 1 for a in expand_aliases([word])}), typed
+    assert expand_aliases(["гайды"]) == {"гайды", "ufqls"}  # no half-translated twin of a Russian word
     assert find("скинь ПРОМПТ.", aliases)
     assert find("гайды", aliases) is None              # whole words only, typos come from the spec
     assert find("переgайд", aliases) is None

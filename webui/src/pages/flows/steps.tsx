@@ -10,7 +10,7 @@ import { goodUrl } from './checks'
 import { Rich } from './controls'
 import { actionIcon, colorOf, iconOf, KindIcon, triggerIcon } from './kinds'
 import { useRegistry } from './registry'
-import { isPublicReply, isUnknown, linksOf, partsOf, percentages, waitsForPress, type MessageStep, type Slot, type Step } from './spec'
+import { endsSilently, isPublicReply, isUnknown, linksOf, partsOf, percentages, waitsForPress, type MessageStep, type Slot, type Step } from './spec'
 import { M } from './text'
 import { foreignHost, pictureSrc, showPicture, useAgreed } from '../../lib/picture'
 
@@ -124,8 +124,8 @@ function Body({ data }: { data: StepData }) {
       <div className="step__body">
         <p className="step__note">{step.instructions?.trim() || t.aiCard}</p>
         <div className="way"><span>{t.aiAnswered}</span>{port('answered', t.aiAnswered)}</div>
-        <div className="way way--quiet"><span>{t.aiUnsure}</span>{!step.unsure && <small className="way__you">{t.aiYou}</small>}{port('unsure', t.aiUnsure)}</div>
-        <div className="way way--quiet"><span>{t.aiFailed}</span>{!step.failed && <small className="way__you">{t.aiYou}</small>}{port('failed', t.aiFailed)}</div>
+        <div className="way way--quiet"><span>{t.aiUnsure}</span>{!step.unsure && !endsSilently(step, 'unsure') && <small className="way__you">{t.aiYou}</small>}{port('unsure', t.aiUnsure)}</div>
+        <div className="way way--quiet"><span>{t.aiFailed}</span>{!step.failed && !endsSilently(step, 'failed') && <small className="way__you">{t.aiYou}</small>}{port('failed', t.aiFailed)}</div>
       </div></>
     case 'booking': { const text = step.manage ? step.manage_text : step.day_text; const said = text ? <Rich text={text} name={describe.variable} /> : <span className="faint">{t.emptyText2}</span>
       const yes = step.manage ? t.bKept : t.bBooked, no = step.manage ? t.bCancelled : t.bNone

@@ -44,6 +44,27 @@ def test_a_link_in_a_public_reply_is_named_before_publishing(text, refused):
     assert [item["level"] for item in check(spec) if item["rule"] == "reply_link"] == ["error"] * refused
 
 
+@pytest.mark.parametrize("triggers,refused", [
+    (["live_comment"], False),                            # a live video has no replies under it
+    (["comment_keyword", "live_comment"], True),
+    (["comment_keyword"], True),
+    (["dm_keyword"], False),                              # no run gets to the reply
+])
+def test_a_link_counts_only_in_a_reply_which_can_be_sent(triggers, refused):
+    spec = library.build("guide", lang="en")["spec"]
+    spec["triggers"] = [{"id": f"t{n}", "type": kind, "match": {"whole_word": ["guide"]}}
+                        for n, kind in enumerate(triggers)]
+    spec["nodes"]["reply"]["blocks"][0]["variants"][0] = "Take it on shop.example/spring"
+    assert [item["level"] for item in check(spec) if item["rule"] == "reply_link"] == ["error"] * refused
+
+
+def test_a_link_in_a_reply_which_nothing_leads_to_is_not_named():
+    spec = library.build("guide", lang="en")["spec"]
+    spec["nodes"]["spare"] = {"type": "message", "delivery": "comment_reply",
+                              "blocks": [{"type": "text", "text": "shop.example"}]}
+    assert "reply_link" not in rules(spec)
+
+
 def first_texts(spec):
     """Every text a person can get as the first message, whichever way the flow goes."""
     nodes, todo, out = spec["nodes"], [spec["nodes"]["start"]["next"]], []

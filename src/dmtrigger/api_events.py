@@ -32,6 +32,7 @@ HEARTBEAT_FRAME = b": heartbeat\n\n"
 
 MAX_STREAMS = 8
 MAX_STREAMS_PER_KEY = 2
+MAX_STREAMS_PER_PERSON = 4    # with all keys that one key elsewhere or one e-mail of the profile has brought here
 WAIT_FOR_PLACE = 1.0         # a page that is loaded again comes back before its old stream has ended
 MAX_PAGE_SIZE = 100
 DEFAULT_PAGE_SIZE = 100
@@ -63,7 +64,7 @@ def event_routes() -> tuple[Route, ...]:
 
 def _hidden_type(req: Request) -> str:
     """Who has paid is not for a key that only looks, like the list of payments (api_payments.py)."""
-    return analytics.PAYMENT_PAID if (req.caller or {}).get("role", "viewer") == "viewer" else ""
+    return "" if (req.caller or {}).get("role") in ("operator", "editor", "owner") else analytics.PAYMENT_PAID
 
 
 def _failure_reason(result: str) -> str:
@@ -357,21 +358,31 @@ def events_stream_route(
         raise ValueError("max_streams must be a positive integer")
 
     held: dict[int, int] = {}                   # open streams of each key
+    persons: dict[tuple[str, int], int] = {}
     places = threading.Condition()
 
-    def release(key_id: int) -> None:
+    def take(key_id: int, person: tuple[str, int] | None, by: int) -> None:
+        for counts, who in ((held, key_id), (persons, person)):
+            if who is not None:
+                counts[who] = counts.get(who, 0) + by
+                if not counts[who]:
+                    del counts[who]
+
+    def full(key_id: int, person: tuple[str, int] | None) -> bool:
+        return held.get(key_id, 0) >= MAX_STREAMS_PER_KEY or persons.get(person, 0) >= MAX_STREAMS_PER_PERSON
+
+    def release(key_id: int, person: tuple[str, int] | None) -> None:
         with places:
-            held[key_id] -= 1
-            if not held[key_id]:
-                del held[key_id]
+            take(key_id, person, -1)
             places.notify_all()
 
     def handler(req: Request) -> StreamResponse:
         cursor, at_end = _start_cursor(req)
         key_id = req.caller["id"]
+        person = (req.caller["issuer_url"], req.caller["issuer_key"]) if req.caller["issuer"] is not None else None
         with places:
             if sum(held.values()) < max_streams:
-                places.wait_for(lambda: held.get(key_id, 0) < MAX_STREAMS_PER_KEY, WAIT_FOR_PLACE)
+                places.wait_for(lambda: not full(key_id, person), WAIT_FOR_PLACE)
             if sum(held.values()) >= max_streams:
                 raise APIError(
                     503,
@@ -379,14 +390,14 @@ def events_stream_route(
                     "Too many event streams",
                     headers={"Retry-After": "1"},
                 )
-            if held.get(key_id, 0) >= MAX_STREAMS_PER_KEY:
+            if full(key_id, person):
                 raise APIError(
                     429,
                     "rate_limited",
                     "Too many event streams with this key",
                     headers={"Retry-After": "1"},
                 )
-            held[key_id] = held.get(key_id, 0) + 1
+            take(key_id, person, 1)
         try:
             frames = _event_frames(
                 req,
@@ -405,10 +416,10 @@ def events_stream_route(
                     "Cache-Control": "no-store",
                     "X-Accel-Buffering": "no",
                 },
-                on_close=lambda: release(key_id),
+                on_close=lambda: release(key_id, person),
             )
         except BaseException:
-            release(key_id)
+            release(key_id, person)
             raise
 
     return Route("GET", STREAM_PATH, "read", handler)

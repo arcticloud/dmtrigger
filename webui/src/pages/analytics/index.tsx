@@ -7,7 +7,7 @@ import { href, useRoute } from '../../lib/router'
 import type { Connection, Event, Flow } from '../../types'
 import { Button, Empty, Input, Notice, PageHead, Segmented, Skeleton } from '../../ui'
 import { useLast } from '../../ui/hooks'
-import { Activity, useActivity } from './Activity'
+import { Activity, Compared, useActivity } from './Activity'
 import { buttonsOf, DAY, flowNumbers, lastDays, linksOf, loadFlowStats, snippet, textOf, type FlowNumbers, type Range } from './model'
 import { Variants } from './Variants'
 import './analytics.css'
@@ -117,7 +117,8 @@ function Report({ range, id }: { range: Range; id: string }) {
   const rows = overview && flows.data && flowNumbers(overview, flows.data)
   return <>
     {notice}
-    <Activity {...activity} range={range} />
+    <Compared range={range} />
+    <Activity {...activity} />
     <section className="report">
       <h2>{t.flows}</h2>
       {!rows ? <Skeleton height={260} /> : rows.some((row) => row.started > 0 || row.opened > 0) ? <Flows rows={rows} range={range} id={id} counted={counted} />

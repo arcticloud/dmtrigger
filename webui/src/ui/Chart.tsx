@@ -15,6 +15,7 @@ const HEIGHT = 228
 const TOP = 14
 const BOTTOM = 28
 const COLUMNS_UP_TO = 31
+const HALF_A_YEAR = 183 * 86400
 
 /** Clean whole-number ticks from zero to just above the maximum. */
 function ticks(max: number): number[] {
@@ -51,7 +52,9 @@ export function TimeChart({ points, label, color }: { points: ChartPoint[]; labe
   const y = (value: number) => TOP + (HEIGHT - TOP - BOTTOM) * (1 - value / top)
   const columns = count <= COLUMNS_UP_TO
   const bar = Math.min(24, Math.max(3, slot * .62))
-  const every = Math.max(1, Math.ceil(count / Math.max(1, Math.floor(inner / 64))))
+  // A year stands under the chart only where the same day could be of two years; the tip and the table always have it.
+  const years = count > 0 && points[count - 1].at - points[0].at > HALF_A_YEAR
+  const every = Math.max(1, Math.ceil(count / Math.max(1, Math.floor(inner / (years ? 96 : 60)))))
   const isToday = (at: number) => new Date(at * 1000).toDateString() === new Date().toDateString()
   const line = points.map((point, index) => `${index ? 'L' : 'M'}${x(index)} ${y(point.value)}`).join('')
 
@@ -108,7 +111,7 @@ export function TimeChart({ points, label, color }: { points: ChartPoint[]; labe
                 </>}
               </>}
               {points.map((item, index) => (count - 1 - index) % every === 0 && x(index) - left > 10 && (
-                <text key={item.at} x={Math.min(x(index), width - 20)} y={HEIGHT - 8} textAnchor="middle">{format.date(item.at)}</text>
+                <text key={item.at} x={Math.min(x(index), width - 20)} y={HEIGHT - 8} textAnchor="middle">{years ? format.date(item.at) : format.day(item.at)}</text>
               ))}
             </svg>
           )}

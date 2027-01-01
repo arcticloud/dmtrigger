@@ -13,7 +13,12 @@
 .calendar > p, .service__days > p { max-width: 66ch; }
 
 .service { margin-top: 28px; }
-.service .group__body { gap: 20px; }
+.service .group { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 20px 64px; padding: 30px 0; border-top: 1px solid var(--line); }
+.group__about h2 { font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
+.group__about p { margin-top: 4px; font-size: 13px; color: var(--text-2); }
+.group__body { display: grid; gap: 20px; align-content: start; min-width: 0; }
+.group__body > p { max-width: 66ch; }
+@media (max-width: 860px) { .service .group { grid-template-columns: minmax(0, 1fr); padding: 24px 0; } }
 .service__pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px; align-items: start; }
 .service__amount { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 8px; }
 .service__days { display: grid; gap: 14px; min-width: 0; padding-top: 20px; border-top: 1px solid var(--line); }

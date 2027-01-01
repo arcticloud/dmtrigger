@@ -21,7 +21,7 @@ export function LinkForm({ match, set }: { match: TriggerMatch; set: Set }) {
   const { channel } = useChannel()
   return <>
     <Segmented label={t.links} value={match.ref ? 'some' : 'any'} options={[{ value: 'some', label: t.someLink }, { value: 'any', label: t.anyLink }]} onChange={(next) => set({ ref: next === 'some' ? [] : undefined })} />
-    {username === null && <Notice tone="warn" action={<a className="btn btn--secondary btn--s" href={href('settings')}>{t.toSettings}</a>}>{t.linkNeedsAccount}</Notice>}
+    {username === null && <Notice tone="warn" action={<a className="btn btn--secondary btn--s" href={href('settings', 'account')}>{t.toSettings}</a>}>{t.linkNeedsAccount}</Notice>}
     {match.ref ? <Labels value={match.ref} username={username ?? null} onChange={(ref) => set({ ref }, 'ref')} /> : <p className="field__hint">{t.anyLinkHint}</p>}
     {channel === 'instagram' && <p className="field__hint">{t.linkApp}</p>}
   </>

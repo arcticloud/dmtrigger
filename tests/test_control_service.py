@@ -24,6 +24,7 @@ import pytest
 
 from conftest import comment_env, dm_env, postback_env
 from dmtrigger import admin, ai_answers, api_contacts, cli, knowledge
+from dmtrigger.api_tokens import create_token
 from dmtrigger.config import Control, load_account
 from dmtrigger.store import Store
 
@@ -443,6 +444,30 @@ def test_account_configs_in_the_repository_load(path, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
+def test_the_running_service_makes_keys_for_chosen_accounts(tmp_path, monkeypatch):
+    write, shared = _write_fixture, []
+
+    def with_a_list(*args, **kwargs):
+        paths = write(*args, **kwargs)
+        text = paths.account_path.read_text(encoding="utf-8")
+        paths.account_path.write_text(
+            'panel_url = "https://bot.example.com/shop"\n' + text
+            + '\n[panel]\naccounts = [{name = "TG", url = "https://bot.example.com/tg"}]\n', encoding="utf-8")
+        store = Store(paths.state_dir / "dmtrigger.db")
+        shared.append(create_token(store, "shared", ["admin"], now=time.time(), shared=True)["token"])
+        store.close()
+        return paths
+
+    monkeypatch.setitem(globals(), "_write_fixture", with_a_list)
+    with _running_service(tmp_path, monkeypatch) as fx:
+        body = {"name": "x", "scopes": ["read"], "shared": True, "accounts": ["https://bot.example.com/tg"]}
+        status, _, data = _request(fx.control_port, "POST", "/api/v1/tokens", body=json.dumps(body).encode(),
+                                   headers={"Authorization": "Bearer " + shared[0], "Content-Type": "application/json"})
+        assert status == 201, data
+        assert _json_body(data)["data"]["record"]["accounts"] == ["https://bot.example.com/tg",
+                                                                   "https://bot.example.com/shop"]
+
+
 def test_control_service_loopback_health_auth_routes_spa_and_webhook_isolation(tmp_path, monkeypatch):
     with _running_service(tmp_path, monkeypatch) as fx:
         admin_headers = {"Authorization": "Bearer " + fx.admin_token}
@@ -809,6 +834,8 @@ def test_publish_and_reply_through_the_running_service(tmp_path, monkeypatch, bu
         assert receipts[0]["meta"] == {}
         assert api("GET", f"/events?after={receipts[0]['id']}&type=external_event") == []
 
+        # publication refuses a write to a missing field, so this one disappears only after it
+        api("POST", "/fields", 201, payload={"key": "undefined_field", "name": "Short lived", "type": "text"})
         api("POST", "/flows", 201, payload={
             "schema": 1, "id": "rollback", "name": "Rollback", "entry": "start",
             "triggers": [{"id": "rollback", "type": "external_event", "match": {"name": "rollback"}}],
@@ -819,6 +846,7 @@ def test_publish_and_reply_through_the_running_service(tmp_path, monkeypatch, bu
                       ]}, "end": {"type": "end"}},
         })
         api("POST", "/flows/rollback/publish", 201)
+        api("DELETE", "/fields/undefined_field")
         api("POST", "/events", 202, payload={**event, "id": "fixture-rollback", "name": "rollback"})
         deadline = time.monotonic() + 20
         while not api("GET", "/runs?flow_id=rollback&state=failed"):

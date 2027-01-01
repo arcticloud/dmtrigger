@@ -1,9 +1,11 @@
 openapi: 3.0.3
 info:
   title: dmtrigger Instagram control API
-  version: 1.0.0
-  description: Single-account API. Field validation and lifecycle semantics are specified
-    in the FlowSpec and MVP contract. All timestamps are Unix seconds.
+  version: 1.1.0
+  description: Single-account API. Field validation and lifecycle semantics are specified in the FlowSpec and MVP
+    contract. All timestamps are Unix seconds. `x-required-scope` names the level a key needs for an operation (of
+    `read`, `operator`, `write` and `admin` each includes the ones before it), and the key of an AI agent (scope
+    `draft`), which has no level, may call only the operations marked `x-agent`.
 security:
 - bearerAuth: []
 paths:
@@ -80,9 +82,11 @@ paths:
   /api/v1/flows:
     get:
       operationId: listFlows
-      description: Keys below `write` see of an `http_request` only its method and the scheme and host of its url, and no
-        variable that nothing else in the flow reads.
+      description: Keys below `write` see of an `http_request` only its method and the scheme and host of its url, and
+        no variable that nothing else in the flow reads. A key of an AI agent sees even less of a request and no
+        `value` in a condition that names a person, a post or an ad.
       x-required-scope: read
+      x-agent: true
       responses:
         '200':
           description: Success
@@ -130,8 +134,11 @@ paths:
           default: 0
     post:
       operationId: createFlow
-      description: Stores a draft. It may be unfinished, see `issues` in the answer; a broken document is refused with 422.
+      description: Stores a draft. It may be unfinished, see `issues` in the answer; a broken document is refused with
+        422. From a key of an AI agent a document with an `http_request` or with other data hidden from agents is
+        refused with 422 `person_only`.
       x-required-scope: write
+      x-agent: true
       responses:
         '201':
           description: Success
@@ -170,6 +177,7 @@ paths:
       operationId: listFlowTemplates
       description: Ready flows to choose from. `spec` is a short preview with one greeting.
       x-required-scope: read
+      x-agent: true
       parameters:
       - name: lang
         in: query
@@ -230,6 +238,7 @@ paths:
         Fills in a ready flow and returns it with 20 different greetings and 12 replies under the comment. Nothing is
         saved. Create the `tags` and `fields` first, then send `spec` to `POST /api/v1/flows`.
       x-required-scope: read
+      x-agent: true
       parameters:
       - name: template_id
         in: path
@@ -287,9 +296,11 @@ paths:
   /api/v1/flows/{flow_id}:
     get:
       operationId: getFlow
-      description: Keys below `write` see of an `http_request` only its method and the scheme and host of its url, and no
-        variable that nothing else in the flow reads.
+      description: Keys below `write` see of an `http_request` only its method and the scheme and host of its url, and
+        no variable that nothing else in the flow reads. A key of an AI agent sees even less of a request and no
+        `value` in a condition that names a person, a post or an ad.
       x-required-scope: read
+      x-agent: true
       responses:
         '200':
           description: Success
@@ -325,9 +336,12 @@ paths:
           type: string
     put:
       operationId: updateFlow
-      description: Replaces the draft. It may be unfinished, see `issues` in the answer; a broken document is refused with
-        422. With `If-Match` the answer is 409 `conflict` when the draft has changed since that revision.
+      description: Replaces the draft. It may be unfinished, see `issues` in the answer; a broken document is refused
+        with 422. With `If-Match` the answer is 409 `conflict` when the draft has changed since that revision. A key
+        of an AI agent has to send it, otherwise the answer is 428 `revision_required`, and gets 422 `person_only`
+        when the stored draft or the new one holds data hidden from agents.
       x-required-scope: write
+      x-agent: true
       responses:
         '200':
           description: Success
@@ -353,6 +367,8 @@ paths:
           $ref: '#/components/responses/Error'
         '422':
           $ref: '#/components/responses/Error'
+        '428':
+          $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
       parameters:
@@ -364,7 +380,8 @@ paths:
       - in: header
         name: If-Match
         required: false
-        description: The `revision` this change was based on. Without it the draft is replaced whatever it is now.
+        description: The `revision` this change was based on. Without it or with `*` the draft is replaced whatever it
+          is now; a key of an AI agent has to send it.
         schema:
           type: string
       requestBody:
@@ -419,6 +436,7 @@ paths:
       operationId: flowStats
       description: Totals of one flow and the same numbers per node for a period.
       x-required-scope: read
+      x-agent: true
       responses:
         '200':
           description: Success
@@ -536,9 +554,11 @@ paths:
   /api/v1/flows/{flow_id}/versions:
     get:
       operationId: listVersions
-      description: Keys below `write` see of an `http_request` only its method and the scheme and host of its url, and no
-        variable that nothing else in the flow reads.
+      description: Keys below `write` see of an `http_request` only its method and the scheme and host of its url, and
+        no variable that nothing else in the flow reads. A key of an AI agent sees even less of a request and no
+        `value` in a condition that names a person, a post or an ad.
       x-required-scope: read
+      x-agent: true
       responses:
         '200':
           description: Success
@@ -574,10 +594,113 @@ paths:
         required: true
         schema:
           type: string
+  /api/v1/flows/{flow_id}/review:
+    get:
+      operationId: reviewFlow
+      description: What publishing the draft would change, to be looked at before it. Both documents are cleaned as in
+        the other answers for this key, and everything here is made from the cleaned copies. Errors are 404
+        `not_found` and 422 `invalid_flow`.
+      x-required-scope: read
+      x-agent: true
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/FlowReview'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: flow_id
+        required: true
+        schema:
+          type: string
+  /api/v1/flows/{flow_id}/check:
+    get:
+      operationId: checkFlow
+      description: Findings about the draft, errors first. An unfinished draft gets only its blocking issues, as
+        errors with the rule `unfinished`. With `If-Match` the answer is about that revision only, and is 409
+        `conflict` when the draft is another one. Errors are 404 `not_found` and 422 `invalid_flow`.
+      x-required-scope: read
+      x-agent: true
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/FlowFinding'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: flow_id
+        required: true
+        schema:
+          type: string
+      - in: query
+        name: lang
+        required: false
+        schema:
+          type: string
+          enum:
+          - en
+          - ru
+          default: en
+      - in: header
+        name: If-Match
+        required: false
+        description: The `revision` the findings are asked about. `*` is the same as no header.
+        schema:
+          type: string
   /api/v1/flows/{flow_id}/publish:
     post:
       operationId: publishFlow
-      description: Makes the draft the active version. An unfinished draft is refused with 422 and the full list of problems.
+      description: Makes the draft the active version. An unfinished draft is refused with 422 and the full list of
+        problems. With `If-Match` another revision is refused with 409 `conflict`. Without it a draft that an AI agent
+        prepared is refused with 428 `review_required`.
       x-required-scope: write
       responses:
         '201':
@@ -604,12 +727,20 @@ paths:
           $ref: '#/components/responses/Error'
         '422':
           $ref: '#/components/responses/Error'
+        '428':
+          $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
       parameters:
       - in: path
         name: flow_id
         required: true
+        schema:
+          type: string
+      - in: header
+        name: If-Match
+        required: false
+        description: The `revision` that was looked at. `*` is the same as no header.
         schema:
           type: string
   /api/v1/flows/{flow_id}/stop:
@@ -654,7 +785,9 @@ paths:
   /api/v1/flows/{flow_id}/simulate:
     post:
       operationId: simulateFlow
+      description: A key of an AI agent gets 422 `person_only` for a draft that holds data hidden from agents.
       x-required-scope: read
+      x-agent: true
       responses:
         '200':
           description: Success
@@ -742,6 +875,125 @@ paths:
           type: integer
           minimum: 1
   /api/v1/flows/import:
+    get:
+      operationId: getFlowImport
+      description: The flow with the id `import`, which only an earlier version could make. It answers like
+        `/api/v1/flows/{flow_id}` does.
+      x-required-scope: read
+      x-agent: true
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Flow'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      operationId: updateFlowImport
+      description: Replaces the draft. It may be unfinished, see `issues` in the answer; a broken document is refused
+        with 422. With `If-Match` the answer is 409 `conflict` when the draft has changed since that revision. A key
+        of an AI agent has to send it, otherwise the answer is 428 `revision_required`, and gets 422 `person_only`
+        when the stored draft or the new one holds data hidden from agents.
+      x-required-scope: write
+      x-agent: true
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Flow'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '428':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: header
+        name: If-Match
+        required: false
+        description: The `revision` this change was based on. Without it or with `*` the draft is replaced whatever it
+          is now; a key of an AI agent has to send it.
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FlowSpec'
+    delete:
+      operationId: deleteFlowImport
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      deleted:
+                        type: boolean
+                    required:
+                    - deleted
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
     post:
       operationId: importFlow
       description: Makes a new draft with a new id from a file. It never publishes or replaces anything and creates no tags or
@@ -790,9 +1042,129 @@ paths:
             schema:
               $ref: '#/components/schemas/FlowFile'
   /api/v1/flows/simulate:
+    get:
+      operationId: getFlowSimulate
+      description: The flow with the id `simulate`, which only an earlier version could make. It answers like
+        `/api/v1/flows/{flow_id}` does.
+      x-required-scope: read
+      x-agent: true
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Flow'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      operationId: updateFlowSimulate
+      description: Replaces the draft. It may be unfinished, see `issues` in the answer; a broken document is refused
+        with 422. With `If-Match` the answer is 409 `conflict` when the draft has changed since that revision. A key
+        of an AI agent has to send it, otherwise the answer is 428 `revision_required`, and gets 422 `person_only`
+        when the stored draft or the new one holds data hidden from agents.
+      x-required-scope: write
+      x-agent: true
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Flow'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '428':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: header
+        name: If-Match
+        required: false
+        description: The `revision` this change was based on. Without it or with `*` the draft is replaced whatever it
+          is now; a key of an AI agent has to send it.
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FlowSpec'
+    delete:
+      operationId: deleteFlowSimulate
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      deleted:
+                        type: boolean
+                    required:
+                    - deleted
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
     post:
       operationId: simulateDraft
       x-required-scope: read
+      x-agent: true
       responses:
         '200':
           description: Success
@@ -833,6 +1205,302 @@ paths:
                   $ref: '#/components/schemas/SimulationInput'
               required:
               - spec
+  /api/v1/words:
+    get:
+      operationId: listWords
+      description: Every published code word and every draft of a new one, by key. Instagram accounts only, elsewhere
+        the answer is 404.
+      x-required-scope: read
+      x-agent: true
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/WordSummary'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/words/{key}:
+    get:
+      operationId: getWord
+      description: A code word with its published spec and its draft. Instagram accounts only, elsewhere the answer is
+        404.
+      x-required-scope: read
+      x-agent: true
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Word'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: key
+        required: true
+        schema:
+          type: string
+  /api/v1/words/{key}/draft:
+    put:
+      operationId: saveWordDraft
+      description: Stores a draft, which changes nothing until it is published. It may be unfinished, see
+        `draft.issues`. `revision` is that of the stored draft, null when there is none, otherwise the answer is 409
+        `conflict`. When the draft is new, `live` is the revision of the published word, null for a new word,
+        otherwise the answer is 409 `word_changed`. Later saves ignore `live`. A body of another shape is 422
+        `invalid_word`. Instagram accounts only, elsewhere the answer is 404.
+      x-required-scope: write
+      x-agent: true
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Word'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: key
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                spec:
+                  $ref: '#/components/schemas/WordDraftSpec'
+                revision:
+                  type: string
+                  nullable: true
+                live:
+                  type: string
+                  nullable: true
+              required:
+              - spec
+              - revision
+              - live
+    delete:
+      operationId: deleteWordDraft
+      description: Discards the draft; a published word stays as it is. The request has no body. `If-Match` names the
+        revision of the draft that was read; without it the answer is 428 `revision_required`, for another revision
+        409 `conflict`. Errors are also 404 `not_found` and 422 `invalid_word`. Instagram accounts only, elsewhere the
+        answer is 404.
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      deleted:
+                        type: boolean
+                    required:
+                    - deleted
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '428':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: key
+        required: true
+        schema:
+          type: string
+      - in: header
+        name: If-Match
+        required: true
+        description: The `draft.revision` that was read, bare or quoted like an ETag. `*` is refused like no header,
+          with 428 `revision_required`. Sent twice it is 422 `invalid_word`.
+        schema:
+          type: string
+  /api/v1/words/{key}/publish:
+    post:
+      operationId: publishWord
+      description: Makes the draft with this `revision` the published word. A replaced word stays on or off, a new one
+        is on. Errors are 404 `not_found`, 409 `conflict` (another draft revision), 409 `word_changed` (the word
+        changed since the draft was started) and 422 `invalid_word` with `details`. Instagram accounts only, elsewhere
+        the answer is 404.
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/Word'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: key
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                revision:
+                  type: string
+              required:
+              - revision
+  /api/v1/words/{key}/active:
+    post:
+      operationId: switchWord
+      description: Switches a published word on or off. A key without one is 404 `not_found`. Instagram accounts only,
+        elsewhere the answer is 404.
+      x-required-scope: write
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    $ref: '#/components/schemas/WordSummary'
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: key
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                active:
+                  type: boolean
+              required:
+              - active
   /api/v1/media:
     get:
       operationId: listMedia
@@ -1194,6 +1862,93 @@ paths:
         schema:
           type: boolean
           default: false
+  /api/v1/contacts/{contact_id}/photo:
+    get:
+      operationId: getContactPhoto
+      description: The photo of a person who wrote, asked from Instagram when it is first looked at and kept in memory
+        for a day. Other messengers and people Instagram does not show answer null. 503 `busy` means try again.
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      photo:
+                        type: string
+                        nullable: true
+                        description: The picture as a `data:` address, or null when there is none.
+                      named:
+                        type: boolean
+                        description: The username was learned or has changed, so a list shown before is out of date.
+                    required:
+                    - photo
+                    - named
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: path
+        name: contact_id
+        required: true
+        schema:
+          type: string
+  /api/v1/account/photo:
+    get:
+      operationId: getAccountPhoto
+      description: The photo of the connected Instagram account, kept in memory for a day.
+      x-required-scope: read
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      photo:
+                        type: string
+                        nullable: true
+                        description: The picture as a `data:` address, or null when there is none.
+                    required:
+                    - photo
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
   /api/v1/contacts/{contact_id}/tags:
     post:
       operationId: addContactTag
@@ -1988,9 +2743,9 @@ paths:
                     enum:
                     - true
                   data:
-                    nullable: true
-                    allOf:
+                    oneOf:
                     - $ref: '#/components/schemas/Hours'
+                    - $ref: '#/components/schemas/NullValue'
                 required:
                 - ok
                 - data
@@ -2076,6 +2831,7 @@ paths:
     get:
       operationId: listTags
       x-required-scope: read
+      x-agent: true
       responses:
         '200':
           description: Success
@@ -2124,6 +2880,7 @@ paths:
     post:
       operationId: createTag
       x-required-scope: write
+      x-agent: true
       responses:
         '201':
           description: Success
@@ -2245,6 +3002,7 @@ paths:
     get:
       operationId: listFields
       x-required-scope: read
+      x-agent: true
       responses:
         '200':
           description: Success
@@ -2293,6 +3051,7 @@ paths:
     post:
       operationId: createField
       x-required-scope: write
+      x-agent: true
       responses:
         '201':
           description: Success
@@ -4612,13 +5371,24 @@ paths:
                     - operator
                     - write
                     - admin
+                    - draft
+                  description: Levels, or exactly `draft` for the key of an AI agent. A mixture is 422 `invalid_token`.
                 shared:
                   type: boolean
                   default: false
                   description: The key also opens the other accounts of `[panel] accounts`. Only such a key creates
-                    another one, otherwise the answer is 403 `not_shared`; the first one comes from
-                    `dmtrigger token create NAME --scope admin --shared` on the server. A key that came from another account
-                    cannot create keys, the answer is 403 `session_key`.
+                    another one, otherwise the answer is 403 `not_shared`; the first one comes from `dmtrigger token create
+                    NAME --scope admin --shared` on the server. A key that came from another account cannot create
+                    keys, the answer is 403 `session_key`. A key that is limited to accounts has to name `accounts`
+                    for a shared key, and only its own ones, otherwise the answer is 403 `not_shared`.
+                accounts:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items:
+                    type: string
+                  description: Only with `shared`. The new key works in these addresses of `[panel] accounts` and in
+                    this account. An unknown address is 422 `invalid_token`.
               required:
               - name
               - scopes
@@ -4626,8 +5396,10 @@ paths:
     get:
       operationId: listAccounts
       description: This account and the panels of the other accounts of the same owner, as `[panel] accounts` in
-        account.toml lists them. Without the list only the current account is returned.
+        account.toml lists them. Without the list only the current account is returned. A key that is limited to
+        accounts sees only those; the account a sign-in came from is always listed.
       x-required-scope: read
+      x-agent: true
       responses:
         '200':
           description: Success
@@ -4646,6 +5418,9 @@ paths:
                       current:
                         type: object
                         properties:
+                          id:
+                            type: string
+                            description: The panel address without the scheme, `local` without one.
                           name:
                             type: string
                           url:
@@ -4657,6 +5432,7 @@ paths:
                             type: string
                             description: Name of the messenger.
                         required:
+                        - id
                         - name
                         - url
                         - channel
@@ -4666,11 +5442,14 @@ paths:
                         items:
                           type: object
                           properties:
+                            id:
+                              type: string
                             name:
                               type: string
                             url:
                               type: string
                           required:
+                          - id
                           - name
                           - url
                       can_share:
@@ -4679,16 +5458,45 @@ paths:
                       shared:
                         type: boolean
                         description: The key of this request can get a ticket for the other accounts.
+                      limited:
+                        type: boolean
+                        description: The key of this request works only in chosen accounts.
                       signed_in_from:
                         type: string
                         nullable: true
-                        description: Name of the account where this sign-in began; such a key creates no keys.
+                        description: Name of the account where this sign-in began, `profile` for one from the profile;
+                          such a key creates no keys.
+                      can_add:
+                        type: boolean
+                        description: This key may ask for another account (`add_accounts` in `[panel]` of account.toml).
+                          False for a sign-in from the profile, where accounts are asked for.
+                      wanted:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            username:
+                              type: string
+                            at:
+                              type: number
+                          required:
+                          - username
+                          - at
+                      profile:
+                        type: string
+                        nullable: true
+                        description: The address where people sign in with an e-mail (`profile` in `[panel]` of
+                          account.toml), null without one.
                     required:
                     - current
                     - accounts
                     - can_share
                     - shared
+                    - limited
                     - signed_in_from
+                    - can_add
+                    - wanted
+                    - profile
                 required:
                 - ok
                 - data
@@ -4698,12 +5506,167 @@ paths:
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
+  /api/v1/accounts/door:
+    get:
+      operationId: profileAddress
+      description: Where the sign-in form sends a person who has no key, the profile of `[panel] profile`. It needs no key.
+        Null without a profile, and without panel_secret or panel_url, because nobody could come in from there.
+      security: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      profile:
+                        type: string
+                        nullable: true
+                    required:
+                    - profile
+                required:
+                - ok
+                - data
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/accounts/wanted:
+    post:
+      operationId: askForAccount
+      description: Ask for another Instagram account in this panel. Somebody with access to the server sets it up,
+        then it is in the list of accounts. Errors are 403 `not_allowed`, 409 `already_here` or `too_many`, 422
+        `invalid_username`.
+      x-required-scope: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                username:
+                  type: string
+              required:
+              - username
+              additionalProperties: false
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      wanted:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            username:
+                              type: string
+                            at:
+                              type: number
+                          required:
+                          - username
+                          - at
+                    required:
+                    - wanted
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/accounts/wanted/cancel:
+    post:
+      operationId: cancelAccount
+      description: Take such a request back.
+      x-required-scope: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                username:
+                  type: string
+              required:
+              - username
+              additionalProperties: false
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      wanted:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            username:
+                              type: string
+                            at:
+                              type: number
+                          required:
+                          - username
+                          - at
+                    required:
+                    - wanted
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
   /api/v1/accounts/ticket:
     post:
       operationId: createAccountTicket
-      description: A ticket for the panel of another account, valid once and for 60 seconds. Pass it on in the fragment of
-        the address, never in the query. Errors are 403 `not_shared`, 409 `no_panel_secret` and 422 `unknown_account`.
+      description: A ticket for the panel of another account, valid once and for 60 seconds. Pass it on in the
+        fragment of the address, never in the query. Errors are 403 `not_shared`, 409 `no_panel_secret` and 422
+        `unknown_account`, which is also the answer for an account outside the list of a limited key.
       x-required-scope: read
+      x-agent: true
       responses:
         '200':
           description: Success
@@ -4845,12 +5808,153 @@ paths:
                   type: string
               required:
               - notice
+  /api/v1/accounts/face:
+    post:
+      operationId: accountPhotoForAnotherPanel
+      description: Another account asks for the photo of this one. It comes from server to server and needs no key, because
+        `notice` is signed with `panel_secret`. A bad one gets 403 `notice_refused`.
+      security: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      photo:
+                        type: string
+                        nullable: true
+                        description: The picture as a `data:` address, null when there is none.
+                    required:
+                    - photo
+                required:
+                - ok
+                - data
+        '403':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                notice:
+                  type: string
+              required:
+              - notice
+  /api/v1/accounts/key:
+    post:
+      operationId: findAccountOfKey
+      description: The sign-in form of one account sends a key that is not its own. The other accounts of `[panel] accounts`
+        are asked, and the one that gave the key out for all accounts writes a ticket for `/accounts/enter`. 403
+        `unknown_key` when nobody knows it, 503 when nobody knows it and somebody did not answer.
+      security: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      ticket:
+                        type: string
+                      from:
+                        type: string
+                        description: The address of the account that knows the key.
+                    required:
+                    - ticket
+                    - from
+                required:
+                - ok
+                - data
+        '403':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                key:
+                  type: string
+              required:
+              - key
+  /api/v1/accounts/photo:
+    get:
+      operationId: otherAccountPhoto
+      description: The photo of another account of the list, by the address of its panel. 422 `unknown_account` for an
+        address that this key does not know of, 503 when the other panel does not answer.
+      x-required-scope: read
+      parameters:
+      - name: url
+        in: query
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      photo:
+                        type: string
+                        nullable: true
+                        description: The picture as a `data:` address, null when there is none.
+                    required:
+                    - photo
+                required:
+                - ok
+                - data
+        '422':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
   /api/v1/me:
     get:
       operationId: whoAmI
       description: Name and role of the key that makes the request. The role follows the strongest scope of the key,
-        read is viewer, operator is operator, write is editor and admin is owner.
+        read is viewer, operator is operator, write is editor and admin is owner. The key of an AI agent (scope
+        `draft`) is agent.
       x-required-scope: read
+      x-agent: true
       responses:
         '200':
           description: Success
@@ -4875,6 +5979,7 @@ paths:
                         - operator
                         - editor
                         - owner
+                        - agent
                     required:
                     - name
                     - role
@@ -4948,6 +6053,63 @@ paths:
         required: true
         schema:
           type: integer
+  /api/v1/audit:
+    get:
+      operationId: listAudit
+      description: The journal of successful changes, newest first. A repeat of the same change by the same key within
+        ten minutes raises the row. It never holds contacts, texts or message ids.
+      x-required-scope: admin
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                    - true
+                  data:
+                    type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/AuditEntry'
+                      more:
+                        type: boolean
+                    required:
+                    - items
+                    - more
+                required:
+                - ok
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
+      - in: query
+        name: before
+        required: false
+        description: The `id` of a row; only older rows are returned.
+        schema:
+          type: integer
+          minimum: 1
   /api/v1/messaging-profile:
     get:
       operationId: getMessagingProfile
@@ -5434,6 +6596,7 @@ paths:
     get:
       operationId: getChannel
       x-required-scope: read
+      x-agent: true
       description: The messenger this server works with and what it can do.
       responses:
         '200':
@@ -6483,6 +7646,77 @@ paths:
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
+  /api/v1/mcp:
+    post:
+      operationId: mcp
+      description: The Model Context Protocol over HTTP (Streamable HTTP without a session), one JSON-RPC message per
+        request. The server calls its own API with the `Authorization` of the request, so a key can do here what it can
+        do there. A tool that has not finished after 8 seconds ends with a tool error. An `Origin` header other than
+        the origin of `panel_url` (without `panel_url`, other than one of this computer) is refused with 403. At most 8
+        requests run at once. `GET` is answered with 405.
+      x-required-scope: read
+      x-agent: true
+      responses:
+        '200':
+          description: The bare JSON-RPC answer, without the `ok` and `data` envelope. An internal failure is the
+            error -32603.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '202':
+          description: A notification or a response was taken; no body.
+        '400':
+          description: A JSON-RPC error without an id for a body that is not JSON (-32700) or not a message (-32600);
+            the usual error for a list (batches are not supported) and for an unknown `MCP-Protocol-Version`.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '406':
+          description: The `Accept` header leaves out `application/json`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Too many requests at once.
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                jsonrpc:
+                  type: string
+                  enum:
+                  - '2.0'
+                id:
+                  description: A string or a number; absent in a notification.
+                method:
+                  type: string
+                params:
+                  type: object
+                  additionalProperties: true
+              required:
+              - jsonrpc
 components:
   securitySchemes:
     bearerAuth:
@@ -6621,31 +7855,7 @@ components:
         triggers:
           type: array
           items:
-            type: object
-            properties:
-              id:
-                type: string
-              type:
-                type: string
-                enum:
-                - comment_keyword
-                - dm_keyword
-                - postback
-                - welcome
-                - default_reply
-                - story_reply
-                - story_mention
-                - external_event
-                - tag_added
-                - field_changed
-                - live_comment
-                - ref_link
-                - ad_click
-              match:
-                $ref: '#/components/schemas/TriggerMatch'
-            required:
-            - id
-            - type
+            $ref: '#/components/schemas/Trigger'
         nodes:
           type: object
           additionalProperties:
@@ -6657,6 +7867,452 @@ components:
       - entry
       - triggers
       - nodes
+    Trigger:
+          type: object
+          properties:
+            id:
+              type: string
+            type:
+              type: string
+              enum:
+              - comment_keyword
+              - dm_keyword
+              - postback
+              - welcome
+              - default_reply
+              - story_reply
+              - story_mention
+              - external_event
+              - tag_added
+              - field_changed
+              - live_comment
+              - ref_link
+              - ad_click
+            match:
+              $ref: '#/components/schemas/TriggerMatch'
+          required:
+          - id
+          - type
+    NullValue:
+      description: Only null. In a `oneOf` beside a schema it lets the value be null.
+      type: object
+      nullable: true
+      enum:
+      - null
+    AgentMark:
+      description: The AI agent that prepared a draft, by the name of its key, and when it saved it.
+      type: object
+      properties:
+        name:
+          type: string
+        at:
+          type: number
+      required:
+      - name
+      - at
+    FlowReview:
+      type: object
+      properties:
+        revision:
+          type: string
+          description: Revision of the stored draft, for `If-Match`.
+        agent:
+          oneOf:
+          - $ref: '#/components/schemas/AgentMark'
+          - $ref: '#/components/schemas/NullValue'
+        live_version:
+          type: integer
+          nullable: true
+        same:
+          type: boolean
+          description: The draft equals the live version.
+        hidden_changes:
+          type: boolean
+          description: A part this key does not see differs, and what it sees is equal. Places on the canvas do not count.
+        triggers:
+          type: object
+          properties:
+            before:
+              description: Empty without a live version.
+              type: array
+              items:
+                $ref: '#/components/schemas/Trigger'
+            after:
+              type: array
+              items:
+                $ref: '#/components/schemas/Trigger'
+          required:
+          - before
+          - after
+        steps:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              change:
+                type: string
+                enum:
+                - added
+                - removed
+                - changed
+              before:
+                oneOf:
+                - $ref: '#/components/schemas/FlowNode'
+                - $ref: '#/components/schemas/NullValue'
+              after:
+                oneOf:
+                - $ref: '#/components/schemas/FlowNode'
+                - $ref: '#/components/schemas/NullValue'
+            required:
+            - id
+            - change
+            - before
+            - after
+        settings:
+          description: Everything of the two documents except `id`, `triggers` and `nodes`.
+          type: object
+          properties:
+            before:
+              type: object
+              nullable: true
+              additionalProperties: true
+            after:
+              type: object
+              additionalProperties: true
+          required:
+          - before
+          - after
+        summary:
+          type: object
+          properties:
+            words_added:
+              type: array
+              items:
+                type: string
+            words_removed:
+              type: array
+              items:
+                type: string
+            links_added:
+              type: array
+              items:
+                type: string
+            links_removed:
+              type: array
+              items:
+                type: string
+            request_hosts:
+              type: array
+              items:
+                type: string
+            actions:
+              description: Kinds of actions in added and changed steps.
+              type: array
+              items:
+                type: string
+          required:
+          - words_added
+          - words_removed
+          - links_added
+          - links_removed
+          - request_hosts
+          - actions
+        taken_words:
+          description: Trigger words that a live code word already answers.
+          type: array
+          items:
+            type: object
+            properties:
+              word:
+                type: string
+              by:
+                type: string
+                description: Key of the code word.
+            required:
+            - word
+            - by
+      required:
+      - revision
+      - agent
+      - live_version
+      - same
+      - hidden_changes
+      - triggers
+      - steps
+      - settings
+      - summary
+      - taken_words
+    FlowFinding:
+      type: object
+      properties:
+        level:
+          type: string
+          enum:
+          - error
+          - warn
+          - tip
+        rule:
+          type: string
+        text:
+          type: string
+      required:
+      - level
+      - rule
+      - text
+    WordSpec:
+      description: A published code word. `profile` is absent for `strict`.
+      type: object
+      properties:
+        key:
+          type: string
+        aliases:
+          type: array
+          items:
+            type: string
+        greetings:
+          type: array
+          items:
+            type: string
+        greeting_button:
+          type: string
+        not_subscribed:
+          type: string
+        recheck_button:
+          type: string
+        material:
+          type: string
+        material_buttons:
+          type: array
+          items:
+            type: object
+            properties:
+              title:
+                type: string
+              url:
+                type: string
+            required:
+            - title
+            - url
+        comment_replies:
+          type: array
+          items:
+            type: string
+        media_ids:
+          type: array
+          items:
+            type: string
+        profile:
+          type: string
+          enum:
+          - relaxed
+      required:
+      - key
+      - aliases
+      - greetings
+      - greeting_button
+      - not_subscribed
+      - recheck_button
+      - material
+      - material_buttons
+      - comment_replies
+      - media_ids
+    WordDraftSpec:
+      description: A draft may be unfinished. It may hold only the keys of `WordSpec`, with values that are checked
+        for publishing only. `key` equals the key in the address.
+      type: object
+      properties:
+        key:
+          type: string
+      required:
+      - key
+      additionalProperties: true
+    WordCard:
+      description: What a list shows, from the published word, or from the draft where nothing is published.
+      type: object
+      properties:
+        key:
+          type: string
+        active:
+          type: boolean
+          nullable: true
+          description: Null for a word that only has a draft.
+        live:
+          type: boolean
+          description: The word is published.
+        words:
+          type: array
+          items:
+            type: string
+        media_ids:
+          type: array
+          items:
+            type: string
+        greeting:
+          type: string
+          description: The first greeting, empty without one.
+        button:
+          type: string
+          description: Title of the greeting button.
+        links:
+          type: array
+          items:
+            type: string
+        revision:
+          type: string
+          nullable: true
+          description: Revision of the published word.
+        created_at:
+          type: number
+        updated_at:
+          type: number
+        results:
+          type: object
+          properties:
+            started:
+              type: integer
+            delivered:
+              type: integer
+          required:
+          - started
+          - delivered
+      required:
+      - key
+      - active
+      - live
+      - words
+      - media_ids
+      - greeting
+      - button
+      - links
+      - revision
+      - created_at
+      - updated_at
+      - results
+    WordDraft:
+      type: object
+      properties:
+        revision:
+          type: string
+        agent:
+          oneOf:
+          - $ref: '#/components/schemas/AgentMark'
+          - $ref: '#/components/schemas/NullValue'
+        updated_at:
+          type: number
+      required:
+      - revision
+      - agent
+      - updated_at
+    WordSummary:
+      allOf:
+      - $ref: '#/components/schemas/WordCard'
+      - type: object
+        properties:
+          draft:
+            oneOf:
+            - allOf:
+              - $ref: '#/components/schemas/WordDraft'
+              - type: object
+                properties:
+                  issues:
+                    type: integer
+                    description: How many things keep it from publishing.
+                required:
+                - issues
+            - $ref: '#/components/schemas/NullValue'
+        required:
+        - draft
+    Word:
+      allOf:
+      - $ref: '#/components/schemas/WordCard'
+      - type: object
+        properties:
+          spec:
+            oneOf:
+            - $ref: '#/components/schemas/WordSpec'
+            - $ref: '#/components/schemas/NullValue'
+          draft:
+            oneOf:
+            - allOf:
+              - $ref: '#/components/schemas/WordDraft'
+              - type: object
+                properties:
+                  issues:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        path:
+                          type: string
+                        message:
+                          type: string
+                      required:
+                      - path
+                      - message
+                  spec:
+                    $ref: '#/components/schemas/WordDraftSpec'
+                  base:
+                    type: string
+                    nullable: true
+                    description: Revision of the published word the draft was started from.
+                  outdated:
+                    type: boolean
+                    description: The published word changed since then.
+                required:
+                - issues
+                - spec
+                - base
+                - outdated
+            - $ref: '#/components/schemas/NullValue'
+        required:
+        - spec
+        - draft
+    AuditEntry:
+      type: object
+      properties:
+        id:
+          type: integer
+        at:
+          type: number
+          description: The latest repeat.
+        first_at:
+          type: number
+        times:
+          type: integer
+        name:
+          type: string
+          description: Name of the key, `server` for the admin socket.
+        role:
+          type: string
+          enum:
+          - viewer
+          - operator
+          - editor
+          - owner
+          - agent
+          - server
+        issuer:
+          type: string
+          nullable: true
+        action:
+          type: string
+          description: Such as `flow.publish`, `word.save` or `key.create`.
+        object:
+          type: string
+          nullable: true
+          description: Id of the flow, code word or key; null for everything else.
+      required:
+      - id
+      - at
+      - first_at
+      - times
+      - name
+      - role
+      - issuer
+      - action
+      - object
     Flow:
       type: object
       properties:
@@ -6684,6 +8340,12 @@ components:
           type: integer
           nullable: true
           description: Null before the first publication and after a stop.
+        agent:
+          description: Set while a draft of an AI agent waits for a person; null again after publishing, and when a
+            person saves the draft back to what is live.
+          oneOf:
+          - $ref: '#/components/schemas/AgentMark'
+          - $ref: '#/components/schemas/NullValue'
         created_at:
           type: number
         updated_at:
@@ -6722,6 +8384,7 @@ components:
       - created_at
       - updated_at
       - next_media
+      - agent
     Media:
       type: object
       properties:
@@ -6879,8 +8542,14 @@ components:
             description: The last 7 days.
             allOf:
             - $ref: '#/components/schemas/FlowTotals'
+          live_triggers:
+            type: array
+            description: The `triggers` of the published version, cleaned like `draft`. Empty when nothing is published.
+            items:
+              type: object
         required:
         - stats
+        - live_triggers
     FlowStats:
       allOf:
       - $ref: '#/components/schemas/FlowTotals'
@@ -8149,6 +9818,8 @@ components:
             - operator
             - write
             - admin
+            - draft
+          description: The key of an AI agent has exactly `draft`.
         created_at:
           type: number
         last_used_at:
@@ -8168,11 +9839,18 @@ components:
           type: string
           nullable: true
           description: Short name of the account whose shared key opened this one.
+        accounts:
+          type: array
+          nullable: true
+          items:
+            type: string
+          description: Panel addresses the key is limited to, null for all.
       required:
       - id
       - name
       - scopes
       - created_at
+      - accounts
     MessagingProfileInput:
       type: object
       properties:
@@ -8741,6 +10419,31 @@ components:
             privacy_url:
               type: string
               nullable: true
+        delivery:
+          type: object
+          readOnly: true
+          description: >-
+            What this account sends a person who pressed the button of the first message of a code word, as set in its
+            configuration.
+          properties:
+            follow:
+              type: string
+              enum:
+              - gate
+              - soft_ask
+              - none
+              description: >-
+                gate: the material only after a follow check, with the word's own button to check again. soft_ask: one
+                request to follow with the buttons below, each gives the material; a follower gets it at once. none: the
+                material at once.
+            buttons:
+              type: array
+              items:
+                type: string
+              description: The buttons of the request to follow for soft_ask, empty otherwise.
+          required:
+          - follow
+          - buttons
       required:
       - channel
       - title
@@ -8757,6 +10460,7 @@ components:
       - digital_goods
       - post_link
       - site_chat
+      - delivery
     Connection:
       type: object
       properties:
@@ -9900,9 +11604,9 @@ components:
           description: How many people can come at the same time, by default 1.
         hours:
           description: When people can come. Null takes the working hours of the account.
-          nullable: true
-          allOf:
+          oneOf:
           - $ref: '#/components/schemas/HoursInput'
+          - $ref: '#/components/schemas/NullValue'
         exceptions:
           type: object
           description: Other intervals for single dates, like `2026-12-31`. An empty list closes the day.
@@ -9978,9 +11682,9 @@ components:
           description: How many people can come at the same time, by default 1.
         hours:
           description: When people can come. Null takes the working hours of the account.
-          nullable: true
-          allOf:
+          oneOf:
           - $ref: '#/components/schemas/HoursInput'
+          - $ref: '#/components/schemas/NullValue'
         exceptions:
           type: object
           description: Other intervals for single dates, like `2026-12-31`. An empty list closes the day.
@@ -10051,10 +11755,10 @@ components:
           - type: string
         ends_at:
           description: Like starts_at. By default the duration of the service later, at most 31 days.
-          nullable: true
           oneOf:
           - type: integer
           - type: string
+          - $ref: '#/components/schemas/NullValue'
         contact_id:
           type: string
           nullable: true

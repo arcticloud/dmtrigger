@@ -166,13 +166,13 @@ export function ChatPreview({ account, items, label, fields }: {
   const name = account || t.you
   return (
     <figure className="chat" aria-label={label}>
-      <figcaption className="chat__head"><Avatar name={name} size={30} /><span className="truncate">{name}</span></figcaption>
+      <figcaption className="chat__head"><Avatar name={name} size={30} face={account ? 'own' : undefined} /><span className="truncate">{name}</span></figcaption>
       <div className="chat__body">
         {items.map(({ id, message, before }) => (
           <div className="chat__item" key={id}>
             {before && <p className="chat__time">{before}</p>}
             <div className="chat__row">
-              <Avatar name={name} size={24} />
+              <Avatar name={name} size={24} face={account ? 'own' : undefined} />
               <div className="chat__bubble" data-empty={!message.text.trim() || undefined}>
                 <p>{message.text.trim() ? <MessageText text={message.text} fields={fields} /> : t.empty}</p>
                 {message.buttons.length > 0 && (

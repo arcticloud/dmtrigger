@@ -46,7 +46,7 @@ one instance can forge requests to the others, so give customers a key for their
 These parties are trusted completely:
 
 - root and the user that runs the service, because they can read the database and the credentials;
-- everybody who can open the admin socket, because it can create an `admin` token without a password;
+- root and the service user on the admin socket, because they can create an `admin` token without a password;
 - Meta, and your HTTPS proxy, which sees all requests in clear text.
 
 The database is not encrypted. [PRIVACY.md](PRIVACY.md) lists what it contains.
@@ -69,10 +69,11 @@ The database is not encrypted. [PRIVACY.md](PRIVACY.md) lists what it contains.
 4. **Protect the credentials.** `credentials/` and the state directory should be readable only by the user of the
    service. `dmtrigger init` and the systemd unit set this up. Never commit these files. If the app secret leaks, reset it in
    the Meta dashboard, because whoever has it can forge webhooks and deletion requests.
-5. **Treat the admin socket like the root password of DM Trigger.** Everybody who can open it has full control and can create
-   `admin` tokens. This is intended, because the first token has to come from somewhere. On systemd the socket is open
-   to root, to the service and to the group in `DMTRIGGER_ADMIN_GROUP`. Add only people and programs that you trust with
-   everything, or remove that line from the unit if you do not need the group.
+5. **Treat the admin socket like the root password of DM Trigger.** Root and the user of the service have full control over it
+   and can create `admin` tokens. This is intended, because the first token has to come from somewhere. On systemd the
+   socket is also open to the group in `DMTRIGGER_ADMIN_GROUP`, which may only read the status and recent flows, and add,
+   list, enable or disable code words. A code word sends messages from your account, so add only people and programs
+   that you trust with that, or remove that line from the unit if you do not need the group.
 6. **Keep `http_hosts` short** and list only servers that you control or trust.
 7. **Use the supplied Docker or systemd files.** They run DM Trigger without root, with a read-only file system and with limits
    for memory and processes.
