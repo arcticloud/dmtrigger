@@ -9,6 +9,10 @@ _RU = "йцукенгшщзхъфывапролджэячсмитьбю"
 _EN = "qwertyuiop[]asdfghjkl;'zxcvbnm,."
 RU_TO_EN = str.maketrans(_RU, _EN)
 EN_TO_RU = str.maketrans(_EN, _RU)
+# Ukrainian keyboard layout on the same physical keys as QWERTY.
+_UK = "йцукенгшщзхїфівапролджєячсмитьбю"
+UK_TO_EN = str.maketrans(_UK + "ґ", _EN + "\\")  # ґ sits on the backslash key
+EN_TO_UK = str.maketrans(_EN, _UK)
 
 MAX_TEXT = 4096  # the longest message of any channel (Telegram, WhatsApp); longer input is cut before matching
 FUZZY_MIN = 6  # typo matching only for aliases of at least this many letters
@@ -28,7 +32,7 @@ def normalize(text: str) -> str:
 def layout_variants(alias: str) -> set[str]:
     """The alias typed with the wrong keyboard layout (банан -> ,fyfy ; prompt -> зкщьзе)."""
     low = alias.lower().replace("ё", "е")
-    return {low.translate(RU_TO_EN), low.translate(EN_TO_RU)} - {low}
+    return {low.translate(RU_TO_EN), low.translate(EN_TO_RU), low.translate(UK_TO_EN), low.translate(EN_TO_UK)} - {low}
 
 
 def expand_aliases(aliases: list[str]) -> set[str]:

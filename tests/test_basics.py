@@ -4,7 +4,7 @@ import hmac
 import pytest
 
 from dmtrigger.events import parse, verify_signature
-from dmtrigger.matching import distance, expand_aliases, find, find_home, normalize
+from dmtrigger.matching import UK_TO_EN, distance, expand_aliases, find, find_home, normalize
 from dmtrigger.meta import classify, quota_pause_s
 from dmtrigger.texts import SpecError, parse_spec, press_delay_s, render_greeting
 
@@ -27,6 +27,13 @@ def test_normalize_and_match():
     assert find("хочу гайд 🙏", aliases) == (1, "гайд")
     assert find("Гайд", aliases)
     assert find("ufql", aliases)                       # wrong keyboard layout
+    ukrainian = {a: 1 for a in expand_aliases(["помилка"])}
+    assert find("gjvbkrf", ukrainian) == (1, "gjvbkrf")  # Ukrainian typed on an English keyboard
+    assert find("уищщл", {a: 1 for a in expand_aliases(["ebook"])})       # English typed on a Cyrillic keyboard
+    assert find("іфду", {a: 1 for a in expand_aliases(["sale"])})         # English typed on a Ukrainian keyboard
+    for word in ("ідея", "поїздка", "євро", "ґрунт"):
+        typed = word.translate(UK_TO_EN)
+        assert find(typed, {a: 1 for a in expand_aliases([word])}), typed
     assert find("скинь ПРОМПТ.", aliases)
     assert find("гайды", aliases) is None              # whole words only, typos come from the spec
     assert find("переgайд", aliases) is None
