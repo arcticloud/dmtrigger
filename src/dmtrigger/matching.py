@@ -11,7 +11,7 @@ RU_TO_EN = str.maketrans(_RU, _EN)
 EN_TO_RU = str.maketrans(_EN, _RU)
 # Ukrainian keyboard layout on the same physical keys as QWERTY.
 _UK = "йцукенгшщзхїфівапролджєячсмитьбю"
-UK_TO_EN = str.maketrans(_UK, _EN)
+UK_TO_EN = str.maketrans(_UK + "ґ", _EN + "\\")  # ґ sits on the backslash key
 EN_TO_UK = str.maketrans(_EN, _UK)
 
 MAX_TEXT = 4096  # the longest message of any channel (Telegram, WhatsApp); longer input is cut before matching
