@@ -23,7 +23,17 @@ _FIELD_CAPS = {"username": 100, "first_name": 120, "email": 254}
 _PROFILE_KEYS = frozenset(("username", "first_name", "email", "optin"))
 _OPTS = frozenset(("in", "out"))
 # one word, or a phrase; a phrase is only needed where its first word alone does not say it
-_STOP_WORDS = frozenset(("stop", "stop all", "unsubscribe", "стоп", "стоп рассылка", "отписаться", "отпишись", "отписка"))
+_STOP_WORDS = frozenset((
+    "stop", "stop all", "unsubscribe",
+    "стоп", "стоп рассылка", "отписаться", "отпишись", "отписка",
+    "parar", "pare", "basta",  # Spanish, Portuguese
+    "abmelden", "beenden",  # German
+))
+# these stop only as the whole message: "cancelar cita" is about a booking, not about the messages
+_STOP_ALONE = frozenset((
+    "cancelar", "cancelar por favor", "cancelar todo", "cancelar tudo",
+    "cancelar suscripción", "cancelar suscripcion", "cancelar inscrição", "cancelar inscricao",
+))
 _STOP_MAX_WORDS = 3
 # the way back: only the whole message, and only from the person
 _START_WORDS = frozenset(("start", "subscribe", "старт", "подписаться"))
@@ -103,7 +113,10 @@ def is_stop(text: str) -> bool:
         return False
     plain = unicodedata.normalize("NFKC", text).casefold().replace("ё", "е")
     words = [word for part in plain.split() if (word := _WORD_EDGES.sub("", part))]
-    return 0 < len(words) <= _STOP_MAX_WORDS and (words[0] in _STOP_WORDS or " ".join(words) in _STOP_WORDS)
+    if not 0 < len(words) <= _STOP_MAX_WORDS:
+        return False
+    whole = " ".join(words)
+    return words[0] in _STOP_WORDS or whole in _STOP_WORDS or whole in _STOP_ALONE
 
 
 def is_start(text: str) -> bool:
