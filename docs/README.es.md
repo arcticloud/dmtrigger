@@ -2,7 +2,7 @@
 
 # DM Trigger
 
-[Versión rusa](../README.ru.md) · [Escenarios preparados](#dieciseis-escenarios-listos) · [Probar la demo](#prueba-la-demo-sin-instagram) · [Configurar tu cuenta](#configuralo-para-tu-cuenta)
+[English](../README.md) · [Русская версия](../README.ru.md) · [Escenarios preparados](#dieciséis-escenarios-listos) · [Probar la demo](#prueba-la-demo-sin-instagram) · [Configurar tu cuenta](#configúralo-para-tu-cuenta)
 
 Alguien comenta «guía» en una de tus publicaciones y, un segundo después, recibe la guía por mensaje privado. DM Trigger automatiza este proceso en tu cuenta de Instagram y funciona en tu propio servidor. Utiliza la API oficial de Instagram de Meta.
 
@@ -135,7 +135,7 @@ Después, abre `http://127.0.0.1:8702`, introduce la clave y conecta Instagram d
 
 En [la guía de configuración](../docs/meta-setup.md) encontrarás todos los pasos explicados, incluidos los botones que debes pulsar en el panel de Meta. No expongas el puerto 8702 a Internet: el panel está pensado únicamente para ti.
 
-Si prefieres que alguien se encargue de la instalación, puedes escribir a [nikpopovai@proton.me](mailto:nikpopovai@proton.me) o [solicitar el servicio](../../issues/new?template=setup.yml).
+Si prefieres que alguien se encargue de la instalación, puedes escribir a [nikpopovai@proton.me](mailto:nikpopovai@proton.me) o [solicitar el servicio](../../../issues/new?template=setup.yml).
 
 La instalación cuesta 299 dólares. El programa sigue siendo gratuito.
 
